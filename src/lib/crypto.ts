@@ -121,6 +121,32 @@ export async function deriveOtpVaultKey(mek: CryptoKey): Promise<CryptoKey> {
 }
 
 /**
+ * The same key as {@link deriveOtpVaultKey}, as raw bytes.
+ *
+ * Exists for one caller: biometric unlock, which has to encrypt the key under
+ * a passkey-derived key before storing it, and a non-extractable key cannot be
+ * encrypted. The caller zeroes the bytes once they are wrapped.
+ */
+export async function deriveOtpVaultKeyBits(mek: CryptoKey): Promise<Uint8Array> {
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: 'HKDF',
+      hash: 'SHA-256',
+      salt: new Uint8Array(32),
+      info: encodeUtf8(HKDF_INFO_OTP_VAULT),
+    },
+    mek,
+    256,
+  );
+  return new Uint8Array(bits);
+}
+
+/** Imports {@link deriveOtpVaultKeyBits} output as the non-extractable working key. */
+export async function importOtpVaultKey(bits: Uint8Array): Promise<CryptoKey> {
+  return crypto.subtle.importKey('raw', bits as BufferSource, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+}
+
+/**
  * Stable, portable identity for a vault's MEK.
  *
  * This is deliberately a one-way, domain-separated HKDF output rather than a

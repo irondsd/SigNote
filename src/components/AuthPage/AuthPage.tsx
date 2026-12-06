@@ -1,12 +1,14 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
-import { Archive, SquarePlus } from 'lucide-react';
+import { Archive, Lock, SquarePlus } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { AuthEnrollment } from '@/components/AuthEnrollment/AuthEnrollment';
+import { AuthLocked } from '@/components/AuthEnrollment/AuthLocked';
+import { BiometricSetup } from '@/components/AuthEnrollment/BiometricSetup';
 import { AuthClock } from '@/components/AuthClock/AuthClock';
 import { AuthGrid } from '@/components/AuthGrid/AuthGrid';
 import { EditAuthDialog } from '@/components/AuthDialogs/EditAuthDialog';
@@ -32,6 +34,9 @@ import {
 import { useEncryption } from '@/contexts/EncryptionContext';
 import { useOtpVault, type AuthRecord } from '@/contexts/OtpVaultContext';
 import { useEncryptionGuard } from '@/hooks/useEncryptionGuard';
+import { useBiometricSupport } from '@/hooks/useBiometricSupport';
+import { deriveOtpVaultKeyBits } from '@/lib/crypto';
+import type { BiometricWrap } from '@/lib/otpBiometric';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { AuthEmptyState } from './AuthEmptyState';
 import s from './AuthPage.module.scss';
@@ -45,6 +50,19 @@ export function AuthPage({ archived }: AuthPageProps) {
   const vault = useOtpVault();
   const { execute, PassphraseGuard, isMekAvailable } = useEncryptionGuard();
   const isOnline = useOnlineStatus();
+  const biometricSupported = useBiometricSupport();
+
+  /** The raw vault key while a passkey is being tied to it. Held only for the
+   *  length of `BiometricSetup`, and zeroed when it ends either way. */
+  const [biometricKeyBits, setBiometricKeyBits] = useState<Uint8Array | null>(null);
+  const biometricKeyBitsRef = useRef<Uint8Array | null>(null);
+  biometricKeyBitsRef.current = biometricKeyBits;
+  useEffect(
+    () => () => {
+      biometricKeyBitsRef.current?.fill(0);
+    },
+    [],
+  );
 
   const [showNew, setShowNew] = useState(false);
   const [editing, setEditing] = useState<AuthRecord | null>(null);
@@ -66,6 +84,16 @@ export function AuthPage({ archived }: AuthPageProps) {
     setDeleting(null);
   }, [session?.user?.id, status]);
 
+  // A biometric lock must take the dialogs with it: the export dialog shows a
+  // setup seed, and it is exactly what an idle lock exists to hide.
+  useEffect(() => {
+    if (vault.phase === 'ready') return;
+    setShowNew(false);
+    setEditing(null);
+    setExporting(null);
+    setDeleting(null);
+  }, [vault.phase]);
+
   useEffect(() => {
     if (!['signed-out', 'offline', 'error'].includes(vault.syncState)) return;
     setShowNew(false);
@@ -73,6 +101,51 @@ export function AuthPage({ archived }: AuthPageProps) {
     setExporting(null);
     setDeleting(null);
   }, [vault.syncState]);
+
+  const endBiometricSetup = () => {
+    biometricKeyBits?.fill(0);
+    setBiometricKeyBits(null);
+  };
+
+  const completeBiometricSetup = async (wrap: BiometricWrap) => {
+    if (!biometricKeyBits) return;
+    await vault.enrollWithBiometrics(biometricKeyBits, wrap);
+    endBiometricSetup();
+    toast.success('Codes on this device now need biometrics to open.');
+  };
+
+  /**
+   * First half of "Trust with biometrics": the passphrase (only if Secrets are
+   * locked) yields the MEK, and from it the raw vault key. The passkey half
+   * runs in `BiometricSetup`, behind its own tap — iOS will not start WebAuthn
+   * at the end of a PBKDF2 run, however it began.
+   */
+  const handleEnrollBiometric = () => {
+    const restoreSoftLock = !isMekAvailable;
+    return execute(async (mek) => {
+      try {
+        setBiometricKeyBits(await deriveOtpVaultKeyBits(mek));
+      } finally {
+        if (restoreSoftLock) softLock();
+      }
+    });
+  };
+
+  // Profile's "Require biometrics" switch lands here as /auth?biometric=on, since
+  // turning it on needs the MEK and only this section has the passphrase guard.
+  const biometricRequested = useRef(false);
+  useEffect(() => {
+    if (biometricRequested.current || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('biometric') !== 'on') return;
+    if (vault.phase === 'loading') return;
+    biometricRequested.current = true;
+    params.delete('biometric');
+    const query = params.toString();
+    window.history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
+    if (vault.phase === 'ready' && vault.trusted && !vault.biometric) void handleEnrollBiometric();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vault.phase, vault.trusted, vault.biometric]);
 
   const handleEnroll = (trust: boolean) => {
     // If Auth had to ask for the passphrase, retain only the device share after
@@ -104,8 +177,30 @@ export function AuthPage({ archived }: AuthPageProps) {
 
     if (encryptionPhase === 'setup') return <EncryptionSetup />;
 
+    if (vault.phase === 'locked') {
+      return <AuthLocked onUnlock={vault.unlock} onReset={vault.forget} />;
+    }
+
+    if (biometricKeyBits && session?.user?.id) {
+      return (
+        <BiometricSetup
+          userId={session.user.id}
+          keyBits={biometricKeyBits}
+          onComplete={completeBiometricSetup}
+          onCancel={endBiometricSetup}
+        />
+      );
+    }
+
     if (vault.phase === 'not-enrolled') {
-      return <AuthEnrollment onEnroll={handleEnroll} online={isOnline && status === 'authenticated'} />;
+      return (
+        <AuthEnrollment
+          onEnroll={handleEnroll}
+          onEnrollBiometric={handleEnrollBiometric}
+          biometricSupported={biometricSupported}
+          online={isOnline && status === 'authenticated'}
+        />
+      );
     }
 
     if (records.length === 0) {
@@ -154,10 +249,22 @@ export function AuthPage({ archived }: AuthPageProps) {
           title="Auth"
           showSearch={false}
           actions={
-            status === 'authenticated' && vault.phase === 'ready' ? (
+            status === 'authenticated' && vault.phase === 'ready' && !biometricKeyBits ? (
               <>
                 {records.length > 0 && (
                   <AuthClock key={headerPeriod} period={headerPeriod} offsetMs={vault.serverTimeOffsetMs} />
+                )}
+                {vault.biometric && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Lock codes"
+                    title="Lock codes"
+                    onClick={vault.lock}
+                    data-testid="auth-lock"
+                  >
+                    <Lock size={18} />
+                  </Button>
                 )}
                 <Link href="/auth/archive" className="mr-2">
                   <Button variant="ghost" size="icon" aria-label="Archive" title="Archive">

@@ -1,13 +1,18 @@
 'use client';
 
 import { useState } from 'react';
-import { Laptop, ShieldCheck, WifiOff } from 'lucide-react';
+import { Fingerprint, Laptop, ShieldCheck, WifiOff } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import s from './AuthEnrollment.module.scss';
 
 type AuthEnrollmentProps = {
   onEnroll: (trust: boolean) => Promise<void>;
+  /** Trust, with the key locked behind a passkey. Continues in `BiometricSetup`. */
+  onEnrollBiometric: () => Promise<void>;
+  /** Offered only where a platform authenticator can do it — in practice a
+   *  phone, or a laptop with Touch ID / Windows Hello. */
+  biometricSupported: boolean;
   /** Enrollment reads the server share, so it cannot happen offline. */
   online: boolean;
 };
@@ -18,18 +23,23 @@ type AuthEnrollmentProps = {
  * codes survive a restart and work offline; declining keeps the key in memory
  * for this visit only.
  *
- * The key is domain-separated from the note vault, so neither choice affects
- * how Secrets and Seals lock.
+ * The third choice, where the device supports it, keeps the trusted device's
+ * offline codes but stores the key only locked by a passkey, so opening them
+ * takes Face ID, Touch ID or a fingerprint.
+ *
+ * The key is domain-separated from the note vault, so no choice affects how
+ * Secrets and Seals lock.
  */
-export function AuthEnrollment({ onEnroll, online }: AuthEnrollmentProps) {
-  const [busy, setBusy] = useState<'trust' | 'session' | null>(null);
+export function AuthEnrollment({ onEnroll, onEnrollBiometric, biometricSupported, online }: AuthEnrollmentProps) {
+  const [busy, setBusy] = useState<'biometric' | 'trust' | 'session' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const run = (trust: boolean) => async () => {
-    setBusy(trust ? 'trust' : 'session');
+  const run = (choice: 'biometric' | 'trust' | 'session') => async () => {
+    setBusy(choice);
     setError(null);
     try {
-      await onEnroll(trust);
+      if (choice === 'biometric') await onEnrollBiometric();
+      else await onEnroll(choice === 'trust');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not set up the authenticator');
     } finally {
@@ -50,6 +60,15 @@ export function AuthEnrollment({ onEnroll, online }: AuthEnrollmentProps) {
       </p>
 
       <ul className={s.points}>
+        {biometricSupported && (
+          <li>
+            <Fingerprint size={15} />
+            <span>
+              <strong>Trusted, with biometrics:</strong> same as trusted, but the key is locked by a passkey. Codes show
+              only after Face ID, Touch ID or fingerprint, and lock again when you leave the app. Best on a phone.
+            </span>
+          </li>
+        )}
         <li>
           <WifiOff size={15} />
           <span>
@@ -68,14 +87,34 @@ export function AuthEnrollment({ onEnroll, online }: AuthEnrollmentProps) {
 
       {!online && <p className={s.offline}>Setting up needs a connection. Reconnect and try again.</p>}
 
-      <div className={s.actions}>
-        <Button onClick={run(true)} disabled={!online || busy !== null} data-testid="auth-trust-device">
-          {busy === 'trust' ? 'Setting up…' : 'Trust this device'}
-        </Button>
-        <Button variant="outline" onClick={run(false)} disabled={!online || busy !== null}>
-          {busy === 'session' ? 'Setting up…' : "Don't trust — this visit only"}
-        </Button>
-      </div>
+      {biometricSupported ? (
+        <div className={s.actionsStack}>
+          <Button onClick={run('biometric')} disabled={!online || busy !== null} data-testid="auth-trust-biometric">
+            <Fingerprint size={16} />
+            {busy === 'biometric' ? 'Setting up…' : 'Trust with biometrics'}
+          </Button>
+          <Button
+            variant="outline"
+            onClick={run('trust')}
+            disabled={!online || busy !== null}
+            data-testid="auth-trust-device"
+          >
+            {busy === 'trust' ? 'Setting up…' : 'Trust without biometrics'}
+          </Button>
+          <Button variant="outline" onClick={run('session')} disabled={!online || busy !== null}>
+            {busy === 'session' ? 'Setting up…' : "Don't trust — this visit only"}
+          </Button>
+        </div>
+      ) : (
+        <div className={s.actions}>
+          <Button onClick={run('trust')} disabled={!online || busy !== null} data-testid="auth-trust-device">
+            {busy === 'trust' ? 'Setting up…' : 'Trust this device'}
+          </Button>
+          <Button variant="outline" onClick={run('session')} disabled={!online || busy !== null}>
+            {busy === 'session' ? 'Setting up…' : "Don't trust — this visit only"}
+          </Button>
+        </div>
+      )}
 
       {error && (
         <p className={s.error} role="alert">

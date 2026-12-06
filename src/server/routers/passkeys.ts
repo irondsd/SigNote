@@ -8,6 +8,7 @@ import { deletePasskey, getPasskeyUserLabel, insertPasskey, listPasskeys, rename
 import { LastIdentityError } from '@/controllers/identities';
 import { getClientIp } from '@/lib/clientIp';
 import {
+  getPasskeyRpConfig,
   makeAuthenticationOptions,
   makeRegistrationOptions,
   readWebAuthnChallenge,
@@ -98,6 +99,19 @@ export const passkeysRouter = router({
         throw new TRPCError({ code: 'BAD_REQUEST', message: 'PASSKEY_REGISTRATION_FAILED' });
       }
     }),
+
+  /**
+   * What the Authenticator's biometric unlock needs before it can touch
+   * WebAuthn: the RP id (a client that omits it would default to its own
+   * hostname, which differs from ours whenever PASSKEY_RP_ID names a parent
+   * domain) and whether the account already has a passkey to reuse. Fetched
+   * ahead of the tap, because iOS only runs a WebAuthn call started directly
+   * from a user gesture.
+   */
+  unlockConfig: protectedProcedure.query(async ({ ctx }) => {
+    const passkeys = await listPasskeys(ctx.userId);
+    return { rpId: getPasskeyRpConfig().rpID, passkeyCount: passkeys.length };
+  }),
 
   list: protectedProcedure.query(async ({ ctx }) => {
     const passkeys = await listPasskeys(ctx.userId);

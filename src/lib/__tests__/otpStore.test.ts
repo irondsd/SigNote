@@ -73,8 +73,8 @@ describe('vault entries', () => {
 
     // The point of storing a CryptoKey rather than raw bytes: what comes back
     // still cannot be exported by ordinary script on the origin.
-    expect(loaded!.key.extractable).toBe(false);
-    await expect(crypto.subtle.exportKey('raw', loaded!.key)).rejects.toThrow();
+    expect(loaded!.key!.extractable).toBe(false);
+    await expect(crypto.subtle.exportKey('raw', loaded!.key!)).rejects.toThrow();
   });
 
   it('returns null for an account with no vault', async () => {
@@ -96,7 +96,7 @@ describe('vault entries', () => {
 
     const loaded = await loadVault(ALICE);
     expect(loaded!.serverTimeOffsetMs).toBe(2500);
-    expect(loaded!.key.extractable).toBe(false);
+    expect(loaded!.key!.extractable).toBe(false);
   });
 
   it('ignores a patch for an account that is not enrolled', async () => {

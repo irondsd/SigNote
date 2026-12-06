@@ -48,7 +48,9 @@ import { useRotationAvailability } from '@/hooks/useRotationAvailability';
 import { useVaultExportAvailability } from '@/hooks/useVaultExportAvailability';
 import s from './page.module.scss';
 import Link from 'next/link';
-import { announceVaultRemoval, loadVault, removeVault } from '@/lib/otpStore';
+import { announceVaultRemoval, loadVault, removeVault, saveVault, type OtpVaultEntry } from '@/lib/otpStore';
+import { BiometricError, unlockWithBiometrics } from '@/lib/otpBiometric';
+import { useBiometricSupport } from '@/hooks/useBiometricSupport';
 
 // The same four icons the nav uses, so a tile reads as the section it counts.
 const STATS = [
@@ -156,9 +158,12 @@ function ProfilePageContent() {
   const { mutate: updateSecurity } = useUpdateSecurityPreferences();
   const [isEditing, setIsEditing] = useState(false);
   const [editValue, setEditValue] = useState('');
-  const [trustedAuthenticator, setTrustedAuthenticator] = useState(false);
+  const [authVault, setAuthVault] = useState<OtpVaultEntry | null>(null);
+  const trustedAuthenticator = authVault !== null;
   const [confirmForgetAuth, setConfirmForgetAuth] = useState(false);
   const [forgettingAuth, setForgettingAuth] = useState(false);
+  const [togglingBiometric, setTogglingBiometric] = useState(false);
+  const biometricSupported = useBiometricSupport();
 
   useEffect(() => {
     if (status === 'unauthenticated') router.replace('/');
@@ -168,15 +173,15 @@ function ProfilePageContent() {
     const userId = session?.user?.id;
     let cancelled = false;
     if (status !== 'authenticated' || !userId) {
-      setTrustedAuthenticator(false);
+      setAuthVault(null);
       return;
     }
     void loadVault(userId)
       .then((vault) => {
-        if (!cancelled) setTrustedAuthenticator(vault !== null);
+        if (!cancelled) setAuthVault(vault);
       })
       .catch(() => {
-        if (!cancelled) setTrustedAuthenticator(false);
+        if (!cancelled) setAuthVault(null);
       });
     return () => {
       cancelled = true;
@@ -190,13 +195,45 @@ function ProfilePageContent() {
     try {
       await removeVault(userId);
       announceVaultRemoval(userId);
-      setTrustedAuthenticator(false);
+      setAuthVault(null);
       setConfirmForgetAuth(false);
       toast.success('This device no longer stores your Authenticator key.');
     } catch {
       toast.error('Could not forget the Authenticator on this device. Try again.');
     } finally {
       setForgettingAuth(false);
+    }
+  };
+
+  /**
+   * Turning biometrics on needs the MEK, which only the Auth section can ask
+   * for, so that half hands over to /auth. Turning it off needs only the key,
+   * which one biometric check here recovers.
+   */
+  const setBiometricUnlock = async (enabled: boolean) => {
+    if (enabled) {
+      router.push('/auth?biometric=on');
+      return;
+    }
+    const userId = session?.user?.id;
+    const wrap = authVault?.biometric;
+    if (!userId || !wrap) return;
+    setTogglingBiometric(true);
+    try {
+      // First thing in the handler: iOS starts WebAuthn only from a tap.
+      const key = await unlockWithBiometrics(wrap, userId);
+      const latest = (await loadVault(userId)) ?? authVault;
+      const { biometric: _removed, ...rest } = latest;
+      void _removed;
+      const next: OtpVaultEntry = { ...rest, key };
+      await saveVault(next);
+      setAuthVault(next);
+      toast.success('Codes on this device now open without biometrics.');
+    } catch (err) {
+      if (err instanceof BiometricError && err.kind === 'cancelled') return;
+      toast.error('Could not turn off biometric unlock. Try again.');
+    } finally {
+      setTogglingBiometric(false);
     }
   };
 
@@ -467,13 +504,15 @@ function ProfilePageContent() {
             <CardHeader>
               <CardTitle>Authenticator</CardTitle>
             </CardHeader>
-            <CardContent>
+            <CardContent className={s.securityBody}>
               <div className={s.actionRow}>
                 <div className={s.actionInfo}>
                   <span className={s.actionLabel}>Trusted on this device</span>
                   <span className={s.actionDesc}>
-                    This browser stores your Authenticator key so codes work offline. Forgetting it removes the local
-                    key and cache; your synced credentials stay in your account.
+                    {authVault?.biometric
+                      ? 'This browser stores your Authenticator key, locked by a passkey, so codes work offline. '
+                      : 'This browser stores your Authenticator key so codes work offline. '}
+                    Forgetting it removes the local key and cache; your synced credentials stay in your account.
                   </span>
                 </div>
                 <Button
@@ -486,6 +525,25 @@ function ProfilePageContent() {
                   Forget this device
                 </Button>
               </div>
+
+              {(biometricSupported || !!authVault?.biometric) && (
+                <>
+                  <div className={s.divider} />
+                  <SecurityPreferenceRow
+                    testId="pref-auth-biometric"
+                    label="Require biometrics"
+                    description="Ask for Face ID, Touch ID or fingerprint before showing codes on this device."
+                    moreInfo={
+                      'The key is then stored only locked by a passkey on this device, so someone holding your ' +
+                      'unlocked phone still cannot open your codes. Codes lock again after 30 seconds in the ' +
+                      'background or 2 minutes untouched. Works offline. Applies to this device only.'
+                    }
+                    checked={!!authVault?.biometric}
+                    disabled={togglingBiometric}
+                    onChange={(checked) => void setBiometricUnlock(checked)}
+                  />
+                </>
+              )}
             </CardContent>
           </Card>
         )}

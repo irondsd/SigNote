@@ -44,6 +44,10 @@ export async function makeRegistrationOptions(params: {
       requireResidentKey: true,
       userVerification: 'preferred',
     },
+    // Asks the authenticator to enable its PRF secret. Harmless for sign-in,
+    // and it is what lets the same passkey unlock the Authenticator on a
+    // phone later (see src/lib/otpBiometric.ts) without creating a second one.
+    extensions: { prf: {} } as AuthenticationExtensionsClientInputs,
   });
 }
 

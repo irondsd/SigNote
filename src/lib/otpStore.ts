@@ -12,6 +12,8 @@
  * device removal and a profile-generation mismatch.
  */
 
+import type { BiometricWrap } from '@/lib/otpBiometric';
+
 const DB_NAME = 'signote-otp';
 const DB_VERSION = 1;
 const VAULTS = 'vaults';
@@ -24,8 +26,12 @@ const LAST_ACTIVE_KEY = 'signote-otp-last-active';
 export type OtpVaultEntry = {
   userId: string;
   /** Non-extractable AES-GCM key. Stored as a CryptoKey via structured clone —
-   *  never as raw bytes, so ordinary script on the origin cannot export it. */
-  key: CryptoKey;
+   *  never as raw bytes, so ordinary script on the origin cannot export it.
+   *  Absent when `biometric` is set: then no usable key is stored at all. */
+  key?: CryptoKey;
+  /** Set when the device requires Face ID / Touch ID / fingerprint: the key is
+   *  stored only encrypted under a passkey's PRF secret. See `otpBiometric`. */
+  biometric?: BiometricWrap;
   /** The encryption profile this key belongs to. A mismatch reported by an
    *  authenticated sync means the profile was reset and this key is dead. */
   profileId: string;
