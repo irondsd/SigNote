@@ -152,6 +152,15 @@ export const upsertEmailUser = async (rawEmail: string): Promise<UpsertResult> =
   return { user: mapUser(inserted[0]), created: true };
 };
 
+export async function getDisplayName(userId: string): Promise<string | null> {
+  const rows = await getDb()
+    .select({ displayName: users.displayName })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  return rows[0]?.displayName ?? null;
+}
+
 export const updateDisplayName = async (userId: string, displayName: string): Promise<UserRow | null> => {
   return withVaultWrite(userId, async () => {
     const rows = await getDb()

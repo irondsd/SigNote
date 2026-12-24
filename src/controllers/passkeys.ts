@@ -35,15 +35,6 @@ export async function countPasskeys(userId: string): Promise<number> {
   return Number(rows[0].n);
 }
 
-export async function getPasskeyUserLabel(userId: string): Promise<string | null> {
-  const rows = await getDb()
-    .select({ displayName: users.displayName })
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
-  return rows[0]?.displayName ?? null;
-}
-
 export async function insertPasskey(input: PasskeyInsert): Promise<PasskeyRow> {
   const rows = await getDb().insert(passkeyCredentials).values(input).returning();
   return rows[0];

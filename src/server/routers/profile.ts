@@ -2,10 +2,12 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
 import { getProfileData } from '@/controllers/profile';
-import { updateDisplayName } from '@/controllers/users';
+import { getDisplayName, updateDisplayName } from '@/controllers/users';
 import { protectedProcedure, router } from '@/server/trpc';
 
 export const profileRouter = router({
+  displayName: protectedProcedure.query(({ ctx }) => getDisplayName(ctx.userId)),
+
   get: protectedProcedure.query(async ({ ctx }) => {
     const profile = await getProfileData(ctx.userId);
     if (!profile) throw new TRPCError({ code: 'NOT_FOUND', message: 'User not found' });

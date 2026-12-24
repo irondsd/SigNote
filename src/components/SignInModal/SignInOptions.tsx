@@ -17,6 +17,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
+import { SiweSignInButton } from '@/components/SiweSignInButton/SiweSignInButton';
 import { DesktopGoogleSignInButton } from '@/components/DesktopGoogleSignInButton/DesktopGoogleSignInButton';
 import { GoogleIcon } from '@/components/icons/SignInIcons';
 import { SignInMethodButton } from '@/components/SignInMethodButton/SignInMethodButton';
@@ -29,11 +30,6 @@ import s from './SignInModal.module.scss';
 // Loaded on demand: see the note in EmailSignInForm about keeping the tRPC
 // client off the signed-out page's critical path.
 const EmailSignInForm = dynamic(() => import('./EmailSignInForm'), { ssr: false });
-
-const SiweSignInButton = dynamic(
-  () => import('@/components/SiweSignInButton/SiweSignInButton').then((module) => module.SiweSignInButton),
-  { ssr: false },
-);
 
 /** Which screen the options are showing; the surrounding shell adapts to it. */
 export type SignInView = 'list' | 'email' | 'passkey-failure';

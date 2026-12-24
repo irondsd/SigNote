@@ -48,6 +48,25 @@ test.describe('overview', () => {
     await expect(displayNameEl).toContainText(account.address);
   });
 
+  test('keeps a renamed sidebar current without fetching statistics on the notes page', async ({ page }) => {
+    await setup(page, '/profile');
+    await page.getByRole('button', { name: 'Edit display name' }).click();
+    await page.getByRole('textbox', { name: 'Display name' }).fill('Updated name');
+    await page.getByRole('button', { name: 'Save display name' }).click();
+    const sidebar = page.getByTestId('display-name').first();
+    await expect(sidebar).toHaveText('Updated name');
+
+    // The original SIWE token still has the address. A fresh page must read
+    // the current name without batching account statistics with notes.
+    const requests: string[] = [];
+    page.on('request', (request) => requests.push(new URL(request.url()).pathname));
+    const notes = page.waitForResponse((response) => response.url().includes('notes.list'));
+    await page.goto('/');
+    expect((await notes).url()).not.toContain('profile.');
+    await expect(sidebar).toHaveText('Updated name');
+    expect(requests.some((path) => path.includes('profile.get'))).toBe(false);
+  });
+
   test('displays member since date', async ({ page }) => {
     await setup(page);
     await page.goto('/profile');

@@ -8,6 +8,44 @@ import { shortenAddress } from '../../src/utils/shortenAddress';
 const { privateKey, account } = makeAccount();
 
 test.describe('connect wallet', () => {
+  test('waits for an Ethereum action before discovering wallets, even on a signed-in reload', async ({ page }) => {
+    await mockProvider(page);
+    await page.addInitScript(() => {
+      window.addEventListener('eip6963:requestProvider', () => {
+        document.documentElement.dataset.walletDiscovery = 'started';
+      });
+    });
+    const root = page.locator('html');
+    await page.goto('/');
+    await page.getByTestId('sign-in-button').first().click();
+    await expect(page.getByTestId('siwe-sign-in-btn')).toBeVisible();
+    await expect(root).not.toHaveAttribute('data-wallet-discovery', 'started');
+    await page.getByTestId('siwe-sign-in-btn').click();
+    await expect(root).toHaveAttribute('data-wallet-discovery', 'started');
+    await page.getByRole('button', { name: /browser wallet/i }).click();
+    await expect(page.getByTestId('display-name').first()).toBeVisible();
+    await page.reload();
+    await expect(page.getByTestId('display-name').first()).toBeVisible();
+    await expect(root).not.toHaveAttribute('data-wallet-discovery', 'started');
+
+    // Explicit sign-out must still disconnect a wallet from a prior page.
+    await page.getByTestId('sign-out-button').first().click();
+    await expect(page.getByTestId('sign-in-button').first()).toBeVisible();
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('wagmi.injected.disconnected'))).toBe('true');
+  });
+
+  test('can retry a failed wallet download without reloading the page', async ({ page }) => {
+    await mockProvider(page);
+    await page.route('**/chunks/wallet.*.js', (route) => route.abort(), { times: 1 });
+    await page.goto('/');
+    await page.getByTestId('sign-in-button').first().click();
+    const button = page.getByTestId('siwe-sign-in-btn');
+    await button.click();
+    await expect(page.getByText('Could not load the wallet. Please try again.')).toBeVisible();
+    await button.click();
+    await expect(page.getByRole('button', { name: /browser wallet/i })).toBeVisible();
+  });
+
   // Tests that need a wallet account pre-configured (auto-connect or modal path)
   test.describe('authenticated flows', () => {
     test.beforeEach(async ({ page }) => {

@@ -31,7 +31,7 @@ export function SignInMethodsList() {
   const { data: identities, isLoading: identitiesLoading } = useIdentities();
   const { data: passkeys, isLoading: passkeysLoading } = usePasskeys();
   const { mutate: unlink, isPending: isUnlinking } = useUnlinkIdentity();
-  const { sign, step: siweStep } = useSiweSign();
+  const { sign, step: siweStep, wallet } = useSiweSign();
 
   const { data: emailMethod, isLoading: emailLoading } = useEmailMethod();
   const isLoading = identitiesLoading || passkeysLoading || emailLoading;
@@ -106,6 +106,7 @@ export function SignInMethodsList() {
 
   return (
     <Card>
+      {wallet}
       <CardHeader>
         <CardTitle>Sign-in Methods</CardTitle>
       </CardHeader>

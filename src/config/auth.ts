@@ -6,15 +6,10 @@ import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simp
 import { v7 as uuidv7 } from 'uuid';
 
 import { revokeSessionBySid } from '@/controllers/authSessions';
-import { upsertEmailUser, upsertSiweUser, upsertGoogleUser } from '@/controllers/users';
+import { getDisplayName, upsertEmailUser, upsertSiweUser, upsertGoogleUser } from '@/controllers/users';
 import { consumeSignInCode } from '@/controllers/emailSignInCodes';
 import { consumeChallenge } from '@/controllers/passkeyChallenges';
-import {
-  createPasskeyUser,
-  findPasskeyByCredentialId,
-  getPasskeyUserLabel,
-  recordPasskeyUse,
-} from '@/controllers/passkeys';
+import { createPasskeyUser, findPasskeyByCredentialId, recordPasskeyUse } from '@/controllers/passkeys';
 import { sendWelcomeEmail } from '@/lib/notificationEmails';
 import { readWebAuthnChallenge, verifyPasskeyAuthentication, verifyPasskeyRegistration } from '@/lib/passkeys';
 import { validateSiweCredentials } from '@/lib/siwe';
@@ -138,7 +133,7 @@ export const authOptions: NextAuthOptions = {
             if (!verified) return null;
 
             await recordPasskeyUse(passkey.id, verified.newCounter);
-            const displayName = await getPasskeyUserLabel(passkey.userId);
+            const displayName = await getDisplayName(passkey.userId);
             if (!displayName) return null;
             return { id: passkey.userId, name: displayName, client: 'web' };
           }
