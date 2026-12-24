@@ -3,8 +3,7 @@ import { createTRPCClient, httpBatchLink } from '@trpc/client';
 import type { AppRouter } from '@/server/routers/_app';
 import { handleUnauthorized } from './authRedirect';
 import { getSessionClientHeaders } from './sessionClient';
-import { generationHeaders } from './encryptionGeneration';
-import { generationLink } from './trpcLinks';
+import { batchGenerationHeaders, generationLink } from './trpcLinks';
 
 /**
  * The authenticator's own tRPC client — the same transport as `trpcClient` but
@@ -20,7 +19,7 @@ export const otpTrpcClient = createTRPCClient<AppRouter>({
     generationLink,
     httpBatchLink({
       url: '/api/trpc',
-      headers: () => ({ ...getSessionClientHeaders(), ...generationHeaders() }),
+      headers: ({ opList }) => ({ ...getSessionClientHeaders(), ...batchGenerationHeaders(opList) }),
     }),
   ],
 });

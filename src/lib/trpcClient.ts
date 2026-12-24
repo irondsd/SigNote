@@ -1,9 +1,8 @@
 import { createTRPCClient, httpBatchLink } from '@trpc/client';
 
 import type { AppRouter } from '@/server/routers/_app';
-import { generationLink, unauthorizedLink } from './trpcLinks';
+import { batchGenerationHeaders, generationLink, unauthorizedLink } from './trpcLinks';
 import { getSessionClientHeaders } from './sessionClient';
-import { generationHeaders } from './encryptionGeneration';
 
 /**
  * Vanilla (imperative) tRPC client for code paths that call procedures outside
@@ -18,7 +17,7 @@ export const trpcClient = createTRPCClient<AppRouter>({
     generationLink,
     httpBatchLink({
       url: '/api/trpc',
-      headers: () => ({ ...getSessionClientHeaders(), ...generationHeaders() }),
+      headers: ({ opList }) => ({ ...getSessionClientHeaders(), ...batchGenerationHeaders(opList) }),
     }),
   ],
 });

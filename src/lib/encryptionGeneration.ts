@@ -97,9 +97,26 @@ export function clearMarker(userId: string): void {
  */
 let boundUserId: string | null = null;
 let boundGeneration: number | null = null;
+let epoch = 0;
+
+/**
+ * Changes whenever this page moves to another account or from one known
+ * generation to another. Learning the number for the first time does not count:
+ * that replaces nothing. Two equal readings mean that whatever was prepared at
+ * the first still belongs to the same vault at the second.
+ */
+export function generationEpoch(): number {
+  return epoch;
+}
+
+function setBoundGeneration(generation: number): void {
+  if (boundGeneration !== null && boundGeneration !== generation) epoch += 1;
+  boundGeneration = generation;
+}
 
 export function bindGenerationUser(userId: string | null): void {
   if (userId === boundUserId) return;
+  epoch += 1;
   boundUserId = userId;
   boundGeneration = userId ? (readMarker(userId)?.generation ?? null) : null;
 }
@@ -119,8 +136,8 @@ export function currentGeneration(): number | null {
  * zero) and refuses anything else, which is exactly the signal that makes the
  * caller resolve the real value instead of guessing one.
  */
-export function generationHeaders(): Record<string, string> {
-  return boundGeneration === null ? {} : { [ENCRYPTION_GENERATION_HEADER]: String(boundGeneration) };
+export function generationHeaders(generation = boundGeneration): Record<string, string> {
+  return generation === null ? {} : { [ENCRYPTION_GENERATION_HEADER]: String(generation) };
 }
 
 // ─── Observation ─────────────────────────────────────────────────────────────
@@ -137,7 +154,7 @@ export function generationHeaders(): Record<string, string> {
 export function observeGeneration(userId: string, generation: number): GenerationObservation {
   if (!userId || !isValidGeneration(generation)) return 'unchanged';
   const marker = readMarker(userId);
-  if (userId === boundUserId) boundGeneration = generation;
+  if (userId === boundUserId) setBoundGeneration(generation);
 
   if (!marker) {
     writeMarker(userId, { generation, reconciled: true });
@@ -163,7 +180,7 @@ export function completeReconciliation(userId: string, generation: number): void
   const marker = readMarker(userId);
   if (marker && marker.generation !== generation) return;
   writeMarker(userId, { generation, reconciled: true });
-  if (userId === boundUserId) boundGeneration = generation;
+  if (userId === boundUserId) setBoundGeneration(generation);
 }
 
 /** True when this device recorded an advancement it has not yet acted on. */

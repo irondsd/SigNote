@@ -240,6 +240,34 @@ test('a record changed while it is being exported fails the export instead of sa
   expect(archivePath).toBeTruthy();
 });
 
+test('a new device loads a rotated vault even when it learns the generation mid-request', async ({ page }) => {
+  const { userId } = await signedIn(page);
+  await testDb()
+    .insert(encryptionStates)
+    .values({ userId, generation: 2 })
+    .onConflictDoUpdate({ target: encryptionStates.userId, set: { generation: 2 } });
+
+  // The page's first request goes out without a generation and is refused. Hold
+  // that refusal until the parallel lookup has already recorded the number.
+  let held = false;
+  await page.route(/\/api\/trpc\/[^?]*vaultExport\.summary/, async (route) => {
+    if (held) return route.continue();
+    held = true;
+    const response = await route.fetch();
+    expect(await response.text()).toContain('GENERATION_MISMATCH');
+    await page.waitForFunction((key) => localStorage.getItem(key) !== null, `sn_enc_gen:${userId}`);
+    await route.fulfill({ response });
+  });
+
+  await page.goto('/export');
+  await expect(include(page, 'Notes')).toBeEnabled();
+  await expect(page.getByText('Could not load your vault summary')).toHaveCount(0);
+  await page.getByRole('textbox', { name: /^Archive password/ }).fill(PASSWORD);
+  await page.getByLabel('Confirm password').fill(PASSWORD);
+  await expect(startButton(page)).toBeEnabled();
+  expect(held).toBe(true);
+});
+
 test('a rotated vault exports every record, not just the first page of each file', async ({ page, browser }) => {
   // Records stream a page at a time, after the request handler has returned.
   // Every page past the first once lost the request's generation there, so a
