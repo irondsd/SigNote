@@ -12,7 +12,7 @@ import {
   signOut,
 } from '../utils/emailSignIn';
 import { waitForCode } from '../utils/emailInbox';
-import { trpcData, trpcMutate, trpcQuery } from '../utils/trpc';
+import { trpcData, trpcMutate, trpcMutationOf, trpcQuery } from '../utils/trpc';
 import { addVirtualAuthenticator } from '../utils/virtualAuthenticator';
 import { makeAccount } from '../utils/makeAccount';
 import { createTestSession } from '../utils/createTestSession';
@@ -116,6 +116,46 @@ test('signs up, signs back in, and manages passkeys', async ({ page }) => {
     await page.getByRole('button', { name: 'Remove passkey' }).click();
     await expect(page.getByTestId('passkey-row')).toHaveCount(1, { timeout: SERVER_ROUND_TRIP_MS });
   } finally {
+    await authenticator.dispose();
+  }
+});
+
+test('adding a passkey is not undone by a list response from before it existed', async ({ page }) => {
+  const authenticator = await addVirtualAuthenticator(page);
+  // Fetch the first list from the server straight away — so it really is the
+  // empty, pre-registration answer — but keep it from the page until released.
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let fetched!: (body: string) => void;
+  const staleBody = new Promise<string>((resolve) => (fetched = resolve));
+  let delivered!: () => void;
+  const staleDelivered = new Promise<void>((resolve) => (delivered = resolve));
+  let held = false;
+  try {
+    await injectSession(page, await createTestSession(makeAccount().account.address));
+    await page.route(/\/api\/trpc\/[^?]*passkeys\.list/, async (route) => {
+      if (held) return route.continue();
+      held = true;
+      const response = await route.fetch();
+      fetched(await response.text());
+      await released;
+      await route.fulfill({ response }).catch(() => undefined);
+      delivered();
+    });
+
+    await page.goto('/passkeys');
+    expect(await staleBody).not.toContain('nickname');
+
+    const registered = page.waitForResponse(trpcMutationOf('passkeys.finishRegistration'));
+    await page.getByTestId('add-passkey-btn').click();
+    expect((await registered).ok()).toBe(true);
+    expect(await trpcData<unknown[]>(await trpcQuery(page.request, 'passkeys.list'))).toHaveLength(1);
+
+    release();
+    await staleDelivered;
+    await expect(page.getByTestId('passkey-row')).toHaveCount(1, { timeout: SERVER_ROUND_TRIP_MS });
+  } finally {
+    release();
     await authenticator.dispose();
   }
 });

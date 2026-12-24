@@ -17,6 +17,7 @@ import {
   type CreatedPasskey,
   type PrfResult,
 } from '@/lib/otpBiometric';
+import { refetchAfterWrite } from '@/lib/refetchAfterWrite';
 import { trpcClient } from '@/lib/trpcClient';
 import s from './AuthEnrollment.module.scss';
 
@@ -139,7 +140,7 @@ export function BiometricSetup({ userId, keyBits, onComplete, onCancel }: Biomet
     // its own even if the biometric half cannot be completed.
     try {
       await trpcClient.passkeys.finishRegistration.mutate({ response: created.registration });
-      void queryClient.invalidateQueries({ queryKey: ['passkeys', userId] });
+      void refetchAfterWrite(queryClient, ['passkeys', userId]);
     } catch {
       toast.warning('The passkey works for unlocking codes here, but could not be added as a sign-in method.');
     }
