@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { makeAccount } from '../utils/makeAccount';
 import { seedNotes } from '../fixtures/seedNotes';
 import { NotesPage } from '../pages/NotesPage';
-import { settleModal } from '../utils/settleModal';
+import { clickModalButton } from '../utils/settleModal';
 
 test.describe.configure({ mode: 'parallel' });
 
@@ -24,8 +24,7 @@ async function openHistory(notesPage: NotesPage, title: string) {
   const page = notesPage.page;
   await notesPage.noteCard(title).click();
   await expect(page.getByTestId('note-title')).toBeVisible();
-  await settleModal(page);
-  await page.getByTestId('more-actions-btn').click();
+  await clickModalButton(page, 'more-actions-btn');
   await page.getByTestId('version-history-item').click();
   await expect(page.getByTestId('version-sidebar')).toBeVisible();
 }
@@ -41,8 +40,7 @@ test.describe('version history', () => {
 
     await notesPage.noteCard(`${tag} head`).click();
     await expect(page.getByTestId('note-title')).toBeVisible();
-    await settleModal(page);
-    await page.getByTestId('more-actions-btn').click();
+    await clickModalButton(page, 'more-actions-btn');
 
     await page.getByTestId('version-history-item').click();
 
@@ -125,17 +123,16 @@ test.describe('version history', () => {
     await notesPage.signInDirectly(account.address);
 
     await notesPage.noteCard(`${tag} note`).click();
-    await settleModal(page);
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
     await page.getByTestId('note-title-input').fill(`${tag} edited`);
 
     const patchPromise = page.waitForResponse(
       (r) => r.url().includes('notes.update') && r.request().method() === 'POST',
     );
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
     await patchPromise;
 
-    await page.getByTestId('more-actions-btn').click();
+    await clickModalButton(page, 'more-actions-btn');
     await page.getByTestId('version-history-item').click();
 
     await expect(page.getByTestId('version-count')).toHaveText('2');
@@ -161,16 +158,16 @@ test.describe('version history', () => {
     await page.getByTestId('version-history-close').click();
 
     // Edit the note; this records a fresh snapshot of the head.
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
     await page.getByTestId('note-title-input').fill(`${tag} edited`);
     const patchPromise = page.waitForResponse(
       (r) => r.url().includes('notes.update') && r.request().method() === 'POST',
     );
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
     await patchPromise;
 
     // Reopening history must show the new snapshot, not the cached list.
-    await page.getByTestId('more-actions-btn').click();
+    await clickModalButton(page, 'more-actions-btn');
     await page.getByTestId('version-history-item').click();
     await expect(page.getByTestId('version-count')).toHaveText('4');
     await expect(page.getByTestId('version-row')).toHaveCount(4);

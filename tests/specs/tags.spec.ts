@@ -5,7 +5,7 @@ import { SealsPage } from '../pages/SealsPage';
 import { makeAccount } from '../utils/makeAccount';
 import { seedTags } from '../fixtures/seedTags';
 import { trpcGet, trpcPost, trpcMutate, trpcBatchData } from '../utils/trpc';
-import { settleModal } from '../utils/settleModal';
+import { clickModalButton, settleModal } from '../utils/settleModal';
 
 test.describe.configure({ mode: 'parallel' });
 
@@ -23,7 +23,7 @@ test.describe('tags', () => {
     );
     await page.getByTestId('new-note-btn').click();
     await page.getByTestId('note-title-input').fill(title);
-    await page.getByTestId('save-note-btn').click();
+    await clickModalButton(page, 'save-note-btn');
     await createPost;
     await page.waitForResponse((r) => r.url().includes('/api/trpc/notes.list') && r.request().method() === 'GET');
     await expect(notesPage.noteCard(title)).toBeVisible();
@@ -77,7 +77,7 @@ test.describe('tags', () => {
     await outside.click();
     await expect(page.getByTestId('tag-palette')).toBeHidden();
 
-    await page.getByTestId('more-actions-btn').click();
+    await clickModalButton(page, 'more-actions-btn');
     const pinItem = page.getByRole('button', { name: /pin to top/i });
     await expect(pinItem).toBeVisible();
     await outside.click();
@@ -359,7 +359,7 @@ test.describe('tag management UI', () => {
     const created = page.waitForResponse(
       (r) => r.url().includes('/api/trpc/notes.') && r.request().method() === 'POST' && r.ok(),
     );
-    await page.getByTestId('save-note-btn').click();
+    await clickModalButton(page, 'save-note-btn');
     const body = await trpcBatchData<{ tags: string[] }>(await created);
     expect(body.tags).toEqual([tag._id]);
 

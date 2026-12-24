@@ -5,7 +5,7 @@ import { seedSecrets } from '../fixtures/seedSecrets';
 import { NotesPage } from '../pages/NotesPage';
 import { SecretsPage } from '../pages/SecretsPage';
 import { clearSession } from '../utils/clearSession';
-import { settleModal } from '../utils/settleModal';
+import { clickModalButton, settleModal } from '../utils/settleModal';
 
 test.describe.configure({ mode: 'parallel' });
 
@@ -68,7 +68,7 @@ test.describe('modal close - backdrop click', () => {
     await settleModal(page);
 
     // Enter edit mode
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
 
     // Click outside the modal — should NOT close (disableClose=true during editing)
     await page.mouse.click(5, 5);

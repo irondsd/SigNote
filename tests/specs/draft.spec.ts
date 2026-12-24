@@ -6,7 +6,7 @@ import { SecretsPage } from '../pages/SecretsPage';
 import { SealsPage } from '../pages/SealsPage';
 import { clearSession } from '../utils/clearSession';
 import { trpcMutationOf } from '../utils/trpc';
-import { settleModal } from '../utils/settleModal';
+import { clickModalButton } from '../utils/settleModal';
 
 test.describe.configure({ mode: 'parallel' });
 
@@ -47,7 +47,8 @@ test.describe('draft saving', () => {
     await page.getByTestId('tiptap-editor').click();
     await page.keyboard.type('Draft body here');
 
-    await page.waitForTimeout(700); // debounce is 500ms
+    // Saving is debounced, so wait for the finished text rather than a fixed time.
+    await expect.poll(async () => (await getDraft(page))?.content ?? '').toContain('Draft body here');
 
     const draft = await getDraft(page);
     expect(draft).not.toBeNull();
@@ -66,9 +67,7 @@ test.describe('draft saving', () => {
 
     // Only fill in the title — leave content empty
     await page.getByTestId('note-title-input').fill('Title only, no content');
-    await page.waitForTimeout(700);
-
-    expect(await getDraft(page)).toMatchObject({ title: 'Title only, no content' });
+    await expect.poll(() => getDraft(page)).toMatchObject({ title: 'Title only, no content' });
   });
 
   test('new draft overwrites old draft', async ({ page }) => {
@@ -306,7 +305,7 @@ test.describe('note draft restore', () => {
 
     // Save the note
     const postPromise = page.waitForResponse(trpcMutationOf('notes.'));
-    await page.getByTestId('save-note-btn').click();
+    await clickModalButton(page, 'save-note-btn');
     await postPromise;
 
     // Draft should be cleared
@@ -525,8 +524,7 @@ test.describe('unsaved changes confirmation', () => {
 
     // Open note modal and edit
     await notesPage.noteCard('Unsaved Test').click();
-    await settleModal(page);
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
     await page.getByTestId('tiptap-editor').click();
     await page.keyboard.type(' modified');
 
@@ -548,8 +546,7 @@ test.describe('unsaved changes confirmation', () => {
 
     // Open, edit, close, discard
     await notesPage.noteCard('Discard Test').click();
-    await settleModal(page);
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
     await page.getByTestId('tiptap-editor').click();
     await page.keyboard.type(' extra');
 

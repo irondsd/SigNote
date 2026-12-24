@@ -133,6 +133,13 @@ test.describe('authenticator', () => {
 
     const code = authPage.card('Alpha').getByTestId('auth-code');
     await expect(code).toHaveText(/\d{3}/, { timeout: 10000 });
+    // Codes roll over every 30s. Start with time to spare, so the one read here
+    // is still the one on the card when it is clicked.
+    await expect
+      .poll(async () => Number(/(\d+)s/.exec((await page.getByTestId('auth-clock').textContent()) ?? '')?.[1]), {
+        timeout: 15000,
+      })
+      .toBeGreaterThan(8);
     const shown = (await code.textContent())!.replace(/\s+/g, '');
 
     await authPage.card('Alpha').click();

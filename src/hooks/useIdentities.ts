@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
+import { refetchAfterWrite } from '@/lib/refetchAfterWrite';
 import { trpcClient } from '@/lib/trpcClient';
 
 export type Identity = {
@@ -28,10 +29,10 @@ export const useUnlinkIdentity = () => {
   return useMutation({
     mutationFn: (provider: string) => trpcClient.identities.unlink.mutate({ provider: provider as 'siwe' | 'google' }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['identities', userId] });
+      void refetchAfterWrite(queryClient, ['identities', userId]);
       // Unlinking can release the address that identity proved, which flips the
       // Email row from read-only to removable.
-      queryClient.invalidateQueries({ queryKey: ['email-method', userId] });
+      void refetchAfterWrite(queryClient, ['email-method', userId]);
     },
   });
 };

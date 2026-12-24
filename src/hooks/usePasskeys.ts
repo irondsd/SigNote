@@ -6,6 +6,7 @@ import { useSyncExternalStore } from 'react';
 import { startRegistration, type PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/browser';
 
 import { browserSupportsWebAuthn } from '@/lib/passkeyClient';
+import { refetchAfterWrite } from '@/lib/refetchAfterWrite';
 import { trpcClient } from '@/lib/trpcClient';
 
 export type Passkey = {
@@ -46,7 +47,7 @@ export function useAddPasskey() {
       const response = await startRegistration({ optionsJSON });
       return trpcClient.passkeys.finishRegistration.mutate({ response });
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['passkeys', userId] }),
+    onSuccess: () => refetchAfterWrite(queryClient, ['passkeys', userId]),
   });
 }
 
@@ -56,7 +57,7 @@ export function useRenamePasskey() {
   const userId = session?.user?.id;
   return useMutation({
     mutationFn: (input: { id: string; nickname: string }) => trpcClient.passkeys.rename.mutate(input),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['passkeys', userId] }),
+    onSuccess: () => refetchAfterWrite(queryClient, ['passkeys', userId]),
   });
 }
 
@@ -67,9 +68,9 @@ export function useRemovePasskey() {
   return useMutation({
     mutationFn: (id: string) => trpcClient.passkeys.remove.mutate({ id }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['passkeys', userId] });
-      queryClient.invalidateQueries({ queryKey: ['identities', userId] });
-      queryClient.invalidateQueries({ queryKey: ['email-method', userId] });
+      void refetchAfterWrite(queryClient, ['passkeys', userId]);
+      void refetchAfterWrite(queryClient, ['identities', userId]);
+      void refetchAfterWrite(queryClient, ['email-method', userId]);
     },
   });
 }

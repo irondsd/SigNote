@@ -11,7 +11,7 @@ import { seedSecrets } from '../fixtures/seedSecrets';
 import { seedSeals } from '../fixtures/seedSeals';
 import { SecretsPage } from '../pages/SecretsPage';
 import { SealsPage } from '../pages/SealsPage';
-import { settleModal } from '../utils/settleModal';
+import { clickModalButton } from '../utils/settleModal';
 import { trpcMutationOf } from '../utils/trpc';
 import { testDb } from '../fixtures/db';
 import { sealNoteVersions, secretNoteVersions } from '../../src/db/schema';
@@ -84,10 +84,9 @@ test.describe('locking covers creation and history', () => {
       await model.signInDirectly(account.address);
       await model.unlock();
       await page.getByTestId('secret-card').filter({ hasText: title }).click();
-      if (tier === 'Seal') await page.getByTestId('decrypt-btn').click();
+      if (tier === 'Seal') await clickModalButton(page, 'decrypt-btn');
       await expect(page.getByTestId('tiptap-editor')).toContainText(sentinel);
-      await settleModal(page);
-      await page.getByTestId('more-actions-btn').click();
+      await clickModalButton(page, 'more-actions-btn');
       await page.getByTestId('version-history-item').click();
       await expect(page.getByTestId('version-row')).toHaveCount(2);
       await page.getByTestId('version-row').last().click();
@@ -107,7 +106,7 @@ test.describe('locking covers creation and history', () => {
         // The lock re-encrypted the head, so the seal is back to its own
         // placeholder and "Decrypt to view" — nothing left for a cover to hide.
         await expect(page.getByTestId('note-content-veil')).not.toBeVisible();
-        await page.getByTestId('decrypt-btn').click();
+        await clickModalButton(page, 'decrypt-btn');
       } else {
         await expect(page.getByTestId('note-content-veil')).toBeVisible();
         await page.getByTestId('reveal-content-btn').click();
@@ -230,13 +229,13 @@ test.describe('soft lock', () => {
     // Open the secret modal and enter editing mode
     await page.getByTestId('secret-card').click();
     await expect(page.getByTestId('tiptap-editor')).toBeVisible({ timeout: 10000 });
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
 
     // Soft lock while in editing mode
     await secretsPage.simulateTabHidden();
 
     // Click Save — should NOT show passphrase modal
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
     await expect(page.getByPlaceholder('Your passphrase')).not.toBeVisible();
     // Editing mode should exit after save
     await expect(page.getByTestId('save-btn')).not.toBeVisible({ timeout: 10000 });
@@ -257,7 +256,7 @@ test.describe('soft lock — seals', () => {
 
     // Open the seal and decrypt it
     await sealsPage.sealCard('SoftLock Seal').click();
-    await page.getByTestId('decrypt-btn').click();
+    await clickModalButton(page, 'decrypt-btn');
     await expect(page.getByText('sealed secret')).toBeVisible({ timeout: 10000 });
 
     // Simulate tab hidden — soft lock fires
@@ -279,7 +278,7 @@ test.describe('soft lock — seals', () => {
 
     // Open the seal and decrypt it
     await sealsPage.sealCard('ReDecrypt Seal').click();
-    await page.getByTestId('decrypt-btn').click();
+    await clickModalButton(page, 'decrypt-btn');
     await expect(page.getByText('soft decrypt test')).toBeVisible({ timeout: 10000 });
 
     // Simulate tab hidden — soft lock fires
@@ -287,7 +286,7 @@ test.describe('soft lock — seals', () => {
     await expect(page.getByTestId('decrypt-btn')).toBeVisible({ timeout: 5000 });
 
     // Click Decrypt — should NOT show passphrase modal, content appears directly
-    await page.getByTestId('decrypt-btn').click();
+    await clickModalButton(page, 'decrypt-btn');
     await expect(page.getByPlaceholder('Your passphrase')).not.toBeVisible();
     await expect(page.getByText('soft decrypt test')).toBeVisible({ timeout: 10000 });
   });
@@ -303,15 +302,15 @@ test.describe('soft lock — seals', () => {
 
     // Open the seal, decrypt, and enter editing mode
     await sealsPage.sealCard('SaveSoftLock Seal').click();
-    await page.getByTestId('decrypt-btn').click();
+    await clickModalButton(page, 'decrypt-btn');
     await expect(page.getByText('save seal after soft lock')).toBeVisible({ timeout: 10000 });
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
 
     // Soft lock while in editing mode
     await sealsPage.simulateTabHidden();
 
     // Click Save — should NOT show passphrase modal
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
     await expect(page.getByPlaceholder('Your passphrase')).not.toBeVisible();
     // Editing mode should exit after save
     await expect(page.getByTestId('save-btn')).not.toBeVisible({ timeout: 10000 });
@@ -415,7 +414,7 @@ test.describe('locking covers an open modal', () => {
     await secretsPage.unlock();
 
     await secretsPage.secretCard('Cover edit').click();
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
     await page.locator('.ProseMirror[contenteditable="true"]').fill(typed);
 
     await secretsPage.simulateTabHidden();
@@ -443,7 +442,7 @@ test.describe('locking covers an open modal', () => {
     await secretsPage.unlock();
 
     await secretsPage.secretCard('Hard cover').click();
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
     await expect(page.getByTestId('tiptap-editor')).toContainText(sentinel, { timeout: 10000 });
 
     // The modal stays open — discarding an unsaved edit is not the lock's job —
@@ -479,7 +478,7 @@ test.describe('locking covers an open modal', () => {
     await expect(page.getByTestId('reveal-content-btn')).not.toBeVisible();
 
     // The single button that is offered is the one that works.
-    await page.getByTestId('decrypt-btn').click();
+    await clickModalButton(page, 'decrypt-btn');
     await page.getByPlaceholder('Your passphrase').fill(SealsPage.PASSPHRASE);
     await page.getByRole('button', { name: 'Unlock', exact: true }).last().click();
     await expect(page.getByTestId('tiptap-editor')).toContainText('sealed body', { timeout: 10000 });
@@ -503,7 +502,7 @@ test.describe('locking covers an open modal', () => {
     await expect(page.getByTestId('note-content-veil')).not.toBeVisible();
 
     // A soft lock costs a click and no passphrase, here as everywhere else.
-    await page.getByTestId('decrypt-btn').click();
+    await clickModalButton(page, 'decrypt-btn');
     await expect(page.getByPlaceholder('Your passphrase')).not.toBeVisible();
     await expect(page.getByTestId('tiptap-editor')).toContainText('sealed body', { timeout: 10000 });
   });
@@ -519,9 +518,9 @@ test.describe('locking covers an open modal', () => {
     await sealsPage.unlock();
 
     await sealsPage.sealCard('Cover seal edit').click();
-    await page.getByTestId('decrypt-btn').click();
+    await clickModalButton(page, 'decrypt-btn');
     await expect(page.getByText(sentinel)).toBeVisible({ timeout: 10000 });
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
 
     await sealsPage.simulateTabHidden();
 

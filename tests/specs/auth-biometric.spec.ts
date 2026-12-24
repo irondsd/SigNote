@@ -20,7 +20,9 @@ async function passkeyCount(page: Page): Promise<number> {
 
 async function fillPassphraseIfAsked(page: Page) {
   const field = page.getByPlaceholder('Your passphrase');
-  if (await field.isVisible({ timeout: 2000 }).catch(() => false)) {
+  // One or the other always follows; `isVisible` alone does not wait for it.
+  await expect(field.or(page.getByTestId('auth-biometric-setup')).first()).toBeVisible({ timeout: 25000 });
+  if (await field.isVisible()) {
     await field.fill(AuthenticatorPage.PASSPHRASE);
     await page.getByRole('button', { name: 'Unlock' }).last().click();
   }
@@ -34,10 +36,11 @@ async function completeBiometricSetup(page: Page, firstAction: RegExp) {
   const go = page.getByTestId('auth-biometric-continue');
   await expect(go).toHaveText(firstAction, { timeout: SERVER_ROUND_TRIP_MS });
   await go.click();
-  await expect(setup.or(page.getByTestId('auth-card').first())).toBeVisible();
-  if (await go.isVisible().catch(() => false)) {
-    if (/Confirm/.test((await go.textContent()) ?? '')) await go.click();
-  }
+  // Either the extra confirmation or the finished list follows. The Confirm
+  // button stays until it is pressed, so once seen it is safe to act on.
+  const confirm = setup.getByRole('button', { name: 'Confirm', exact: true });
+  await expect(confirm.or(page.getByTestId('auth-card').first())).toBeVisible({ timeout: SERVER_ROUND_TRIP_MS });
+  if (await confirm.isVisible()) await confirm.click();
   await expect(setup).toBeHidden({ timeout: SERVER_ROUND_TRIP_MS });
 }
 
@@ -75,6 +78,45 @@ test('trusting with biometrics creates one passkey, locks on reload and unlocks 
     await expect(page.getByTestId('auth-locked')).toBeVisible();
     await expect(authPage.cards).toHaveCount(0);
   } finally {
+    await authenticator.dispose();
+  }
+});
+
+test('waits for the passkey options before offering to create one, and can retry them', async ({ page }) => {
+  const authenticator = await addVirtualAuthenticator(page, { prf: true });
+  const releases: (() => void)[] = [];
+  try {
+    const authPage = new AuthenticatorPage(page);
+    const { address, mekBytes } = await authPage.signInDirectly();
+    await seedOtpRecords(address, mekBytes, [{ issuer: 'Alpha' }]);
+    await page.reload();
+
+    // The first request fails and the second is held, so both the retry and the
+    // wait for a slow answer are under the test's control.
+    let requests = 0;
+    await page.route(/\/api\/trpc\/[^?]*passkeys\.registrationOptions/, async (route) => {
+      requests += 1;
+      if (requests === 1) return route.abort();
+      await new Promise<void>((resolve) => releases.push(resolve));
+      await route.continue();
+    });
+
+    await page.getByTestId('auth-trust-biometric').click();
+    await fillPassphraseIfAsked(page);
+    await expect(page.getByText('Could not reach SigNote.')).toBeVisible({ timeout: SERVER_ROUND_TRIP_MS });
+
+    const go = page.getByTestId('auth-biometric-continue');
+    await go.click();
+    await expect.poll(() => releases.length).toBe(1);
+    await expect(go).toBeDisabled();
+
+    releases[0]();
+    await go.click();
+    await expect(authPage.card('Alpha')).toBeVisible({ timeout: SERVER_ROUND_TRIP_MS });
+    expect(await passkeyCount(page)).toBe(1);
+    expect(requests).toBe(2);
+  } finally {
+    releases.forEach((release) => release());
     await authenticator.dispose();
   }
 });

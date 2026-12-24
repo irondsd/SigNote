@@ -4,7 +4,7 @@ import { seedNotes } from '../fixtures/seedNotes';
 import { NotesPage } from '../pages/NotesPage';
 import { clearSession } from '../utils/clearSession';
 import { trpcMutationOf, trpcQuery, trpcData } from '../utils/trpc';
-import { pickNoteStyle, settleModal } from '../utils/settleModal';
+import { clickModalButton, pickNoteStyle, settleModal } from '../utils/settleModal';
 
 type NoteRow = { _id: string; title: string; content: string; color: string | null; updatedAt: string };
 
@@ -57,7 +57,7 @@ test.describe('create note', () => {
 
     const title = `Test Note ${Date.now()}`;
     await page.getByTestId('note-title-input').fill(title);
-    await page.getByTestId('save-note-btn').click();
+    await clickModalButton(page, 'save-note-btn');
 
     await expect(notesPage.noteCard(title)).toBeVisible();
   });
@@ -69,7 +69,7 @@ test.describe('create note', () => {
     await page.getByTestId('new-note-btn').click();
     const title = `Title Only ${Date.now()}`;
     await page.getByTestId('note-title-input').fill(title);
-    await page.getByTestId('save-note-btn').click();
+    await clickModalButton(page, 'save-note-btn');
 
     await expect(notesPage.noteCard(title)).toBeVisible();
   });
@@ -98,7 +98,7 @@ test.describe('create note', () => {
     await pickNoteStyle(page, 'Yellow');
 
     const postPromise = page.waitForResponse(trpcMutationOf('notes.'));
-    await page.getByTestId('save-note-btn').click();
+    await clickModalButton(page, 'save-note-btn');
     await postPromise;
 
     const notes = await trpcData<NoteRow[]>(await trpcQuery(page.request, 'notes.list', {}));
@@ -243,15 +243,14 @@ test.describe('edit note', () => {
 
     await notesPage.noteCard(title).click();
     await expect(page.getByTestId('note-title')).toBeVisible();
-    await settleModal(page);
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
 
     await page.getByTestId('tiptap-editor').click();
     await page.keyboard.press('Meta+a');
     await page.keyboard.type('New content');
 
     const patchPromise = page.waitForResponse(trpcMutationOf('notes.'));
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
     await patchPromise;
 
     const notes = await trpcData<NoteRow[]>(await trpcQuery(page.request, 'notes.list', {}));
@@ -271,13 +270,12 @@ test.describe('edit note', () => {
 
     await notesPage.noteCard(originalTitle).click();
     await expect(page.getByTestId('note-title')).toBeVisible();
-    await settleModal(page);
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
 
     await page.getByTestId('note-title-input').fill(updatedTitle);
 
     const patchPromise = page.waitForResponse(trpcMutationOf('notes.'));
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
     await patchPromise;
 
     // Updated title visible on card
@@ -299,8 +297,7 @@ test.describe('edit note', () => {
 
     await notesPage.noteCard(originalTitle).click();
     await expect(page.getByTestId('note-title')).toBeVisible();
-    await settleModal(page);
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
 
     // Change title and content
     await page.getByTestId('note-title-input').fill('Changed Title');
@@ -392,13 +389,12 @@ test.describe('date update after save', () => {
 
     await notesPage.noteCard(title).click();
     await expect(page.getByTestId('note-title')).toBeVisible();
-    await settleModal(page);
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
 
     await page.getByTestId('note-title-input').fill(`${title} edited`);
 
     const patchPromise = page.waitForResponse(trpcMutationOf('notes.'));
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
     await patchPromise;
 
     await expect(page.getByTestId('note-date')).toContainText('Updated seconds ago');
@@ -460,8 +456,7 @@ test.describe('modal max height', () => {
 
     await notesPage.noteCard(title).click();
     await expect(page.getByTestId('note-modal')).toBeVisible();
-    await settleModal(page);
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
 
     await settleModal(page);
 

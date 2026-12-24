@@ -36,6 +36,14 @@ export async function settleModal(page: Page): Promise<void> {
   });
 }
 
+type ModalButton = 'edit-btn' | 'save-btn' | 'save-note-btn' | 'more-actions-btn' | 'decrypt-btn';
+
+/** Clicks one of the open modal's own buttons once the modal has settled. */
+export async function clickModalButton(page: Page, testId: ModalButton): Promise<void> {
+  await settleModal(page);
+  await page.getByTestId(testId).click();
+}
+
 /**
  * Opens the note-style picker and picks one swatch by its title.
  *

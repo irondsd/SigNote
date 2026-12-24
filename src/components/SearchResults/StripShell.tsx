@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useEffect, useRef, type ReactNode } from 'react';
+import React, { type ReactNode } from 'react';
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import s from './SearchResults.module.scss';
 import { InlineSvg } from '@irondsd/inline-svg';
+import { useLoadMoreSentinel } from '@/hooks/useLoadMoreSentinel';
 
 const TIER_ICONS = {
   notes: 'notes.svg',
@@ -35,20 +36,8 @@ export function StripShell({
   isLoadingMore,
   children,
 }: StripShellProps) {
-  const sentinelRef = useRef<HTMLDivElement>(null);
+  const sentinelRef = useLoadMoreSentinel({ onLoadMore, hasMore, isLoadingMore, withinParent: true });
   const TierIcon = TIER_ICONS[tier];
-
-  useEffect(() => {
-    if (!sentinelRef.current || !hasMore || !onLoadMore) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting && !isLoadingMore && hasMore) onLoadMore();
-      },
-      { threshold: 0.1, root: sentinelRef.current.parentElement },
-    );
-    observer.observe(sentinelRef.current);
-    return () => observer.disconnect();
-  }, [hasMore, isLoadingMore, onLoadMore]);
 
   return (
     <section className={s.section}>

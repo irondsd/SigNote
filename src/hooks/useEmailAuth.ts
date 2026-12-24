@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
+import { refetchAfterWrite } from '@/lib/refetchAfterWrite';
 import { trpcClient } from '@/lib/trpcClient';
 
 export type EmailMethod = {
@@ -36,7 +37,7 @@ export const useVerifyLink = () => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: { email: string; code: string }) => trpcClient.emailAuth.verifyLink.mutate(input),
-    onSuccess: () => queryClient.invalidateQueries(),
+    onSuccess: () => refetchAfterWrite(queryClient),
   });
 };
 
@@ -44,6 +45,6 @@ export const useDetachEmail = () => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => trpcClient.emailAuth.detach.mutate(),
-    onSuccess: () => queryClient.invalidateQueries(),
+    onSuccess: () => refetchAfterWrite(queryClient),
   });
 };

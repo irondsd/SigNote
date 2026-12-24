@@ -6,6 +6,7 @@ import { seedNotes } from '../fixtures/seedNotes';
 import { seedSecrets } from '../fixtures/seedSecrets';
 import { seedSeals } from '../fixtures/seedSeals';
 import { seedEncryptionProfile } from '../fixtures/seedEncryptionProfile';
+import { clickModalButton } from '../utils/settleModal';
 
 test.describe.configure({ mode: 'parallel' });
 
@@ -77,7 +78,7 @@ test.describe('create failure recovery', () => {
     const failedPost = page.waitForResponse(
       (r) => r.url().includes('/api/trpc/notes.') && r.request().method() === 'POST',
     );
-    await page.getByTestId('save-note-btn').click();
+    await clickModalButton(page, 'save-note-btn');
     await failedPost;
 
     // The optimistic card is rolled back and the failure is reported…
@@ -98,7 +99,7 @@ test.describe('create failure recovery', () => {
     const successPost = page.waitForResponse(
       (r) => r.url().includes('/api/trpc/notes.') && r.request().method() === 'POST' && r.status() !== 500,
     );
-    await page.getByTestId('save-note-btn').click();
+    await clickModalButton(page, 'save-note-btn');
     await successPost;
 
     await expect(noteCard(page, title)).toBeVisible();
@@ -218,7 +219,7 @@ test.describe('edit failure recovery', () => {
     await page.goto('/');
 
     await noteCard(page, originalTitle).click();
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
     await expect(page.getByTestId('note-title-input')).toBeVisible();
 
     const updatedTitle = `${originalTitle} Updated`;
@@ -235,7 +236,7 @@ test.describe('edit failure recovery', () => {
     const failedPatch = page.waitForResponse(
       (r) => r.url().includes('/api/trpc/notes.') && r.request().method() === 'POST',
     );
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
     await failedPatch;
 
     // save-btn still visible means we're back in edit mode
@@ -258,7 +259,7 @@ test.describe('edit failure recovery', () => {
     await unlock(page);
 
     await secretCard(page, originalTitle).click();
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
     await expect(page.getByTestId('note-title-input')).toBeVisible();
 
     const updatedTitle = `${originalTitle} Updated`;
@@ -275,7 +276,7 @@ test.describe('edit failure recovery', () => {
     const failedPatch = page.waitForResponse(
       (r) => r.url().includes('/api/trpc/secrets.') && r.request().method() === 'POST',
     );
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
     await failedPatch;
 
     await expect(page.getByTestId('save-btn')).toBeVisible();
@@ -298,9 +299,9 @@ test.describe('edit failure recovery', () => {
 
     await sealCard(page, originalTitle).click();
     // Seals require decryption before edit mode is available
-    await page.getByTestId('decrypt-btn').click();
+    await clickModalButton(page, 'decrypt-btn');
     await expect(page.getByTestId('tiptap-editor')).toBeVisible({ timeout: 10000 });
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
     await expect(page.getByTestId('note-title-input')).toBeVisible();
 
     const updatedTitle = `${originalTitle} Updated`;
@@ -317,7 +318,7 @@ test.describe('edit failure recovery', () => {
     const failedPatch = page.waitForResponse(
       (r) => r.url().includes('/api/trpc/seals.') && r.request().method() === 'POST',
     );
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
     await failedPatch;
 
     await expect(page.getByTestId('save-btn')).toBeVisible();

@@ -44,7 +44,9 @@ export class AuthenticatorPage extends BasePage {
     await button.click();
 
     const field = this.page.getByPlaceholder('Your passphrase');
-    if (await field.isVisible().catch(() => false)) {
+    // One or the other always follows; `isVisible` alone does not wait for it.
+    await expect(field.or(this.cards.first()).first()).toBeVisible({ timeout: 25000 });
+    if (await field.isVisible()) {
       await field.fill(passphrase);
       await this.page.getByRole('button', { name: 'Unlock' }).last().click();
     }

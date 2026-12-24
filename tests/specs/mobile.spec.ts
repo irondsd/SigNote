@@ -140,18 +140,15 @@ test('header hides on scroll down and reappears on scroll up', async ({ page }) 
 
   // 2. Scroll down 500px — header hides
   await page.evaluate(() => window.scrollTo(0, 500));
-  await page.waitForTimeout(400);
-  expect(await headerY()).toBeLessThan(0);
+  await expect.poll(headerY).toBeLessThan(0);
 
   // 3. Scroll up 40px (to 460px) — header slides back into view
   await page.evaluate(() => window.scrollTo(0, 460));
-  await page.waitForTimeout(400);
-  expect(await headerY()).toBeGreaterThanOrEqual(0);
+  await expect.poll(headerY).toBeGreaterThanOrEqual(0);
 
   // 4. Scroll down 40px (back to 500px) — header hides again
   await page.evaluate(() => window.scrollTo(0, 500));
-  await page.waitForTimeout(400);
-  expect(await headerY()).toBeLessThan(0);
+  await expect.poll(headerY).toBeLessThan(0);
 });
 
 // ─── Test 6: Note modal follows the keyboard-visible viewport ────────────────

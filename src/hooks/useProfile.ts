@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
+import { refetchAfterWrite } from '@/lib/refetchAfterWrite';
 import { trpc } from '@/lib/trpc';
 import { trpcClient } from '@/lib/trpcClient';
 import { toast } from 'sonner';
@@ -57,7 +58,7 @@ export const useUpdateDisplayName = () => {
 
       return trpcClient.profile.setDisplayName.mutate({ displayName });
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['profile', userId] }),
+    onSuccess: () => refetchAfterWrite(queryClient, ['profile', userId]),
     onError: () => {
       toast.error('Failed to update display name. Please try again.');
     },

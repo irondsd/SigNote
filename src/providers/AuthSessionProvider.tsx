@@ -6,6 +6,8 @@ import { SessionProvider, signOut, useSession } from 'next-auth/react';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { queryCacheStorage } from '@/lib/idb';
 import { clearDraft } from '@/lib/draft';
+import { noteDeliberateSignOut } from '@/lib/authRedirect';
+import { onLogoutElsewhere } from '@/lib/logoutChannel';
 import { DesktopAuthCallbackHandler } from '@/components/DesktopAuthCallbackHandler/DesktopAuthCallbackHandler';
 import { rememberLastSignInMethod } from '@/lib/lastSignInMethod';
 import { removeAllVaults } from '@/lib/otpStore';
@@ -58,14 +60,13 @@ function SessionCleanup() {
     }
   }, [status]);
   useEffect(() => {
-    const channel = new BroadcastChannel('signote-auth');
-    channel.onmessage = (e) => {
-      if (e.data?.type === 'logout') {
-        if (e.data?.preserveDraft !== true) clearDraft();
-        signOut({ redirect: false });
-      }
-    };
-    return () => channel.close();
+    return onLogoutElsewhere(({ preserveDraft }) => {
+      if (!preserveDraft) clearDraft();
+      // This tab's own in-flight requests now come back 401. Without this they
+      // would announce a second logout, back at whoever signs in next.
+      noteDeliberateSignOut();
+      signOut({ redirect: false });
+    });
   }, []);
   return null;
 }

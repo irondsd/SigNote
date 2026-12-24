@@ -5,7 +5,7 @@ import { seedSecrets } from '../fixtures/seedSecrets';
 import { SecretsPage } from '../pages/SecretsPage';
 import { clearSession } from '../utils/clearSession';
 import { trpcMutationOf, trpcQueryOf, trpcQuery, trpcData } from '../utils/trpc';
-import { pickNoteStyle, settleModal } from '../utils/settleModal';
+import { clickModalButton, pickNoteStyle, settleModal } from '../utils/settleModal';
 
 type SecretRow = { _id: string; title: string; color: string | null; updatedAt: string; encryptedBody: unknown };
 
@@ -218,12 +218,12 @@ test.describe('edit secret', () => {
 
     await secretsPage.secretCard(originalTitle).click();
     await expect(page.getByTestId('note-title')).toBeVisible();
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
 
     await page.getByTestId('note-title-input').fill(updatedTitle);
 
     const patchPromise = page.waitForResponse(trpcMutationOf('secrets.'));
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
     await patchPromise;
 
     await expect(secretsPage.secretCard(updatedTitle)).toBeVisible();
@@ -246,7 +246,7 @@ test.describe('edit secret', () => {
 
     await secretsPage.secretCard(title).click();
     await expect(page.getByTestId('note-title')).toBeVisible();
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
 
     // Clear and type new content in the editor
     await page.getByTestId('tiptap-editor').click();
@@ -254,7 +254,7 @@ test.describe('edit secret', () => {
     await page.keyboard.type('Updated secret content');
 
     const patchPromise = page.waitForResponse(trpcMutationOf('secrets.'));
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
     await patchPromise;
 
     // After save, modal returns to view mode — content state reflects the new value
@@ -408,12 +408,12 @@ test.describe('date update after save', () => {
 
     await secretsPage.secretCard(title).click();
     await expect(page.getByTestId('note-title')).toBeVisible();
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
 
     await page.getByTestId('note-title-input').fill(`${title} edited`);
 
     const patchPromise = page.waitForResponse(trpcMutationOf('secrets.'));
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
     await patchPromise;
 
     await expect(page.getByTestId('note-date')).toContainText('Updated seconds ago');
@@ -461,5 +461,52 @@ test.describe('infinite scroll decryption', () => {
     // And it should be auto-decrypted: no encrypted placeholder, content visible
     await expect(secretsPage.secretCard('Secret 01').getByTestId('encrypted-placeholder')).not.toBeVisible();
     await expect(secretsPage.secretCard('Secret 01')).toContainText('Content of Secret 01');
+  });
+
+  test('keeps loading when visibility changes arrive batched', async ({ page }) => {
+    // A busy main thread delivers several queued entries in one callback. Force
+    // that: hold each observer's entries briefly and hand them over together.
+    await page.addInitScript(() => {
+      const Native = window.IntersectionObserver;
+      window.IntersectionObserver = class extends Native {
+        constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+          let queued: IntersectionObserverEntry[] = [];
+          super((entries, observer) => {
+            queued.push(...entries);
+            if (queued.length > entries.length) return;
+            setTimeout(() => {
+              const batch = queued;
+              queued = [];
+              callback(batch, observer);
+            }, 500);
+          }, options);
+        }
+      };
+    });
+
+    const { account } = makeAccount();
+    const { mekBytes } = await seedEncryptionProfile(account.address, SecretsPage.PASSPHRASE);
+    await seedSecrets(
+      account.address,
+      mekBytes,
+      Array.from({ length: 35 }, (_, i) => ({ title: `Batch ${String(i + 1).padStart(2, '0')}`, content: 'x' })),
+    );
+
+    const secretsPage = new SecretsPage(page);
+    await secretsPage.signInDirectly(account.address);
+    await expect(secretsPage.secretCard('Batch 06')).toBeVisible();
+    // Two frames: the sentinel's "out of view" entry is queued before it moves.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              window.scrollTo(0, document.body.scrollHeight);
+              resolve();
+            }),
+          ),
+        ),
+    );
+    await expect(secretsPage.secretCard('Batch 01')).toBeVisible();
   });
 });
