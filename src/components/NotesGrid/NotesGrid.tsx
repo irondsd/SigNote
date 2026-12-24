@@ -4,7 +4,7 @@ import { useState } from 'react';
 import type { CachedNote } from '@/hooks/useNoteMutations';
 import { NoteCard } from '@/components/NoteCard/NoteCard';
 import { SortableNoteCard } from '@/components/NoteCard/SortableNoteCard';
-import { NoteModal } from '@/components/NoteModal/NoteModal';
+import { NoteModal } from '@/components/NoteModal/LazyNoteModals';
 import { BaseGrid } from '@/components/BaseGrid/BaseGrid';
 import { getStableKey } from '@/lib/stableKeyStore';
 import { setNoteIdParam, clearNoteIdParam } from '@/utils/noteIdUrl';

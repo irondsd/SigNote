@@ -3,7 +3,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
-import posthog from 'posthog-js';
+import posthog from '@/lib/analytics';
 import { toast } from 'sonner';
 
 import {

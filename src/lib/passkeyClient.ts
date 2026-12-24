@@ -8,7 +8,7 @@ import {
   type PublicKeyCredentialRequestOptionsJSON,
 } from '@simplewebauthn/browser';
 import { signIn } from 'next-auth/react';
-import posthog from 'posthog-js';
+import posthog from '@/lib/analytics';
 
 import { trpcClient } from '@/lib/trpcClient';
 

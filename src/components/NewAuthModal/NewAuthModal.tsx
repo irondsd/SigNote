@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Camera, ImageDown, KeyRound, Link2, X } from 'lucide-react';
 import { toast } from 'sonner';
-import posthog from 'posthog-js';
+import posthog from '@/lib/analytics';
 
 import { Backdrop } from '@/components/Backdrop/Backdrop';
 import { Modal } from '@/components/Modal/Modal';

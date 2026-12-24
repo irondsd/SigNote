@@ -1,7 +1,7 @@
 'use client';
 
 import { Search } from 'lucide-react';
-import posthog from 'posthog-js';
+import posthog from '@/lib/analytics';
 import { Button } from '@/components/ui/button';
 import { useSearchPalette } from '@/contexts/SearchPaletteContext';
 import s from './PageHeader.module.scss';

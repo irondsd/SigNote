@@ -5,7 +5,7 @@ import { CheckCircle, HelpCircle, KeyRound, Loader2, XCircle } from 'lucide-reac
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
-import posthog from 'posthog-js';
+import posthog from '@/lib/analytics';
 import { MAX_PASSPHRASE_LENGTH, MIN_PASSPHRASE_LENGTH } from '@/config/constants';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';

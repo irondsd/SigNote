@@ -2,11 +2,11 @@
 
 import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import posthog from 'posthog-js';
+import posthog from '@/lib/analytics';
 import { beginDesktopAuth } from '@/lib/desktopAuth';
 import { DesktopGoogleSignInButton } from '../DesktopGoogleSignInButton';
 
-jest.mock('posthog-js', () => ({
+jest.mock('@/lib/analytics', () => ({
   __esModule: true,
   default: { capture: jest.fn() },
 }));

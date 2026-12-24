@@ -1,7 +1,7 @@
 import type { EditorView } from '@tiptap/pm/view';
 import type { EditorState } from '@tiptap/pm/state';
 import { toast } from 'sonner';
-import posthog from 'posthog-js';
+import posthog from '@/lib/analytics';
 import { MAX_FILE_SIZE, ALLOWED_MIME_TYPES, isImageMime, UPLOAD_COUNTER_KEY } from '@/config/fileConstants';
 import type { FileEncryptionContext } from './uploadFile';
 import { generationHeaders } from '@/lib/encryptionGeneration';

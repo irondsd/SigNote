@@ -2,7 +2,7 @@
 
 import { signIn } from 'next-auth/react';
 import { toast } from 'sonner';
-import posthog from 'posthog-js';
+import posthog from '@/lib/analytics';
 import { useSiweSign } from '@/hooks/useSiweSign';
 import { EthereumIcon } from '../icons/SignInIcons';
 import { SignInMethodButton } from '@/components/SignInMethodButton/SignInMethodButton';

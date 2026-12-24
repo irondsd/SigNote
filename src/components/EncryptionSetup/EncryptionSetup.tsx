@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { ShieldCheck, AlertTriangle } from 'lucide-react';
-import posthog from 'posthog-js';
+import posthog from '@/lib/analytics';
 import { useEncryption } from '@/contexts/EncryptionContext';
 import { Button } from '@/components/ui/button';
 import { PassphrasePairFields } from '@/components/PassphrasePairFields/PassphrasePairFields';

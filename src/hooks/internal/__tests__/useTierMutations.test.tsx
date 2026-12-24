@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider, type InfiniteData } from '@tanstack/r
 import { type ReactNode } from 'react';
 import { useCreateTier, useDeleteTier, useUndeleteTier, useUpdateTier } from '../useTierMutations';
 
-jest.mock('posthog-js', () => ({ capture: jest.fn() }));
+jest.mock('@/lib/analytics', () => ({ capture: jest.fn() }));
 jest.mock('sonner', () => ({ toast: { error: jest.fn() } }));
 jest.mock('next-auth/react', () => ({
   useSession: () => ({ status: 'authenticated', data: { user: { id: 'user' } } }),

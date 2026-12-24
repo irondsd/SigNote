@@ -1,6 +1,7 @@
 import { fetchRequestHandler } from '@trpc/server/adapters/fetch';
 import { NextResponse } from 'next/server';
 
+import { timeNotesRequest } from '@/server/notesTiming';
 import { createContext } from '@/server/context';
 import { appRouter } from '@/server/routers/_app';
 
@@ -104,12 +105,16 @@ const handler = async (req: Request) => {
     }
   }
 
-  const response = await fetchRequestHandler({
-    endpoint: '/api/trpc',
-    req: forwardedReq,
-    router: appRouter,
-    createContext: () => createContext({ req: forwardedReq }),
-  });
+  const run = () =>
+    fetchRequestHandler({
+      endpoint: '/api/trpc',
+      req: forwardedReq,
+      router: appRouter,
+      createContext: () => createContext({ req: forwardedReq }),
+    });
+  // A mixed batch can have overlapping transactions. Report phases only
+  // for the standalone notes request so they remain unambiguous.
+  const response = decodedPathname(req).endsWith('/notes.list') ? await timeNotesRequest(run) : await run();
   response.headers.set('Cache-Control', noStore['Cache-Control']);
   return response;
 };
