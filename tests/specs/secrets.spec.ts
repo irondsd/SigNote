@@ -462,4 +462,51 @@ test.describe('infinite scroll decryption', () => {
     await expect(secretsPage.secretCard('Secret 01').getByTestId('encrypted-placeholder')).not.toBeVisible();
     await expect(secretsPage.secretCard('Secret 01')).toContainText('Content of Secret 01');
   });
+
+  test('keeps loading when visibility changes arrive batched', async ({ page }) => {
+    // A busy main thread delivers several queued entries in one callback. Force
+    // that: hold each observer's entries briefly and hand them over together.
+    await page.addInitScript(() => {
+      const Native = window.IntersectionObserver;
+      window.IntersectionObserver = class extends Native {
+        constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+          let queued: IntersectionObserverEntry[] = [];
+          super((entries, observer) => {
+            queued.push(...entries);
+            if (queued.length > entries.length) return;
+            setTimeout(() => {
+              const batch = queued;
+              queued = [];
+              callback(batch, observer);
+            }, 500);
+          }, options);
+        }
+      };
+    });
+
+    const { account } = makeAccount();
+    const { mekBytes } = await seedEncryptionProfile(account.address, SecretsPage.PASSPHRASE);
+    await seedSecrets(
+      account.address,
+      mekBytes,
+      Array.from({ length: 35 }, (_, i) => ({ title: `Batch ${String(i + 1).padStart(2, '0')}`, content: 'x' })),
+    );
+
+    const secretsPage = new SecretsPage(page);
+    await secretsPage.signInDirectly(account.address);
+    await expect(secretsPage.secretCard('Batch 06')).toBeVisible();
+    // Two frames: the sentinel's "out of view" entry is queued before it moves.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              window.scrollTo(0, document.body.scrollHeight);
+              resolve();
+            }),
+          ),
+        ),
+    );
+    await expect(secretsPage.secretCard('Batch 01')).toBeVisible();
+  });
 });

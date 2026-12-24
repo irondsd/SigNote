@@ -1,6 +1,6 @@
 'use client';
 
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
 import {
   DndContext,
   closestCenter,
@@ -16,6 +16,7 @@ import {
 const clearDragging = () => delete document.body.dataset.dragging;
 import { SortableContext } from '@dnd-kit/sortable';
 import { createVariableGridSortingStrategy, measureNaturalGridItemHeights } from '@/utils/variableGridSortingStrategy';
+import { useLoadMoreSentinel } from '@/hooks/useLoadMoreSentinel';
 import { useReorder } from '@/hooks/useReorder';
 import { calculatePosition } from '@/utils/calculatePosition';
 import s from './BaseGrid.module.scss';
@@ -62,7 +63,7 @@ export function BaseGrid<T extends BaseItem>({
   const [activeNote, setActiveNote] = useState<T | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const [naturalHeights, setNaturalHeights] = useState<number[] | null>(null);
-  const sentinelRef = useRef<HTMLDivElement>(null);
+  const sentinelRef = useLoadMoreSentinel({ onLoadMore, hasMore, isLoadingMore });
   const reorderMutation = useReorder(reorderType);
 
   const pointerSensor = useSensor(PointerSensor, { activationConstraint: { distance: 8 } });
@@ -136,18 +137,6 @@ export function BaseGrid<T extends BaseItem>({
     },
     [notes, getId, reorderMutation],
   );
-
-  useEffect(() => {
-    if (!sentinelRef.current || !hasMore || !onLoadMore) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting && !isLoadingMore && hasMore) onLoadMore();
-      },
-      { threshold: 0.1 },
-    );
-    observer.observe(sentinelRef.current);
-    return () => observer.disconnect();
-  }, [hasMore, isLoadingMore, onLoadMore]);
 
   if (!notes || notes.length === 0) {
     return null;
