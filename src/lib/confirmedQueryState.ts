@@ -1,39 +1,57 @@
-import { QueryClient, dehydrate, hydrate, type DehydratedState, type InfiniteData } from '@tanstack/react-query';
-import { rollbackItem, sortTierLists, type Snapshot, type WithId } from '@/lib/queryCache';
+import { hashKey, type QueryClient, type DehydratedState, type InfiniteData } from '@tanstack/react-query';
+import { rollbackListItem, sortTierList, type Snapshot, type WithId } from '@/lib/queryCache';
 
-/** Persist confirmed rows while keeping the live UI optimistic. Recovery drafts
- * hold in-flight content; offline reads retain the last confirmed note list. */
+type List = InfiniteData<WithId[]>;
+type PendingEdit = {
+  snapshots?: Snapshot<WithId>[];
+  tempId?: string;
+  reordered?: boolean;
+  patch?: Partial<WithId>;
+};
+
+const isTier = (root: unknown) => root === 'notes' || root === 'secrets' || root === 'seals';
+
+const temporary = (note: WithId) => note._id.startsWith('temp-');
+
+// Older snapshots can contain abandoned optimistic creates. Reuse clean pages.
+function withoutTemporaryRows(data: List): List {
+  if (!data.pages.some((page) => page.some(temporary))) return data;
+  return { ...data, pages: data.pages.map((page) => page.filter((note) => !temporary(note))) };
+}
+
+/** Persist confirmed rows without touching live data or changing its freshness.
+ * Undo pending edits newest first so overlapping edits unwind in order. */
 export function confirmedQueryState(client: QueryClient, state: DehydratedState): DehydratedState {
-  const copy = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
-  hydrate(copy, { ...state, mutations: [] });
-  const pending = client
-    .getMutationCache()
-    .getAll()
-    .filter((mutation) => mutation.state.status === 'pending');
-  for (const mutation of pending.reverse()) {
-    const root = mutation.options.mutationKey?.[0];
-    if (typeof root !== 'string' || !['notes', 'secrets', 'seals'].includes(root)) continue;
-    const context = mutation.state.context as
-      { snapshots?: Snapshot<WithId>[]; tempId?: string; reordered?: boolean; patch?: Partial<WithId> } | undefined;
-    const vars = mutation.state.variables as { id?: string } | string | undefined;
-    const id = context?.tempId ?? (typeof vars === 'string' ? vars : vars?.id);
-    if (id && context?.snapshots) {
-      rollbackItem(copy, context.snapshots, id, context.patch, context.reordered);
-      if (context.patch && 'pinned' in context.patch) sortTierLists(copy, context.snapshots);
+  const edits = client.getMutationCache().findAll({ status: 'pending' }).reverse();
+  const lists = new Map<string, List>();
+  if (edits.length) {
+    for (const query of state.queries) {
+      if (isTier(query.queryKey[0])) lists.set(query.queryHash, query.state.data as List);
     }
   }
-  // Also drop abandoned temp rows restored from older app versions.
-  for (const root of ['notes', 'secrets', 'seals']) {
-    copy.setQueriesData<InfiniteData<WithId[]>>({ queryKey: [root] }, (data) =>
-      data
-        ? {
-            ...data,
-            pages: data.pages.map((page) => page.filter((note) => !note._id.startsWith('temp-'))),
-          }
-        : data,
-    );
+  for (const edit of edits) {
+    if (!isTier(edit.options.mutationKey?.[0])) continue;
+    const context = edit.state.context as PendingEdit | undefined;
+    const vars = edit.state.variables as { id?: string } | string | undefined;
+    const id = context?.tempId ?? (typeof vars === 'string' ? vars : vars?.id);
+    if (!id || !context?.snapshots) continue;
+
+    for (const [key, before] of context.snapshots) {
+      if (!before) continue;
+      const hash = hashKey(key);
+      const current = lists.get(hash);
+      if (!current) continue;
+      const restored = rollbackListItem(current, before, id, context.patch, context.reordered);
+      const resort = !key[3] && context.patch && ('pinned' in context.patch || 'snoozedUntil' in context.patch);
+      lists.set(hash, resort ? sortTierList(restored) : restored);
+    }
   }
-  const confirmed = dehydrate(copy, { shouldDehydrateMutation: () => false });
-  copy.clear();
-  return confirmed;
+
+  const queries = state.queries.map((query) => {
+    if (!isTier(query.queryKey[0]) || !query.state.data) return query;
+    const current = query.state.data as List;
+    const data = withoutTemporaryRows(lists.get(query.queryHash) ?? current);
+    return data === current ? query : { ...query, state: { ...query.state, data } };
+  });
+  return { queries, mutations: [] };
 }
