@@ -47,7 +47,8 @@ test.describe('draft saving', () => {
     await page.getByTestId('tiptap-editor').click();
     await page.keyboard.type('Draft body here');
 
-    await page.waitForTimeout(700); // debounce is 500ms
+    // Saving is debounced, so wait for the finished text rather than a fixed time.
+    await expect.poll(async () => (await getDraft(page))?.content ?? '').toContain('Draft body here');
 
     const draft = await getDraft(page);
     expect(draft).not.toBeNull();
@@ -66,9 +67,7 @@ test.describe('draft saving', () => {
 
     // Only fill in the title — leave content empty
     await page.getByTestId('note-title-input').fill('Title only, no content');
-    await page.waitForTimeout(700);
-
-    expect(await getDraft(page)).toMatchObject({ title: 'Title only, no content' });
+    await expect.poll(() => getDraft(page)).toMatchObject({ title: 'Title only, no content' });
   });
 
   test('new draft overwrites old draft', async ({ page }) => {

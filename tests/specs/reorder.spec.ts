@@ -6,6 +6,7 @@ import { seedNotes } from '../fixtures/seedNotes';
 import { NotesPage } from '../pages/NotesPage';
 import { clearSession } from '../utils/clearSession';
 import { trpcMutationOf, trpcGet } from '../utils/trpc';
+import { waitForCardsAtRest, waitForDropTarget } from '../utils/drag';
 
 test.describe.configure({ mode: 'parallel' });
 
@@ -17,14 +18,7 @@ const startDrag = async (page: Page, sourceTitle: string, targetTitle: string) =
   const notes: Array<{ _id: string; title: string }> = await (await trpcGet(page.request, 'notes.list')).json();
   const targetId = notes.find((note) => note.title === targetTitle)?._id;
   if (!targetId) throw new Error(`Note "${targetTitle}" not found`);
-  // A previous drop may still be sliding cards into place; measure them at rest.
-  await expect
-    .poll(() =>
-      page
-        .locator('[data-sortable-item], [data-sortable-content]')
-        .evaluateAll((items) => items.reduce((moving, item) => moving + item.getAnimations().length, 0)),
-    )
-    .toBe(0);
+  await waitForCardsAtRest(page);
   const sourceBox = await notesPage.noteCard(sourceTitle).boundingBox();
   const targetBox = await notesPage.noteCard(targetTitle).boundingBox();
   if (!sourceBox || !targetBox) throw new Error('Card bounding box not found');
@@ -36,10 +30,7 @@ const startDrag = async (page: Page, sourceTitle: string, targetTitle: string) =
   await page.mouse.down();
   await page.mouse.move(sx + 15, sy, { steps: 5 }); // cross 8px PointerSensor threshold
   await page.mouse.move(tx, ty, { steps: 20 });
-  // The drop target is committed by a React effect after the last move, and a
-  // release before that drops on the previous target. dnd-kit announces the
-  // target in the same commit, so its live region says when releasing is safe.
-  await expect(page.locator('[id^="DndLiveRegion"]')).toContainText(`was moved over droppable area ${targetId}`);
+  await waitForDropTarget(page, targetId);
   return { tx, ty };
 };
 

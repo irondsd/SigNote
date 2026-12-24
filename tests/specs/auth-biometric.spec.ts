@@ -36,10 +36,11 @@ async function completeBiometricSetup(page: Page, firstAction: RegExp) {
   const go = page.getByTestId('auth-biometric-continue');
   await expect(go).toHaveText(firstAction, { timeout: SERVER_ROUND_TRIP_MS });
   await go.click();
-  await expect(setup.or(page.getByTestId('auth-card').first())).toBeVisible();
-  if (await go.isVisible().catch(() => false)) {
-    if (/Confirm/.test((await go.textContent()) ?? '')) await go.click();
-  }
+  // Either the extra confirmation or the finished list follows. The Confirm
+  // button stays until it is pressed, so once seen it is safe to act on.
+  const confirm = setup.getByRole('button', { name: 'Confirm', exact: true });
+  await expect(confirm.or(page.getByTestId('auth-card').first())).toBeVisible({ timeout: SERVER_ROUND_TRIP_MS });
+  if (await confirm.isVisible()) await confirm.click();
   await expect(setup).toBeHidden({ timeout: SERVER_ROUND_TRIP_MS });
 }
 

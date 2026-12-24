@@ -3,6 +3,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { AuthenticatorPage } from '../pages/AuthenticatorPage';
 import { seedOtpRecords } from '../fixtures/seedOtpRecords';
 import { trpcGet, trpcMutationOf } from '../utils/trpc';
+import { waitForCardsAtRest, waitForDropTarget } from '../utils/drag';
 
 test.describe.configure({ mode: 'parallel' });
 
@@ -25,6 +26,7 @@ const serverOrder = async (page: Page): Promise<string[]> => {
  * packed three to a row, so that margin is only a few pixels.
  */
 const drag = async (page: Page, authPage: AuthenticatorPage, from: string, to: string) => {
+  await waitForCardsAtRest(page);
   const source = await authPage.card(from).boundingBox();
   const target = await authPage.card(to).boundingBox();
   if (!source || !target) throw new Error('Card bounding box not found');
@@ -46,6 +48,7 @@ const drag = async (page: Page, authPage: AuthenticatorPage, from: string, to: s
   // recomputes against the settled layout rather than the mid-animation one.
   await page.waitForTimeout(150);
   await page.mouse.move(cx + overshootX, cy + overshootY + 1);
+  await waitForDropTarget(page);
 
   const done = page.waitForResponse(trpcMutationOf('otp.'));
   await page.mouse.up();
