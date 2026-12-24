@@ -49,21 +49,28 @@ export function BiometricSetup({ userId, keyBits, onComplete, onCancel }: Biomet
   const queryClient = useQueryClient();
   const [step, setStep] = useState<Step>('loading');
   const [busy, setBusy] = useState(false);
+  /** Creation options are on their way; until they land there is no ceremony to start. */
+  const [preparing, setPreparing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const configRef = useRef<Config | null>(null);
   const creationOptionsRef = useRef<PublicKeyCredentialCreationOptionsJSON | null>(null);
   const createdRef = useRef<CreatedPasskey | null>(null);
 
   const prepareCreate = useCallback(async () => {
-    creationOptionsRef.current =
-      (await trpcClient.passkeys.registrationOptions.mutate()) as unknown as PublicKeyCredentialCreationOptionsJSON;
+    creationOptionsRef.current = null;
+    setPreparing(true);
+    try {
+      creationOptionsRef.current =
+        (await trpcClient.passkeys.registrationOptions.mutate()) as unknown as PublicKeyCredentialCreationOptionsJSON;
+    } finally {
+      setPreparing(false);
+    }
   }, []);
 
   const goCreate = useCallback(
     (message: string | null = null) => {
       setError(message);
       setStep('create');
-      creationOptionsRef.current = null;
       void prepareCreate().catch(() => setError('Could not reach SigNote. Check your connection and try again.'));
     },
     [prepareCreate],
@@ -113,7 +120,11 @@ export function BiometricSetup({ userId, keyBits, onComplete, onCancel }: Biomet
 
   const create = async () => {
     const options = creationOptionsRef.current;
-    if (!options) return;
+    if (!options) {
+      // Preparing failed earlier. Fetch again; the next tap starts the ceremony.
+      goCreate();
+      return;
+    }
     setBusy(true);
     setError(null);
     let created: CreatedPasskey;
@@ -223,7 +234,7 @@ export function BiometricSetup({ userId, keyBits, onComplete, onCancel }: Biomet
       <div className={s.actionsStack}>
         <Button
           onClick={() => void current.run?.()}
-          disabled={busy || step === 'loading'}
+          disabled={busy || step === 'loading' || (step === 'create' && preparing)}
           data-testid="auth-biometric-continue"
         >
           <Fingerprint size={16} />
