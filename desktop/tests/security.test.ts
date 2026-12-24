@@ -7,7 +7,9 @@ import {
   isAllowedPermission,
   isSafeExternalUrl,
   resolveAppOrigin,
+  type PermissionDetails,
 } from '../src/security';
+import { offlinePageUrl } from '../src/offlinePage';
 import { findDesktopAuthCallback, parseDesktopAuthCallback } from '../src/deepLinks';
 import { AUTH_CALLBACK_CHANNEL, AUTH_CALLBACK_READY_CHANNEL, START_BROWSER_LOGIN_CHANNEL } from '../src/ipc';
 
@@ -158,12 +160,28 @@ describe('navigation policy', () => {
     expect(isAllowedAppNavigation('https://signote.tech.attacker.example', appOrigin)).toBe(false);
   });
 
+  test('opens mail links that carry only an address and text', () => {
+    expect(isSafeExternalUrl('mailto:user@example.com')).toBe(true);
+    expect(isSafeExternalUrl('mailto:user@example.com?subject=Hi&body=There')).toBe(true);
+    expect(isSafeExternalUrl('mailto:')).toBe(false);
+    expect(isSafeExternalUrl('mailto:user@example.com?attach=/etc/passwd')).toBe(false);
+  });
+
   test('opens only credential-free HTTPS URLs externally', () => {
     expect(isSafeExternalUrl('https://example.com/docs')).toBe(true);
     expect(isSafeExternalUrl('http://example.com')).toBe(false);
-    expect(isSafeExternalUrl('mailto:user@example.com')).toBe(false);
     expect(isSafeExternalUrl('https://user:password@example.com')).toBe(false);
     expect(isSafeExternalUrl('signote://auth/callback')).toBe(false);
+  });
+});
+
+describe('offline page', () => {
+  test('escapes the retry address', () => {
+    const url = offlinePageUrl('https://signote.tech/?q="><script>alert(1)</script>');
+    const html = decodeURIComponent(url.slice(url.indexOf(',') + 1));
+    expect(url.startsWith('data:text/html')).toBe(true);
+    expect(html).toContain('href="https://signote.tech/?q=&#34;&#62;&#60;script&#62;');
+    expect(html).not.toContain('<script>alert(1)');
   });
 });
 
@@ -178,6 +196,30 @@ describe('permission policy', () => {
     expect(isAllowedPermission('clipboard-sanitized-write', 'https://evil.signote.tech', appOrigin)).toBe(false);
     expect(isAllowedPermission('clipboard-sanitized-write', 'http://signote.tech', appOrigin)).toBe(false);
     expect(isAllowedPermission('clipboard-sanitized-write', 'not a url', appOrigin)).toBe(false);
+  });
+
+  test('grants the camera but never the microphone', () => {
+    const allowed = (details: PermissionDetails) =>
+      isAllowedPermission('media', 'https://signote.tech/', appOrigin, details);
+    expect(allowed({ mediaTypes: ['video'] })).toBe(true);
+    expect(allowed({ mediaType: 'video' })).toBe(true);
+    expect(allowed({ mediaTypes: ['video', 'audio'] })).toBe(false);
+    expect(allowed({ mediaTypes: [] })).toBe(false);
+    expect(allowed({ mediaType: 'audio' })).toBe(false);
+    expect(allowed({ mediaType: 'unknown' })).toBe(false);
+    expect(isAllowedPermission('media', 'https://evil.example', appOrigin, { mediaType: 'video' })).toBe(false);
+  });
+
+  test('grants picked files but not directories, for the vault export', () => {
+    const origin = 'https://signote.tech/';
+    expect(isAllowedPermission('fileSystem', origin, appOrigin, { isDirectory: false })).toBe(true);
+    expect(isAllowedPermission('fileSystem', origin, appOrigin, { isDirectory: true })).toBe(false);
+    expect(isAllowedPermission('fileSystem', 'https://evil.example', appOrigin, { isDirectory: false })).toBe(false);
+  });
+
+  test('grants persistent storage to the application origin only', () => {
+    expect(isAllowedPermission('persistent-storage', 'https://signote.tech/auth', appOrigin)).toBe(true);
+    expect(isAllowedPermission('persistent-storage', 'https://evil.example', appOrigin)).toBe(false);
   });
 
   test('denies every other permission, clipboard reads included', () => {

@@ -19,6 +19,7 @@ import type { AnyPgColumn, AnyPgTable } from 'drizzle-orm/pg-core';
 
 import { MAX_SEARCH, MAX_VERSIONS, POSITION_STEP, VERSION_COMPRESSION_WINDOW_MS } from '@/config/constants';
 import { getDb, type Db } from './client';
+import { startTiming } from '@/server/notesTiming';
 import { currentRequestGeneration, withVaultRead, withVaultWrite } from './encryptionState';
 
 /**
@@ -412,6 +413,7 @@ export function makeTierRepo(cfg: TierConfig) {
           orderBy = [desc(cols.pinned) as SQL, sql`(${due}) desc`, desc(cols.position) as SQL];
         }
 
+        const finishSql = startTiming('notes_sql');
         const rows = await db
           .select(taggedHeadColumns(db))
           .from(table)
@@ -419,6 +421,7 @@ export function makeTierRepo(cfg: TierConfig) {
           .orderBy(...orderBy)
           .offset(offset)
           .limit(limit);
+        finishSql?.();
 
         return rows.map((row) => mapHead(row, row.tags, generation));
       });

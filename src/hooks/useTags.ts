@@ -17,13 +17,14 @@ const EMPTY_COUNTS: Record<string, number> = {};
  * drops unknown ids, a deleted/renamed tag updates everywhere as soon as this
  * cache refreshes.
  */
-export function useTags() {
+export function useTags({ refetchOnMount = 'always' }: { refetchOnMount?: true | 'always' } = {}) {
   const { data: session } = useSession();
   const userId = session?.user?.id;
 
   const query = trpc.tags.list.useQuery(undefined, {
     enabled: userId !== undefined,
     staleTime: 60_000,
+    refetchOnMount,
   });
 
   // tRPC has no data transformer here, so the inferred type still says `Date`

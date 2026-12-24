@@ -1,12 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { X, Search, Tag as TagIcon } from 'lucide-react';
 import { useSearchPalette } from '@/contexts/SearchPaletteContext';
 import { EncryptionProvider } from '@/contexts/EncryptionContext';
 import { TierToggle, type TierSet, type TierCounts } from '@/components/TierToggle/TierToggle';
-import { SearchResults } from '@/components/SearchResults/SearchResults';
 import { RecentSearches } from '@/components/RecentSearches/RecentSearches';
 import { Tag } from '@/components/Tag/Tag';
 import { Button } from '@/components/ui/button';
@@ -14,6 +14,12 @@ import { useRecentSearches } from '@/hooks/useRecentSearches';
 import { useTags } from '@/hooks/useTags';
 import { cn } from '@/utils/cn';
 import s from './SearchPalette.module.scss';
+
+// The results pull in the encrypted editors. Keep their loading boundary
+// inside the palette so typing and pressing Enter never suspend the input.
+const SearchResults = dynamic(() => import('@/components/SearchResults/SearchResults').then((m) => m.SearchResults), {
+  ssr: false,
+});
 
 const ALL_TIERS: TierSet = new Set(['notes', 'secrets', 'seals']);
 const MAX_POPULAR_TAGS = 8;

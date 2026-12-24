@@ -8,16 +8,7 @@ import { SECRETS_CONFIG } from './useSecrets';
 import { SEALS_CONFIG } from './useSeals';
 import type { CachedSecretNote } from './useSecretMutations';
 import type { CachedSealNote } from './useSealMutations';
-
-function scheduleIdle(fn: () => void): () => void {
-  if (typeof requestIdleCallback !== 'undefined') {
-    const id = requestIdleCallback(fn, { timeout: 5000 });
-    return () => cancelIdleCallback(id);
-  }
-  // Safari fallback
-  const id = setTimeout(fn, 200);
-  return () => clearTimeout(id);
-}
+import { scheduleIdle } from '@/lib/scheduleIdle';
 
 export function useIdlePreload(): void {
   const queryClient = useQueryClient();

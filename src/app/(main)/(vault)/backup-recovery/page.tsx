@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { CheckCircle, Download, ShieldAlert } from 'lucide-react';
-import posthog from 'posthog-js';
+import posthog from '@/lib/analytics';
 import { Button } from '@/components/ui/button';
 import { PassphraseModal } from '@/components/PassphraseModal/PassphraseModal';
 import { SecurityPageCard } from '@/components/SecurityPageCard/SecurityPageCard';

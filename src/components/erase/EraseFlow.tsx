@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Loader2, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
-import posthog from 'posthog-js';
+import posthog from '@/lib/analytics';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { trpcClient } from '@/lib/trpcClient';

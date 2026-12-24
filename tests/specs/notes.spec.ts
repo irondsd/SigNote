@@ -10,6 +10,28 @@ type NoteRow = { _id: string; title: string; content: string; color: string | nu
 
 test.describe.configure({ mode: 'parallel' });
 
+test('opening the first page shares fresh tags and reports notes request timings', async ({ page }) => {
+  const { account } = makeAccount();
+  await seedNotes(account.address, [{ title: 'First page' }]);
+  const tags: string[] = [];
+  page.on('request', (req) => {
+    if (new URL(req.url()).pathname.includes('tags.list')) tags.push(req.url());
+  });
+  const response = page.waitForResponse((res) => new URL(res.url()).pathname.endsWith('/notes.list'));
+  const notes = new NotesPage(page);
+  await notes.signInDirectly(account.address);
+  const timing = (await response).headers()['server-timing'];
+  for (const phase of ['auth', 'session_db', 'begin', 'account_lock', 'notes_sql', 'total']) {
+    expect(timing).toContain(phase + ';dur=');
+  }
+  await expect(notes.noteCard('First page')).toBeVisible();
+  // Idle prefetch starts once all visible queries have finished.
+  await page.waitForFunction(() =>
+    performance.getEntriesByType('resource').some((r) => r.name.includes('secrets.list')),
+  );
+  expect(tags).toHaveLength(1);
+});
+
 test('returning to a recently loaded list picks up another device’s note', async ({ page }) => {
   const { account } = makeAccount();
   await seedNotes(account.address, [{ title: 'Already here' }]);

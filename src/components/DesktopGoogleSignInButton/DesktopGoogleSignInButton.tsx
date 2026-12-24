@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import posthog from 'posthog-js';
+import posthog from '@/lib/analytics';
 import { GoogleIcon } from '@/components/icons/SignInIcons';
 import { SignInMethodButton } from '@/components/SignInMethodButton/SignInMethodButton';
 import { getDesktopBridge } from '@/lib/desktop';

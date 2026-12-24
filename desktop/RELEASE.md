@@ -64,6 +64,11 @@ Do not remove quarantine attributes or globally disable Gatekeeper as part of th
 - [ ] Quit and relaunch after SIWE sign-in; confirm the NextAuth session persists without requiring the wallet to remain connected.
 - [ ] Quit and relaunch; confirm the desktop session persists and encrypted tiers return in the expected locked state.
 - [ ] Verify Notes, Secrets, Seals, attachments, downloads, clipboard, note URLs, and offline cache.
+- [ ] Export a vault, choose a location in the save dialog, and confirm the file is written; then import it back.
+- [ ] Close the window during an export and confirm the "Leave this page?" prompt: **Stay** continues, **Leave** closes.
+- [ ] Scan an authenticator QR code: macOS asks for camera access once, and refusing it leaves the image and manual options usable.
+- [ ] Open an import conflict's "Open in a new tab" link and confirm it opens a signed-in SigNote window, not the browser.
+- [ ] Launch without a network and confirm the retry page appears and recovers once the network returns.
 - [ ] Verify remote session revocation and local sign-out.
 - [ ] Install a newer build over an older build and confirm data/session behavior.
 - [ ] Remove the application and document whether retained Electron profile data is intentional.

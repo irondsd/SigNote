@@ -2,7 +2,7 @@
 
 import '@testing-library/jest-dom';
 import { fireEvent, render, screen } from '@testing-library/react';
-import posthog from 'posthog-js';
+import posthog from '@/lib/analytics';
 
 import { PassphraseModal } from '@/components/PassphraseModal/PassphraseModal';
 import { EncryptionMaterialUnavailableError } from '@/lib/encryptionMaterial';
@@ -12,7 +12,7 @@ const unlock = jest.fn();
 const preloadUnlockMaterial = jest.fn();
 const clearPreloadedUnlockMaterial = jest.fn();
 
-jest.mock('posthog-js', () => ({
+jest.mock('@/lib/analytics', () => ({
   __esModule: true,
   default: { capture: jest.fn() },
 }));

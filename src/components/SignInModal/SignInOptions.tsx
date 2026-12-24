@@ -4,7 +4,7 @@ import { ArrowLeft, Fingerprint, Loader2, Mail, TriangleAlert } from 'lucide-rea
 import { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { signIn } from 'next-auth/react';
-import posthog from 'posthog-js';
+import posthog from '@/lib/analytics';
 import { Button } from '@/components/ui/button';
 import {
   AlertDialog,

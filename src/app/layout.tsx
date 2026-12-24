@@ -21,9 +21,11 @@ export default async function RootLayout({
       <body className={cn('antialiased', s.body)}>
         <ThemeProvider attribute="class" defaultTheme="system" storageKey="sn-theme">
           <AuthSessionProvider>
-            <PostHogIdentify />
             <EncryptionGenerationProvider>
-              <ReactQueryProvider>{children}</ReactQueryProvider>
+              <ReactQueryProvider>
+                <PostHogIdentify />
+                {children}
+              </ReactQueryProvider>
             </EncryptionGenerationProvider>
           </AuthSessionProvider>
           {/* Clickable over a modal, but never part of a select-all: the draft toast names note titles. */}

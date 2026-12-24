@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
-import posthog from 'posthog-js';
+import posthog from '@/lib/analytics';
 import { queueTierWrite } from '@/lib/tierWriteQueue';
 import { trpcClient } from '@/lib/trpcClient';
 import { cancelAndSnapshot, rollbackItem, patchInPlace, type Snapshot, type WithId } from '@/lib/queryCache';

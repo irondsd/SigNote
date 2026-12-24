@@ -3,7 +3,7 @@
 import { useEffect, useId, useState } from 'react';
 import Link from 'next/link';
 import { X } from 'lucide-react';
-import posthog from 'posthog-js';
+import posthog from '@/lib/analytics';
 import { useEncryption } from '@/contexts/EncryptionContext';
 import { EncryptionMaterialUnavailableError } from '@/lib/encryptionMaterial';
 import { IncorrectPassphraseError } from '@/lib/vaultKey';

@@ -1,7 +1,7 @@
 'use client';
 
 import { signIn } from 'next-auth/react';
-import posthog from 'posthog-js';
+import posthog from '@/lib/analytics';
 
 import { EmailCodeForm } from '@/components/EmailCodeForm/EmailCodeForm';
 import { errorCode, useRequestSignInCode } from '@/hooks/useEmailAuth';

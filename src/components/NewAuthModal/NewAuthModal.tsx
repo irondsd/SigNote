@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Camera, ImageDown, KeyRound, Link2, X } from 'lucide-react';
 import { toast } from 'sonner';
-import posthog from 'posthog-js';
+import posthog from '@/lib/analytics';
 
 import { Backdrop } from '@/components/Backdrop/Backdrop';
 import { Modal } from '@/components/Modal/Modal';
@@ -23,8 +23,8 @@ type Mode = 'scan' | 'image' | 'uri' | 'manual';
 
 /**
  * Touch-primary devices get the camera; everything else gets the image, link
- * and manual paths. The desktop shell (Electron) denies camera permission
- * outright, so the image path is the one that always works there.
+ * and manual paths first. The desktop shell (Electron) allows the camera from
+ * 0.3.0; older builds deny it, and the image path works in all of them.
  */
 const prefersCamera = () =>
   typeof window !== 'undefined' && window.matchMedia('(hover: none) and (pointer: coarse)').matches;
