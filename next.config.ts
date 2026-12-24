@@ -1,14 +1,41 @@
 import { withPostHogConfig } from '@posthog/nextjs-config';
 import withSerwistInit from '@serwist/next';
 import type { NextConfig } from 'next';
+import type { ChunkGroup, Compilation } from 'webpack';
 
 const isProduction = process.env.NODE_ENV === 'production';
 const posthogProjectId = process.env.POSTHOG_PROJECT_ID;
 const posthogApiKey = process.env.POSTHOG_API_KEY;
 
+// Serwist would otherwise download every wallet SDK on install. Walk the
+// async imports too, keeping shared chunks needed by any other route offline.
+function walletOnlyFiles(compilation: Compilation) {
+  const wallet = compilation.namedChunkGroups.get('wallet');
+  const files = new Set<string>();
+  if (!wallet) return files;
+
+  const walletGroups = new Set([wallet]);
+  for (const group of walletGroups) {
+    for (const child of group.getChildren()) walletGroups.add(child);
+    for (const file of group.getFiles()) files.add(file);
+  }
+  const appGroups = new Set<ChunkGroup>(compilation.entrypoints.values());
+  for (const group of appGroups) {
+    for (const child of group.getChildren()) if (child !== wallet) appGroups.add(child);
+    for (const file of group.getFiles()) files.delete(file);
+  }
+  return files;
+}
+
 const withSerwist = withSerwistInit({
   swSrc: 'src/sw.ts',
   swDest: 'public/sw.js',
+  manifestTransforms: [
+    (entries, compilation) => {
+      const excluded = walletOnlyFiles(compilation as Compilation);
+      return { manifest: entries.filter(({ url }) => !excluded.has(url.replace(/^\/_next\//, ''))) };
+    },
+  ],
   disable: !isProduction,
 });
 

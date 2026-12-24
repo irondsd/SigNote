@@ -1,5 +1,4 @@
-import type { Config } from 'wagmi';
-import { http, createConfig } from 'wagmi';
+import { http } from 'wagmi';
 import { mainnet } from 'wagmi/chains';
 
 const rpcUrl = process.env.NEXT_PUBLIC_RPC_URL;
@@ -9,7 +8,7 @@ export const server = {
   transports: {
     [mainnet.id]: http(rpcUrl),
   },
-  ssr: true,
+  // The provider only mounts on an explicit client action. Start reconnecting
+  // before the picker renders, so a restored wallet skips the picker entirely.
+  ssr: false,
 } as const;
-
-export const serverConfig: Config = createConfig(server);

@@ -203,16 +203,8 @@ async function warmServerEndpoints(baseUrl: string): Promise<void> {
   }
 }
 
-/**
- * Compiles the signed-out page and both lazily-loaded sign-in chunks before any
- * test runs.
- *
- * In dev those chunks are built on first import, and the wallet specs drive
- * RainbowKit's animated modal — which is timing-sensitive enough that a compile
- * happening underneath it leaves the wallet button "not stable" until the test
- * times out. Paying it once here costs a couple of seconds and takes the race
- * away from every spec.
- */
+// Warm the sign-in options and email form. The wallet SDK loads only when
+// a test explicitly chooses Ethereum.
 async function warmSignInModal(baseUrl: string): Promise<void> {
   const started = Date.now();
   const browser = await chromium.launch();
@@ -228,10 +220,6 @@ async function warmSignInModal(baseUrl: string): Promise<void> {
       }
       await expect(page.getByTestId('email-sign-in-btn')).toBeVisible({ timeout: 1000 });
     }).toPass({ timeout: 15000, intervals: [250, 500, 1000] });
-    // Both are dynamic imports; waiting on them is what forces the chunks to
-    // load before the parallel workers start clicking through the modal. The
-    // wallet button first: choosing email replaces the list, hiding it.
-    await page.getByTestId('siwe-sign-in-btn').waitFor({ state: 'visible', timeout: 30000 });
     await page.getByTestId('email-sign-in-btn').click();
     await page.getByTestId('signin-email-email-input').waitFor({ state: 'visible', timeout: 30000 });
     console.log(`Sign-in modal chunks warmed in ${((Date.now() - started) / 1000).toFixed(1)}s`);

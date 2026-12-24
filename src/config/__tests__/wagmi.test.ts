@@ -19,7 +19,7 @@ jest.mock('@/config/server', () => ({
   server: {
     chains: [{ id: 1 }],
     transports: { 1: jest.fn() },
-    ssr: true,
+    ssr: false,
   },
 }));
 

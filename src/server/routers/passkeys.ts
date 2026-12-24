@@ -4,7 +4,8 @@ import { v7 as uuidv7 } from 'uuid';
 import { z } from 'zod';
 
 import { createChallenge, checkChallengeRateLimit, consumeChallenge } from '@/controllers/passkeyChallenges';
-import { deletePasskey, getPasskeyUserLabel, insertPasskey, listPasskeys, renamePasskey } from '@/controllers/passkeys';
+import { deletePasskey, insertPasskey, listPasskeys, renamePasskey } from '@/controllers/passkeys';
+import { getDisplayName } from '@/controllers/users';
 import { LastIdentityError } from '@/controllers/identities';
 import { getClientIp } from '@/lib/clientIp';
 import {
@@ -60,7 +61,7 @@ export const passkeysRouter = router({
   registrationOptions: protectedProcedure.mutation(async ({ ctx }) => {
     const ip = getClientIp(ctx.req);
     await enforceRateLimit(ip);
-    const [displayName, existing] = await Promise.all([getPasskeyUserLabel(ctx.userId), listPasskeys(ctx.userId)]);
+    const [displayName, existing] = await Promise.all([getDisplayName(ctx.userId), listPasskeys(ctx.userId)]);
     if (!displayName) throw new TRPCError({ code: 'NOT_FOUND', message: 'User not found' });
 
     const options = await makeRegistrationOptions({

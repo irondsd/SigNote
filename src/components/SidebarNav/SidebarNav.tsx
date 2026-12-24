@@ -7,7 +7,7 @@ import { signOut, useSession } from 'next-auth/react';
 import { Github, BookOpen, Heart, LogOut, UserRound } from 'lucide-react';
 import { SignInButton } from '@/components/SignInButton/SignInButton';
 import { Button } from '@/components/ui/button';
-import { useProfile } from '@/hooks/useProfile';
+import { useDisplayName } from '@/hooks/useProfile';
 import s from './SidebarNav.module.scss';
 import { Logo } from '../Logo/Logo';
 import { useMemo } from 'react';
@@ -15,7 +15,7 @@ import { isAddress } from 'viem';
 import { shortenAddress } from '@/utils/shortenAddress';
 import { InlineSvg } from '@irondsd/inline-svg';
 import { clearDraft } from '@/lib/draft';
-import { requestWalletDisconnect } from '@/lib/walletEvents';
+import { requestWalletDisconnect } from '@/lib/wallet';
 import { noteDeliberateSignOut } from '@/lib/authRedirect';
 
 const ThemeToggle = dynamic(() => import('@/components/ThemeToggle/ThemeToggle').then((mod) => mod.ThemeToggle), {
@@ -36,19 +36,19 @@ type SidebarNavProps = {
 export function SidebarNav({ onNavClick }: SidebarNavProps) {
   const pathname = usePathname();
   const { data: session } = useSession();
-  const { data: profile } = useProfile();
+  const { data: currentName } = useDisplayName();
 
   const displayName = useMemo(() => {
-    const name = profile?.displayName ?? session?.user?.name ?? undefined;
+    const name = currentName ?? session?.user?.name ?? undefined;
 
     if (name && isAddress(name)) return shortenAddress(name);
 
     return name;
-  }, [profile, session]);
+  }, [currentName, session]);
 
   const handleSignOut = async () => {
     clearDraft();
-    requestWalletDisconnect();
+    void requestWalletDisconnect();
     noteDeliberateSignOut();
     signOut({ redirect: false });
     const channel = new BroadcastChannel('signote-auth');
