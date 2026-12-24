@@ -1,7 +1,6 @@
 import '@/styles/globals.css';
 import s from './layout.module.scss';
 import { geistMono, inter } from '@/config/fonts';
-import { Web3ProviderLazy } from '@/providers/Web3ProviderLazy';
 import { ReactQueryProvider } from '@/providers/ReactQueryProvider';
 import { AuthSessionProvider } from '@/providers/AuthSessionProvider';
 import { EncryptionGenerationProvider } from '@/providers/EncryptionGenerationProvider';
@@ -24,9 +23,7 @@ export default async function RootLayout({
           <AuthSessionProvider>
             <PostHogIdentify />
             <EncryptionGenerationProvider>
-              <ReactQueryProvider>
-                <Web3ProviderLazy>{children}</Web3ProviderLazy>
-              </ReactQueryProvider>
+              <ReactQueryProvider>{children}</ReactQueryProvider>
             </EncryptionGenerationProvider>
           </AuthSessionProvider>
           {/* Clickable over a modal, but never part of a select-all: the draft toast names note titles. */}

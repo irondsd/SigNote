@@ -3,7 +3,6 @@
 import { signIn } from 'next-auth/react';
 import { toast } from 'sonner';
 import posthog from 'posthog-js';
-import '@rainbow-me/rainbowkit/styles.css';
 import { useSiweSign } from '@/hooks/useSiweSign';
 import { EthereumIcon } from '../icons/SignInIcons';
 import { SignInMethodButton } from '@/components/SignInMethodButton/SignInMethodButton';
@@ -15,7 +14,7 @@ export function SiweSignInButton({
   client?: 'web' | 'desktop';
   isLastUsed?: boolean;
 }) {
-  const { sign, step } = useSiweSign();
+  const { sign, step, wallet } = useSiweSign();
 
   const handleSignIn = async () => {
     posthog.capture('sign_in_started', { method: 'ethereum' });
@@ -45,15 +44,18 @@ export function SiweSignInButton({
         : 'Continue with Ethereum';
 
   return (
-    <SignInMethodButton
-      data-testid="siwe-sign-in-btn"
-      onClick={handleSignIn}
-      disabled={step !== 'idle'}
-      busy={step !== 'idle'}
-      icon={<EthereumIcon />}
-      isLastUsed={isLastUsed}
-    >
-      {label}
-    </SignInMethodButton>
+    <>
+      {wallet}
+      <SignInMethodButton
+        data-testid="siwe-sign-in-btn"
+        onClick={handleSignIn}
+        disabled={step !== 'idle'}
+        busy={step !== 'idle'}
+        icon={<EthereumIcon />}
+        isLastUsed={isLastUsed}
+      >
+        {label}
+      </SignInMethodButton>
+    </>
   );
 }

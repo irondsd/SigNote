@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
+import { trpc } from '@/lib/trpc';
 import { trpcClient } from '@/lib/trpcClient';
 import { toast } from 'sonner';
 
@@ -17,6 +18,20 @@ export type ProfileData = {
   };
   hasEncryptionProfile: boolean;
   encryptionProfileCreatedAt: string | null;
+};
+
+// Share the tags transport so the first notes batch never waits for the
+// sidebar. The profile key prefix keeps renames in sync with both views.
+export const useDisplayName = () => {
+  const { data: session } = useSession();
+  const userId = session?.user?.id;
+  const { client } = trpc.useUtils();
+
+  return useQuery({
+    queryKey: ['profile', userId, 'displayName'],
+    queryFn: () => client.profile.displayName.query(),
+    enabled: userId !== undefined,
+  });
 };
 
 export const useProfile = () => {
