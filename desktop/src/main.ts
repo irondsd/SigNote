@@ -1,11 +1,12 @@
 import path from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, screen, session, shell, systemPreferences } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, screen, session, shell, systemPreferences } from 'electron';
 import { AuthCallbackQueue, focusDesktopWindow } from './authCallbackQueue.js';
 import { installContextMenu } from './contextMenu.js';
 import { findDesktopAuthCallback, parseDesktopAuthCallback } from './deepLinks.js';
 import {
   AUTH_CALLBACK_CHANNEL,
   AUTH_CALLBACK_READY_CHANNEL,
+  SET_THEME_SOURCE_CHANNEL,
   START_BROWSER_LOGIN_CHANNEL,
   type DesktopAuthCallback,
 } from './ipc.js';
@@ -90,6 +91,12 @@ async function configureSession(): Promise<void> {
 }
 
 function configureIpc(): void {
+  ipcMain.on(SET_THEME_SOURCE_CHANNEL, (event, theme: unknown) => {
+    const frame = event.senderFrame;
+    if (!frame || frame !== event.sender.mainFrame || !isAllowedAppNavigation(frame.url, appOrigin)) return;
+    if (theme === 'system' || theme === 'light' || theme === 'dark') nativeTheme.themeSource = theme;
+  });
+
   ipcMain.handle(START_BROWSER_LOGIN_CHANNEL, async (event, rawUrl: unknown) => {
     if (event.sender !== mainWindow?.webContents || typeof rawUrl !== 'string') {
       throw new Error('Rejected desktop browser-login request');

@@ -7,6 +7,7 @@ import { EncryptionGenerationProvider } from '@/providers/EncryptionGenerationPr
 import { cn } from '@/utils/cn';
 import { ThemeProvider } from 'next-themes';
 import { Toaster } from '@/components/ui/sonner';
+import { DesktopThemeSync } from '@/components/DesktopThemeSync/DesktopThemeSync';
 import { ServiceWorkerRegistration } from '@/components/ServiceWorkerRegistration/ServiceWorkerRegistration';
 import { PostHogIdentify } from '@/components/PostHogIdentify/PostHogIdentify';
 export { metadata, viewport } from '@/config/meta';
@@ -20,6 +21,7 @@ export default async function RootLayout({
     <html lang="en" className={cn(inter.variable, geistMono.variable)} suppressHydrationWarning>
       <body className={cn('antialiased', s.body)}>
         <ThemeProvider attribute="class" defaultTheme="system" storageKey="sn-theme">
+          <DesktopThemeSync />
           <AuthSessionProvider>
             <EncryptionGenerationProvider>
               <ReactQueryProvider>
