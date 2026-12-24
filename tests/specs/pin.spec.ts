@@ -4,7 +4,7 @@ import { seedNotes } from '../fixtures/seedNotes';
 import { NotesPage } from '../pages/NotesPage';
 import { clearSession } from '../utils/clearSession';
 import { trpcMutationOf, trpcGet, trpcPost } from '../utils/trpc';
-import { settleModal } from '../utils/settleModal';
+import { clickModalButton, settleModal } from '../utils/settleModal';
 
 test.describe.configure({ mode: 'parallel' });
 
@@ -31,8 +31,7 @@ async function openMoreActionsAndClickPinToggle(notesPage: NotesPage, title: str
   await expect(page.getByTestId('note-title')).toBeVisible();
 
   // The modal animates in (≈350ms transform) — wait for it before clicking.
-  await settleModal(page);
-  await page.getByTestId('more-actions-btn').click();
+  await clickModalButton(page, 'more-actions-btn');
 
   // Wait for the PATCH that the menu item click will trigger.
   const patchPromise = page.waitForResponse(trpcMutationOf('notes.'));

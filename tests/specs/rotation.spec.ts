@@ -29,6 +29,7 @@ import {
   decryptSecretVersion,
   mekFromPassphrase,
 } from '../utils/vaultCrypto';
+import { clickModalButton } from '../utils/settleModal';
 
 /**
  * The release-critical rotation scenarios.
@@ -113,7 +114,7 @@ test('first opens after rotation use fresh ciphertext even with slow list respon
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await nav('/seals');
   await page.getByTestId('secret-card').filter({ hasText: 'Will' }).click();
-  await page.getByTestId('decrypt-btn').click();
+  await clickModalButton(page, 'decrypt-btn');
   await expect(page.getByTestId('tiptap-editor')).toContainText('sealed body');
   await expect(page.getByText('Failed to decrypt. The note may be corrupted.')).not.toBeVisible();
 });

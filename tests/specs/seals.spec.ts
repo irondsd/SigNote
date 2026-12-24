@@ -5,7 +5,7 @@ import { seedSeals } from '../fixtures/seedSeals';
 import { SealsPage } from '../pages/SealsPage';
 import { clearSession } from '../utils/clearSession';
 import { trpcMutationOf, trpcGet } from '../utils/trpc';
-import { pickNoteStyle, settleModal } from '../utils/settleModal';
+import { clickModalButton, pickNoteStyle, settleModal } from '../utils/settleModal';
 
 test.describe.configure({ mode: 'parallel' });
 
@@ -157,7 +157,7 @@ test.describe('view seal', () => {
     await sealsPage.sealCard(title).click();
     const modal = page.getByTestId('note-modal');
     await expect(page.getByTestId('decrypt-btn')).toBeVisible();
-    await page.getByTestId('decrypt-btn').click();
+    await clickModalButton(page, 'decrypt-btn');
 
     // Content should now be visible
     await expect(page.getByTestId('tiptap-editor')).toContainText(contentText, { timeout: 10000 });
@@ -176,7 +176,7 @@ test.describe('view seal', () => {
 
     await sealsPage.sealCard(title).click();
     const modal = page.getByTestId('note-modal');
-    await page.getByTestId('decrypt-btn').click();
+    await clickModalButton(page, 'decrypt-btn');
     await expect(page.getByTestId('tiptap-editor')).toBeVisible({ timeout: 10000 });
 
     // Re-lock the content
@@ -204,7 +204,7 @@ test.describe('view seal', () => {
     // Edit button should NOT be visible before decrypting
     await expect(page.getByTestId('edit-btn')).not.toBeVisible();
 
-    await page.getByTestId('decrypt-btn').click();
+    await clickModalButton(page, 'decrypt-btn');
     await expect(page.getByTestId('tiptap-editor')).toBeVisible({ timeout: 10000 });
 
     // Edit button should be visible after decrypting
@@ -228,7 +228,7 @@ test.describe('view seal', () => {
     await expect(page.getByTestId('decrypt-btn')).toBeVisible();
 
     // Click Decrypt while locked → triggers passphrase modal
-    await page.getByTestId('decrypt-btn').click();
+    await clickModalButton(page, 'decrypt-btn');
     await expect(page.getByPlaceholder('Your passphrase')).toBeVisible();
 
     // Enter passphrase → after unlock, content auto-decrypts
@@ -259,14 +259,14 @@ test.describe('edit seal', () => {
     await expect(page.getByTestId('note-title')).toBeVisible();
 
     // Must decrypt first to get edit button
-    await page.getByTestId('decrypt-btn').click();
+    await clickModalButton(page, 'decrypt-btn');
     await expect(page.getByTestId('edit-btn')).toBeVisible({ timeout: 10000 });
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
 
     await page.getByTestId('note-title-input').fill(updatedTitle);
 
     const patchPromise = page.waitForResponse(trpcMutationOf('seals.'));
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
     await patchPromise;
 
     await expect(sealsPage.sealCard(updatedTitle)).toBeVisible();
@@ -290,9 +290,9 @@ test.describe('edit seal', () => {
     await sealsPage.sealCard(title).click();
     await expect(page.getByTestId('note-title')).toBeVisible();
 
-    await page.getByTestId('decrypt-btn').click();
+    await clickModalButton(page, 'decrypt-btn');
     await expect(page.getByTestId('edit-btn')).toBeVisible({ timeout: 10000 });
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
 
     // Clear and type new content in the editor
     await page.getByTestId('tiptap-editor').click();
@@ -300,7 +300,7 @@ test.describe('edit seal', () => {
     await page.keyboard.type('Updated seal content');
 
     const patchPromise = page.waitForResponse(trpcMutationOf('seals.'));
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
     await patchPromise;
 
     // After save, modal returns to view mode — content state reflects the new value
@@ -455,7 +455,7 @@ test.describe('auto-encrypt timer', () => {
 
     await sealsPage.sealCard(title).click();
     const modal = page.getByTestId('note-modal');
-    await page.getByTestId('decrypt-btn').click();
+    await clickModalButton(page, 'decrypt-btn');
     await expect(page.getByTestId('tiptap-editor')).toContainText(contentText, { timeout: 10000 });
 
     // Auto-encrypt should fire after ~600ms (60 ticks * 10ms)
@@ -483,7 +483,7 @@ test.describe('auto-encrypt timer', () => {
     await sealsPage.unlock();
 
     await sealsPage.sealCard(title).click();
-    await page.getByTestId('decrypt-btn').click();
+    await clickModalButton(page, 'decrypt-btn');
     await expect(page.getByTestId('tiptap-editor')).toContainText(contentText, { timeout: 10000 });
 
     // Wait ~3s (30 of 60 ticks at 100ms), then click timer to add 60s
@@ -515,14 +515,14 @@ test.describe('date update after save', () => {
     await expect(page.getByTestId('note-title')).toBeVisible();
 
     // Must decrypt first to reveal the edit button
-    await page.getByTestId('decrypt-btn').click();
+    await clickModalButton(page, 'decrypt-btn');
     await expect(page.getByTestId('edit-btn')).toBeVisible({ timeout: 10000 });
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
 
     await page.getByTestId('note-title-input').fill(`${title} edited`);
 
     const patchPromise = page.waitForResponse(trpcMutationOf('seals.'));
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
     await patchPromise;
 
     await expect(page.getByTestId('note-date')).toContainText('Updated seconds ago');

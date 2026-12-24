@@ -6,7 +6,7 @@ import { seedNotes } from '../fixtures/seedNotes';
 import { seedSecrets } from '../fixtures/seedSecrets';
 import { seedSeals } from '../fixtures/seedSeals';
 import { clearSession } from '../utils/clearSession';
-import { settleModal } from '../utils/settleModal';
+import { clickModalButton, settleModal } from '../utils/settleModal';
 
 const drafts = (page: Page) =>
   page.evaluate(() =>
@@ -98,14 +98,13 @@ for (const tier of ['note', 'secret', 'seal'] as const) {
       .filter({ hasText: title })
       .click();
     await settleModal(page);
-    if (tier === 'seal') await page.getByTestId('decrypt-btn').click();
-    await page.getByTestId('edit-btn').click();
+    if (tier === 'seal') await clickModalButton(page, 'decrypt-btn');
+    await clickModalButton(page, 'edit-btn');
     await page.getByTestId('note-title-input').fill('Recovered edit');
     await page.getByTestId('tiptap-editor').locator('[contenteditable=true]').fill('Unsaved edited body');
     const release = await holdWrite(page, `${tier}s.update`, true);
     try {
-      await settleModal(page);
-      await page.getByTestId('save-btn').click();
+      await clickModalButton(page, 'save-btn');
       await expect(page.getByTestId('save-btn')).toHaveCount(0);
       await page.getByRole('button', { name: 'Close', exact: true }).click();
       await expect(page.getByTestId('note-modal')).toHaveCount(0);
@@ -130,8 +129,7 @@ test('a successful create clears its recovery after unmount without clearing a n
   await page.getByTestId('note-title-input').fill('First save');
   const release = await holdWrite(page, 'notes.create', false);
   try {
-    await settleModal(page);
-    await page.getByTestId('save-note-btn').click();
+    await clickModalButton(page, 'save-note-btn');
     await expect(page.getByTestId('note-modal')).toHaveCount(0);
     await page.getByTestId('new-note-btn').click();
     await page.getByTestId('note-title-input').fill('Newer draft');
@@ -162,7 +160,7 @@ for (const tier of ['secret', 'seal'] as const) {
     }
     await expect.poll(() => drafts(page)).toEqual([]);
     await page.getByTestId('secret-card').filter({ hasText: 'Encrypted save' }).click();
-    if (tier === 'seal') await page.getByTestId('decrypt-btn').click();
+    if (tier === 'seal') await clickModalButton(page, 'decrypt-btn');
     await expect(page.getByTestId('tiptap-editor')).toContainText('Keep encrypted body');
   });
 }

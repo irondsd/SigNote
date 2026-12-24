@@ -8,7 +8,7 @@ import { NotesPage } from '../pages/NotesPage';
 import { SecretsPage } from '../pages/SecretsPage';
 import { SealsPage } from '../pages/SealsPage';
 import { trpcMutationOf, trpcGet, trpcPost } from '../utils/trpc';
-import { settleModal } from '../utils/settleModal';
+import { clickModalButton, settleModal } from '../utils/settleModal';
 
 test.describe.configure({ mode: 'parallel' });
 
@@ -16,8 +16,7 @@ test.describe.configure({ mode: 'parallel' });
 
 /** Open the more-actions popover and navigate into the Self-destruct picker. */
 async function openSelfDestructPicker(page: Page) {
-  await settleModal(page);
-  await page.getByTestId('more-actions-btn').click();
+  await clickModalButton(page, 'more-actions-btn');
   await page.getByRole('button', { name: /^self-destruct timer/i }).click();
   await expect(page.getByRole('button', { name: /set timer|update timer/i })).toBeVisible();
 }
@@ -464,7 +463,7 @@ test.describe('seals tier — burn-after-reading', () => {
     await expect(page.getByTestId('decrypt-btn')).toBeVisible();
 
     const armPatch = page.waitForResponse(trpcMutationOf('seals.'));
-    await page.getByTestId('decrypt-btn').click();
+    await clickModalButton(page, 'decrypt-btn');
     await armPatch;
 
     // Banner appears after arming.

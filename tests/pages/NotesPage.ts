@@ -1,6 +1,7 @@
 import { expect, type Locator } from '@playwright/test';
 import { BasePage } from './BasePage';
 import { trpcMutationOf, trpcQuery, trpcData } from '../utils/trpc';
+import { clickModalButton } from '../utils/settleModal';
 
 export class NotesPage extends BasePage {
   protected defaultUrl = '/';
@@ -27,7 +28,7 @@ export class NotesPage extends BasePage {
 
   async saveAndGetContent(noteId: string): Promise<string> {
     const patchPromise = this.page.waitForResponse(trpcMutationOf('notes.'));
-    await this.page.getByTestId('save-btn').click();
+    await clickModalButton(this.page, 'save-btn');
     await patchPromise;
     const res = await trpcQuery(this.page.request, 'notes.list', {});
     const notes = await trpcData<Array<{ _id: string; content: string }>>(res);

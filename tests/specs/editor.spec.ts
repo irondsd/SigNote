@@ -3,6 +3,7 @@ import { makeAccount } from '../utils/makeAccount';
 import { seedNotes } from '../fixtures/seedNotes';
 import { NotesPage } from '../pages/NotesPage';
 import { trpcMutationOf, trpcGet } from '../utils/trpc';
+import { clickModalButton, settleModal } from '../utils/settleModal';
 
 test.describe.configure({ mode: 'parallel' });
 
@@ -286,9 +287,10 @@ test.describe('lists', () => {
 test.describe('formatting toolbar', () => {
   async function openToolbar(notesPage: InstanceType<typeof NotesPage>) {
     const page = notesPage.page;
+    await settleModal(page);
     await page.getByTitle('Formatting options').click();
     await expect(page.getByTitle('Bold')).toBeVisible();
-    await page.waitForTimeout(250); // wait for CSS grid animation to finish
+    await settleModal(page); // the toolbar slides open, moving its buttons
   }
 
   test('toolbar toggle shows and hides the toolbar', async ({ page }) => {
@@ -301,8 +303,7 @@ test.describe('formatting toolbar', () => {
     await notesPage.openInEditMode(title);
 
     await expect(page.getByTitle('Bold')).not.toBeVisible();
-    await page.getByTitle('Formatting options').click();
-    await expect(page.getByTitle('Bold')).toBeVisible();
+    await openToolbar(notesPage);
     await page.getByTitle('Formatting options').click();
     await expect(page.getByTitle('Bold')).not.toBeVisible();
   });
@@ -546,7 +547,7 @@ test.describe('formatting toolbar', () => {
 
     await expect(page.getByTitle('Bold')).toBeVisible();
 
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
 
     await expect(page.getByTitle('Bold')).not.toBeVisible();
   });

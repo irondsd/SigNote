@@ -5,7 +5,7 @@ import { seedSecrets } from '../fixtures/seedSecrets';
 import { SecretsPage } from '../pages/SecretsPage';
 import { clearSession } from '../utils/clearSession';
 import { trpcMutationOf, trpcQueryOf, trpcQuery, trpcData } from '../utils/trpc';
-import { pickNoteStyle, settleModal } from '../utils/settleModal';
+import { clickModalButton, pickNoteStyle, settleModal } from '../utils/settleModal';
 
 type SecretRow = { _id: string; title: string; color: string | null; updatedAt: string; encryptedBody: unknown };
 
@@ -218,12 +218,12 @@ test.describe('edit secret', () => {
 
     await secretsPage.secretCard(originalTitle).click();
     await expect(page.getByTestId('note-title')).toBeVisible();
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
 
     await page.getByTestId('note-title-input').fill(updatedTitle);
 
     const patchPromise = page.waitForResponse(trpcMutationOf('secrets.'));
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
     await patchPromise;
 
     await expect(secretsPage.secretCard(updatedTitle)).toBeVisible();
@@ -246,7 +246,7 @@ test.describe('edit secret', () => {
 
     await secretsPage.secretCard(title).click();
     await expect(page.getByTestId('note-title')).toBeVisible();
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
 
     // Clear and type new content in the editor
     await page.getByTestId('tiptap-editor').click();
@@ -254,7 +254,7 @@ test.describe('edit secret', () => {
     await page.keyboard.type('Updated secret content');
 
     const patchPromise = page.waitForResponse(trpcMutationOf('secrets.'));
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
     await patchPromise;
 
     // After save, modal returns to view mode — content state reflects the new value
@@ -408,12 +408,12 @@ test.describe('date update after save', () => {
 
     await secretsPage.secretCard(title).click();
     await expect(page.getByTestId('note-title')).toBeVisible();
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
 
     await page.getByTestId('note-title-input').fill(`${title} edited`);
 
     const patchPromise = page.waitForResponse(trpcMutationOf('secrets.'));
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
     await patchPromise;
 
     await expect(page.getByTestId('note-date')).toContainText('Updated seconds ago');

@@ -7,6 +7,7 @@ import { seedSeals } from '../fixtures/seedSeals';
 import { NotesPage } from '../pages/NotesPage';
 import { SecretsPage } from '../pages/SecretsPage';
 import { SealsPage } from '../pages/SealsPage';
+import { clickModalButton } from '../utils/settleModal';
 
 test.describe.configure({ mode: 'parallel' });
 
@@ -29,7 +30,7 @@ test.describe('input length constraints in modals', () => {
     await page.getByTestId('new-note-btn').click();
     await page.getByTestId('note-title-input').click();
     await page.getByTestId('note-title-input').fill(LONG_TITLE);
-    await page.getByTestId('save-note-btn').click();
+    await clickModalButton(page, 'save-note-btn');
 
     await expect(page.getByText('Title is too long')).toBeVisible();
     await expect(page.getByTestId('note-title-input')).toBeVisible();
@@ -42,7 +43,7 @@ test.describe('input length constraints in modals', () => {
     await page.getByTestId('new-note-btn').click();
     await page.getByTestId('note-title-input').fill('Test');
     await fillLargeContent(page);
-    await page.getByTestId('save-note-btn').click();
+    await clickModalButton(page, 'save-note-btn');
 
     await expect(page.getByText('Content is too large to save')).toBeVisible();
     await expect(page.getByTestId('note-title-input')).toBeVisible();
@@ -59,9 +60,9 @@ test.describe('input length constraints in modals', () => {
     await notesPage.signInDirectly(account.address);
 
     await notesPage.noteCard(title).click();
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
     await page.getByTestId('note-title-input').fill(LONG_TITLE);
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
 
     await expect(page.getByText('Title is too long')).toBeVisible();
   });
@@ -75,9 +76,9 @@ test.describe('input length constraints in modals', () => {
     await notesPage.signInDirectly(account.address);
 
     await notesPage.noteCard(title).click();
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
     await fillLargeContent(page);
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
 
     await expect(page.getByText('Content is too large to save')).toBeVisible();
   });
@@ -125,9 +126,9 @@ test.describe('input length constraints in modals', () => {
     await secretsPage.unlock();
 
     await secretsPage.secretCard(title).click();
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
     await page.getByTestId('note-title-input').fill(LONG_TITLE);
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
 
     await expect(page.getByText('Title is too long')).toBeVisible();
   });
@@ -143,9 +144,9 @@ test.describe('input length constraints in modals', () => {
     await secretsPage.unlock();
 
     await secretsPage.secretCard(title).click();
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
     await fillLargeContent(page);
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
 
     await expect(page.getByText('Content is too large to save')).toBeVisible();
   });
@@ -193,11 +194,11 @@ test.describe('input length constraints in modals', () => {
     await sealsPage.unlock();
 
     await sealsPage.sealCard(title).click();
-    await page.getByTestId('decrypt-btn').click();
+    await clickModalButton(page, 'decrypt-btn');
     await expect(page.getByTestId('edit-btn')).toBeVisible({ timeout: 10000 });
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
     await page.getByTestId('note-title-input').fill(LONG_TITLE);
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
 
     await expect(page.getByText('Title is too long')).toBeVisible();
   });
@@ -213,11 +214,11 @@ test.describe('input length constraints in modals', () => {
     await sealsPage.unlock();
 
     await sealsPage.sealCard(title).click();
-    await page.getByTestId('decrypt-btn').click();
+    await clickModalButton(page, 'decrypt-btn');
     await expect(page.getByTestId('edit-btn')).toBeVisible({ timeout: 10000 });
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
     await fillLargeContent(page);
-    await page.getByTestId('save-btn').click();
+    await clickModalButton(page, 'save-btn');
 
     await expect(page.getByText('Content is too large to save')).toBeVisible();
   });

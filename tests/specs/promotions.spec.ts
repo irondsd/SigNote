@@ -8,7 +8,7 @@ import { seedNotes } from '../fixtures/seedNotes';
 import { seedSecrets } from '../fixtures/seedSecrets';
 import { seedSecretVersions } from '../fixtures/seedVersions';
 import { makeAccount } from '../utils/makeAccount';
-import { settleModal } from '../utils/settleModal';
+import { clickModalButton } from '../utils/settleModal';
 import { NotesPage } from '../pages/NotesPage';
 import { SecretsPage } from '../pages/SecretsPage';
 import { decryptStoredFile, seedEncryptedFile } from '../fixtures/seedEncryptedFile';
@@ -25,8 +25,7 @@ test.describe('tier promotion', () => {
     const notesPage = new NotesPage(page);
     await notesPage.signInDirectly(account.address);
     await notesPage.noteCard(title).click();
-    await settleModal(page);
-    await page.getByTestId('more-actions-btn').click();
+    await clickModalButton(page, 'more-actions-btn');
     await page.getByTestId('promote-tier-item').click();
 
     await expect(page.getByText('First, create a vault passphrase.')).toBeVisible();
@@ -77,8 +76,7 @@ test.describe('tier promotion', () => {
 
     await notesPage.goto();
     await notesPage.noteCard(title).click();
-    await settleModal(page);
-    await page.getByTestId('more-actions-btn').click();
+    await clickModalButton(page, 'more-actions-btn');
     await page.getByTestId('promote-tier-item').click();
 
     await expect(page.getByRole('heading', { name: 'Move note to Secrets?' })).toBeVisible();
@@ -101,8 +99,7 @@ test.describe('tier promotion', () => {
     await secretsPage.unlock();
     await secretsPage.secretCard(title).click();
     await expect(page.getByTestId('tiptap-editor')).toContainText('current private content');
-    await settleModal(page);
-    await page.getByTestId('more-actions-btn').click();
+    await clickModalButton(page, 'more-actions-btn');
     await page.getByTestId('version-history-item').click();
     await expect(page.getByTestId('version-row')).toHaveCount(2);
     await page.getByTestId('version-row').last().click();
@@ -131,8 +128,7 @@ test.describe('tier promotion', () => {
     await secretsPage.goto();
     await secretsPage.unlock();
     await secretsPage.secretCard(title).click();
-    await settleModal(page);
-    await page.getByTestId('more-actions-btn').click();
+    await clickModalButton(page, 'more-actions-btn');
     await page.getByTestId('promote-tier-item').click();
 
     await expect(page.getByRole('heading', { name: 'Move secret to Seals?' })).toBeVisible();
@@ -162,8 +158,7 @@ test.describe('tier promotion', () => {
     await page.getByRole('button', { name: 'Decrypt to view' }).click();
     await expect(page.getByTestId('tiptap-editor')).toContainText('current shared-key content');
     await expect(page.getByTestId('tiptap-editor')).toContainText('deed.pdf');
-    await settleModal(page);
-    await page.getByTestId('more-actions-btn').click();
+    await clickModalButton(page, 'more-actions-btn');
     await page.getByTestId('version-history-item').click();
     await page.getByTestId('version-row').last().click();
     await expect(page.getByTestId('version-content')).toContainText('earlier shared-key content');

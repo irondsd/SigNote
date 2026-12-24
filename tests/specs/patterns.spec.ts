@@ -5,7 +5,7 @@ import { NotesPage } from '../pages/NotesPage';
 import { clearSession } from '../utils/clearSession';
 import type { NotePattern } from '../../src/config/noteStyles';
 import { trpcMutationOf, trpcGet } from '../utils/trpc';
-import { pickNoteStyle } from '../utils/settleModal';
+import { clickModalButton, pickNoteStyle } from '../utils/settleModal';
 
 test.describe.configure({ mode: 'parallel' });
 
@@ -88,7 +88,7 @@ test.describe('note patterns', () => {
     await pickNoteStyle(page, 'Stars');
 
     const postPromise = page.waitForResponse(trpcMutationOf('notes.'));
-    await page.getByTestId('save-note-btn').click();
+    await clickModalButton(page, 'save-note-btn');
     await postPromise;
 
     const card = notesPage.noteCard(title);

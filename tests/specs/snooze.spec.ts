@@ -3,7 +3,7 @@ import { makeAccount } from '../utils/makeAccount';
 import { seedNotes } from '../fixtures/seedNotes';
 import { NotesPage } from '../pages/NotesPage';
 import { trpcData, trpcMutationOf, trpcQuery } from '../utils/trpc';
-import { settleModal } from '../utils/settleModal';
+import { clickModalButton, settleModal } from '../utils/settleModal';
 
 test.describe.configure({ mode: 'parallel' });
 
@@ -22,8 +22,7 @@ async function fetchNote(page: Page, id: string): Promise<ListedNote | null> {
 }
 
 async function openSnoozePicker(page: Page) {
-  await settleModal(page);
-  await page.getByTestId('more-actions-btn').click();
+  await clickModalButton(page, 'more-actions-btn');
   await page.getByTestId('snooze-item').click();
   await expect(page.getByTestId('snooze-picker')).toBeVisible();
 }

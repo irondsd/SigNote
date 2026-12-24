@@ -10,6 +10,7 @@ import { v7 as uuidv7 } from 'uuid';
 import { fileAttachments, sealNotes } from '../../src/db/schema';
 import { testDb } from '../fixtures/db';
 import { trpcMutationOf } from '../utils/trpc';
+import { clickModalButton, settleModal } from '../utils/settleModal';
 
 const pdfPath = path.resolve(__dirname, '../fixtures/files/sample.pdf');
 const pngPath = path.resolve(__dirname, '../fixtures/files/sample.png');
@@ -210,8 +211,10 @@ async function openNewSeal(page: import('@playwright/test').Page) {
 }
 
 async function openFormatToolbar(page: import('@playwright/test').Page) {
+  await settleModal(page);
   await page.getByRole('button', { name: 'Formatting options' }).click();
   await expect(page.getByRole('button', { name: 'Attach file' })).toBeVisible();
+  await settleModal(page);
 }
 
 async function uploadViaDropZone(page: import('@playwright/test').Page, filePath: string) {
@@ -303,7 +306,7 @@ test.describe('encrypted file uploads', () => {
 
     // Reopened from the saved row: the image decrypts under the stored Seal key.
     await new SealsPage(page).sealCard(title).click();
-    await page.getByTestId('decrypt-btn').click();
+    await clickModalButton(page, 'decrypt-btn');
     await expect(page.locator('img[src^="blob:"]')).toBeVisible({ timeout: 10000 });
   });
 
@@ -333,7 +336,7 @@ test.describe('encrypted file uploads', () => {
       .toMatchObject({ noteId: uploaded.keyNoteId, noteTier: 'seal', keyScope: 'seal' });
 
     await sealsPage.sealCard(title).click();
-    await page.getByTestId('decrypt-btn').click();
+    await clickModalButton(page, 'decrypt-btn');
     await expect(page.locator('img[src^="blob:"]')).toBeVisible({ timeout: 10000 });
   });
 

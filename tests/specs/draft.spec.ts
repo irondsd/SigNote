@@ -6,7 +6,7 @@ import { SecretsPage } from '../pages/SecretsPage';
 import { SealsPage } from '../pages/SealsPage';
 import { clearSession } from '../utils/clearSession';
 import { trpcMutationOf } from '../utils/trpc';
-import { settleModal } from '../utils/settleModal';
+import { clickModalButton } from '../utils/settleModal';
 
 test.describe.configure({ mode: 'parallel' });
 
@@ -305,7 +305,7 @@ test.describe('note draft restore', () => {
 
     // Save the note
     const postPromise = page.waitForResponse(trpcMutationOf('notes.'));
-    await page.getByTestId('save-note-btn').click();
+    await clickModalButton(page, 'save-note-btn');
     await postPromise;
 
     // Draft should be cleared
@@ -524,8 +524,7 @@ test.describe('unsaved changes confirmation', () => {
 
     // Open note modal and edit
     await notesPage.noteCard('Unsaved Test').click();
-    await settleModal(page);
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
     await page.getByTestId('tiptap-editor').click();
     await page.keyboard.type(' modified');
 
@@ -547,8 +546,7 @@ test.describe('unsaved changes confirmation', () => {
 
     // Open, edit, close, discard
     await notesPage.noteCard('Discard Test').click();
-    await settleModal(page);
-    await page.getByTestId('edit-btn').click();
+    await clickModalButton(page, 'edit-btn');
     await page.getByTestId('tiptap-editor').click();
     await page.keyboard.type(' extra');
 
