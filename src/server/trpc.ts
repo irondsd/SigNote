@@ -45,7 +45,10 @@ const authMiddleware = t.middleware(async ({ ctx, next }) => {
   let userId: string;
   let sid: string;
   try {
-    ({ userId, sid } = await authenticateRequest(ctx.req));
+    // Store the promise before awaiting so a batch performs one validation
+    // and schedules at most one activity update. Public calls stay lazy.
+    ctx.authentication ??= authenticateRequest(ctx.req);
+    ({ userId, sid } = await ctx.authentication);
   } catch (err) {
     if (err instanceof RouteAuthError) throw toTRPCError(err);
     throw err;

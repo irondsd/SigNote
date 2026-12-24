@@ -162,22 +162,6 @@ export function makeTierRepo(cfg: TierConfig) {
       or(isNull(cols.expiresAt), gt(cols.expiresAt, new Date(Date.now() - EXPIRY_GRACE_MS))),
     ) as SQL;
 
-  const tagsFor = async (db: Db, userId: string, noteIds: string[]): Promise<Map<string, string[]>> => {
-    const map = new Map<string, string[]>();
-    if (noteIds.length === 0) return map;
-    const rows = (await (db as any)
-      .select({ noteId: join.cols.noteId, tagId: join.cols.tagId })
-      .from(join.table)
-      .where(and(eq(join.cols.userId, userId), inArray(join.cols.noteId, noteIds)))
-      .orderBy(asc(join.cols.noteId), asc(join.cols.sortOrder))) as { noteId: string; tagId: string }[];
-    for (const row of rows) {
-      const list = map.get(row.noteId);
-      if (list) list.push(row.tagId);
-      else map.set(row.noteId, [row.tagId]);
-    }
-    return map;
-  };
-
   const mapHead = (
     raw: Record<string, unknown>,
     tags: string[],
@@ -227,14 +211,28 @@ export function makeTierRepo(cfg: TierConfig) {
     return selection;
   };
 
-  const withTags = async (
-    db: Db,
-    raw: Record<string, unknown> | undefined,
-    generation = currentRequestGeneration(),
-  ): Promise<TierHeadRow | null> => {
+  // Correlate by both owner and note. A scalar array keeps pagination on
+  // notes, including untagged ones, and preserves the user's tag order.
+  const taggedHeadColumns = (db: Db) => {
+    const tags = db
+      .select({ id: join.cols.tagId })
+      .from(join.table)
+      .where(and(eq(join.cols.userId, cols.userId), eq(join.cols.noteId, cols.id)))
+      .orderBy(asc(join.cols.sortOrder));
+    return { ...headColumns(), tags: sql<string[]>`array_to_json(array(${tags}))` };
+  };
+
+  const withTags = async (db: Db, raw: Record<string, unknown> | undefined): Promise<TierHeadRow | null> => {
     if (!raw) return null;
-    const tagMap = await tagsFor(db, raw.userId as string, [raw.id as string]);
-    return mapHead(raw, tagMap.get(raw.id as string) ?? [], generation);
+    const rows = await db
+      .select({ id: join.cols.tagId })
+      .from(join.table)
+      .where(childOf(join.cols, raw.userId as string, raw.id as string))
+      .orderBy(asc(join.cols.sortOrder));
+    return mapHead(
+      raw,
+      rows.map(({ id }) => id as string),
+    );
   };
 
   const findRawById = async (db: Db, userId: string, id: string): Promise<Record<string, unknown> | undefined> => {
@@ -414,32 +412,23 @@ export function makeTierRepo(cfg: TierConfig) {
           orderBy = [desc(cols.pinned) as SQL, sql`(${due}) desc`, desc(cols.position) as SQL];
         }
 
-        const rows = (await (db as any)
-          .select(headColumns())
+        const rows = await db
+          .select(taggedHeadColumns(db))
           .from(table)
           .where(and(...conditions))
           .orderBy(...orderBy)
           .offset(offset)
-          .limit(limit)) as Record<string, unknown>[];
+          .limit(limit);
 
-        const tagMap = await tagsFor(
-          db,
-          userId,
-          rows.map((r) => r.id as string),
-        );
-        return rows.map((r) => mapHead(r, tagMap.get(r.id as string) ?? [], generation));
+        return rows.map((row) => mapHead(row, row.tags, generation));
       });
     },
 
     async getByIdActive(userId: string, id: string): Promise<TierHeadRow | null> {
       return withVaultRead(userId, async ({ generation }) => {
         const db = getDb();
-        const rows = (await (db as any)
-          .select(headColumns())
-          .from(table)
-          .where(activeById(userId, id))
-          .limit(1)) as Record<string, unknown>[];
-        return withTags(db, rows[0], generation);
+        const rows = await db.select(taggedHeadColumns(db)).from(table).where(activeById(userId, id)).limit(1);
+        return rows[0] ? mapHead(rows[0], rows[0].tags, generation) : null;
       });
     },
 
@@ -599,9 +588,6 @@ export function makeTierRepo(cfg: TierConfig) {
       applyPatch: (userId: string, id: string, update: MetaPatch) =>
         writeById(userId, () => updateHead(getDb(), userId, id, { ...update })),
     },
-
-    /** Internals used by cross-tier queries (tag counts, orphan checks, erase). */
-    _internal: { tagsFor, mapHead },
   };
 }
 

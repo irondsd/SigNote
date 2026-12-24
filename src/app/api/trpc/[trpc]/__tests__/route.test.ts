@@ -16,6 +16,7 @@ jest.mock('@/server/routers/_app', () => {
   const { VaultConflictError } = jest.requireActual('@/db/encryptionState');
   return {
     appRouter: router({
+      account: protectedProcedure.query(() => true),
       health: publicProcedure.query(() => ({ ok: true })),
       rotation: router({
         echo: publicProcedure
@@ -31,7 +32,7 @@ jest.mock('@/server/routers/_app', () => {
 
 import { RouteAuthError } from '@/lib/routeAuth';
 
-import { POST } from '../route';
+import { GET, POST } from '../route';
 
 function jsonRequest(path: string, payload: unknown): Request {
   return new Request(`http://localhost/api/trpc/${path}`, {
@@ -65,6 +66,15 @@ describe('tRPC transport generation fencing', () => {
   beforeEach(() => {
     mockAuthenticateRequest.mockReset();
     mockAuthenticateRequest.mockResolvedValue({ userId: 'user-1', sid: 'sid-1' });
+  });
+
+  it('shares validation within a batch and rechecks the next request', async () => {
+    const batch = () => GET(new Request('http://localhost/api/trpc/account,account?batch=1'));
+    expect((await batch()).status).toBe(200);
+    expect(mockAuthenticateRequest).toHaveBeenCalledTimes(1);
+    mockAuthenticateRequest.mockRejectedValue(new RouteAuthError(401, 'Session revoked'));
+    expect((await batch()).status).toBe(401);
+    expect(mockAuthenticateRequest).toHaveBeenCalledTimes(2);
   });
 
   it('maps a VaultConflictError returned inside next() to HTTP 409', async () => {

@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, isNull, ne } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, ne, sql } from 'drizzle-orm';
 
 import { getDb } from '@/db/client';
 import { withAccountLock, type EncryptionState } from '@/db/encryptionState';
@@ -143,6 +143,33 @@ export const upsertSessionIfMissing = async (params: {
     return inserted.length > 0;
   });
 };
+
+/**
+ * Read the session and account epoch in one snapshot. Either row can be
+ * missing independently, so start from a single constant row. Look up the
+ * sid alone so a different owner's session is never mistaken for a new one.
+ */
+export async function readSessionValidation(userId: string, sid: string) {
+  const [result] = await getDb()
+    .select({
+      row: {
+        userId: authSessions.userId,
+        client: authSessions.client,
+        updatedAt: authSessions.updatedAt,
+        expiresAt: authSessions.expiresAt,
+        revokedAt: authSessions.revokedAt,
+      },
+      sessionEpoch: encryptionStates.sessionEpoch,
+      survivingSid: encryptionStates.survivingSid,
+    })
+    .from(sql`(values (1)) as anchor`)
+    .leftJoin(authSessions, eq(authSessions.id, sid))
+    .leftJoin(encryptionStates, eq(encryptionStates.userId, userId));
+  return {
+    row: result.row,
+    state: { sessionEpoch: result.sessionEpoch ?? 0, survivingSid: result.survivingSid },
+  };
+}
 
 /** Cheap PK lookup used on every authed request. */
 export const findSessionForValidation = async (sid: string): Promise<SessionRow | null> => {

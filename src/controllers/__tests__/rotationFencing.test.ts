@@ -49,7 +49,7 @@ import {
   updateSecretColor,
 } from '@/controllers/secrets';
 import { createSeal, getSealById, getSealVersions, sealOps, updateSeal, updateSealColor } from '@/controllers/seals';
-import { createTag, deleteTagAndDetach, listTags, updateTag } from '@/controllers/tags';
+import { createTag, deleteTagAndDetach, listTagsWithCounts, updateTag } from '@/controllers/tags';
 import { isSessionEpochAllowed } from '@/controllers/authSessions';
 import type { Db } from '@/db/client';
 import { withRequestGeneration } from '@/db/encryptionState';
@@ -193,7 +193,7 @@ describe('ordinary encrypted tier writes are fenced', () => {
     });
     await activate();
 
-    expect(await listTags(USER)).toHaveLength(1);
+    expect((await listTagsWithCounts(USER)).tags).toHaveLength(1);
     await expectConflict(createTag(USER, 'blocked'));
     await expectConflict(updateTag(tag._id, { name: 'renamed' }));
     await expectConflict(deleteTagAndDetach(tag._id));

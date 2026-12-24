@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
+import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
-import { buildTierPrefetchOptions } from './internal/useNoteTier';
+import { buildTierPrefetchOptions } from './internal/tierPagination';
 import { SECRETS_CONFIG } from './useSecrets';
 import { SEALS_CONFIG } from './useSeals';
 import type { CachedSecretNote } from './useSecretMutations';
@@ -24,12 +24,22 @@ export function useIdlePreload(): void {
   const { data: session } = useSession();
   const userId = session?.user?.id;
 
+  // An idle browser can still be waiting for the network. Give visible
+  // queries first use of the account lock before warming offline lists.
+  const busy = useIsFetching({ type: 'active' }) > 0;
+  const preloaded = useRef<string | null>(null);
+
   useEffect(() => {
-    if (!userId) return;
+    if (!userId) {
+      preloaded.current = null;
+      return;
+    }
+    if (busy || preloaded.current === userId) return;
 
     return scheduleIdle(() => {
+      preloaded.current = userId;
       queryClient.prefetchInfiniteQuery(buildTierPrefetchOptions<CachedSecretNote>(SECRETS_CONFIG, userId));
       queryClient.prefetchInfiniteQuery(buildTierPrefetchOptions<CachedSealNote>(SEALS_CONFIG, userId));
     });
-  }, [userId, queryClient]);
+  }, [userId, queryClient, busy]);
 }
