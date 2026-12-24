@@ -9,10 +9,22 @@ import { trpcMutationOf, trpcGet } from '../utils/trpc';
 
 test.describe.configure({ mode: 'parallel' });
 
-// Perform a desktop drag: mousedown → 8px activation move → move to target → mouseup.
+// Perform a desktop drag up to, but not including, the mouseup: mousedown → 8px
+// activation move → move to target → wait for dnd-kit to register the target.
 // Set up patchDone BEFORE calling this so the waitForResponse is already listening.
 const startDrag = async (page: Page, sourceTitle: string, targetTitle: string) => {
   const notesPage = new NotesPage(page);
+  const notes: Array<{ _id: string; title: string }> = await (await trpcGet(page.request, 'notes.list')).json();
+  const targetId = notes.find((note) => note.title === targetTitle)?._id;
+  if (!targetId) throw new Error(`Note "${targetTitle}" not found`);
+  // A previous drop may still be sliding cards into place; measure them at rest.
+  await expect
+    .poll(() =>
+      page
+        .locator('[data-sortable-item], [data-sortable-content]')
+        .evaluateAll((items) => items.reduce((moving, item) => moving + item.getAnimations().length, 0)),
+    )
+    .toBe(0);
   const sourceBox = await notesPage.noteCard(sourceTitle).boundingBox();
   const targetBox = await notesPage.noteCard(targetTitle).boundingBox();
   if (!sourceBox || !targetBox) throw new Error('Card bounding box not found');
@@ -24,6 +36,10 @@ const startDrag = async (page: Page, sourceTitle: string, targetTitle: string) =
   await page.mouse.down();
   await page.mouse.move(sx + 15, sy, { steps: 5 }); // cross 8px PointerSensor threshold
   await page.mouse.move(tx, ty, { steps: 20 });
+  // The drop target is committed by a React effect after the last move, and a
+  // release before that drops on the previous target. dnd-kit announces the
+  // target in the same commit, so its live region says when releasing is safe.
+  await expect(page.locator('[id^="DndLiveRegion"]')).toContainText(`was moved over droppable area ${targetId}`);
   return { tx, ty };
 };
 
@@ -276,7 +292,8 @@ test.describe('responsive drag preview geometry', () => {
       { width: 1200, columns: 3 },
       { width: 1700, columns: 4 },
     ]) {
-      await page.setViewportSize({ width, height: 900 });
+      // Tall enough that every row is on screen: a press below the fold drags nothing.
+      await page.setViewportSize({ width, height: 1400 });
       await page.reload();
       await expect(notesPage.noteCard(`${tag} Note 1`)).toBeVisible({ timeout: 10000 });
       expect(
@@ -289,12 +306,14 @@ test.describe('responsive drag preview geometry', () => {
       await startDrag(page, `${tag} Note 9`, `${tag} Note 1`);
       await expectPreviewGridGeometry(page);
       await page.keyboard.press('Escape');
+      await page.mouse.up();
 
       // When the only tall card leaves, its old row must shrink around the
       // remaining short cards instead of retaining phantom stretched heights.
       await startDrag(page, `${tag} Note 1`, `${tag} Note 9`);
       await expectPreviewGridGeometry(page);
       await page.keyboard.press('Escape');
+      await page.mouse.up();
     }
   });
 });
