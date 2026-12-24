@@ -1,9 +1,16 @@
-import { TRPCClientError, type TRPCLink } from '@trpc/client';
+import { TRPCClientError, type Operation, type TRPCLink } from '@trpc/client';
 import { observable } from '@trpc/server/observable';
 
 import type { AppRouter } from '@/server/routers/_app';
 import { handleUnauthorized } from './authRedirect';
-import { boundGenerationUser, generationHeaders, generationConflictOf, readMarker } from './encryptionGeneration';
+import {
+  INITIAL_GENERATION,
+  boundGenerationUser,
+  currentGeneration,
+  generationConflictOf,
+  generationEpoch,
+  generationHeaders,
+} from './encryptionGeneration';
 import { syncGeneration } from './encryptionGenerationClient';
 
 /**
@@ -25,6 +32,27 @@ export const unauthorizedLink: TRPCLink<AppRouter> = () => {
       return subscription;
     });
 };
+
+/** The generation one attempt of a call told the server; null for none. */
+type GenerationClaim = { generation: number | null };
+const CLAIM = 'generationClaim';
+
+/**
+ * The generation header for one HTTP batch; goes with `generationLink`.
+ *
+ * A batch is flushed a moment after its calls were made, and the number can be
+ * learned or replaced in between. A call made under a known generation keeps
+ * it: claiming the newer one would carry ciphertext sealed with the old MEK
+ * past the server's fence. A call made before the number was known has nothing
+ * to protect and takes whatever is known by now. The link is told what was
+ * really sent, since that is what the answer has to be judged against.
+ */
+export function batchGenerationHeaders(opList: readonly Pick<Operation, 'context'>[]): Record<string, string> {
+  const claims = opList.map((op) => op.context[CLAIM] as GenerationClaim | undefined);
+  const generation = claims.find((claim) => claim && claim.generation !== null)?.generation ?? currentGeneration();
+  for (const claim of claims) if (claim) claim.generation = generation;
+  return generationHeaders(generation);
+}
 
 /**
  * Turns a refused generation into either a retry or a reconciliation.
@@ -55,14 +83,38 @@ export const generationLink: TRPCLink<AppRouter> = () => {
       const run = () => {
         if (stopped) return;
         const userAtSend = boundGenerationUser();
-        const generationAtSend = generationHeaders()['x-signote-encryption-generation'] ?? '0';
-        active = next(op).subscribe({
+        const epochAtSend = generationEpoch();
+        // Null while this device has yet to learn the number. What counts is
+        // what the call was sent with, not what is known once it is answered:
+        // the provider resolves the generation alongside the page's first
+        // requests and often gets there first.
+        const claim: GenerationClaim = { generation: currentGeneration() };
+
+        const learnAndRepeat = (err: TRPCClientError<AppRouter>) => {
+          if (attempted || !userAtSend || userAtSend !== boundGenerationUser()) {
+            observer.error(err);
+            return;
+          }
+          attempted = true;
+          void syncGeneration(userAtSend).then((result) => {
+            if (stopped) return;
+            // Only a call sent by a device that had nothing to invalidate may be
+            // repeated, and only while account and vault are still the ones it
+            // was sent for. Anything else hands the error back and lets the app
+            // reconcile first.
+            const caughtUp = result?.outcome === 'adopted' || result?.outcome === 'unchanged';
+            if (claim.generation === null && caughtUp && epochAtSend === generationEpoch()) run();
+            else observer.error(err);
+          });
+        };
+
+        active = next({ ...op, context: { ...op.context, [CLAIM]: claim } }).subscribe({
           next: (value) => {
             // A response started before activation may arrive after cache
             // invalidation. Never let it refill the new generation's cache.
             if (
               userAtSend !== boundGenerationUser() ||
-              generationAtSend !== (generationHeaders()['x-signote-encryption-generation'] ?? '0')
+              (claim.generation ?? INITIAL_GENERATION) !== (currentGeneration() ?? INITIAL_GENERATION)
             ) {
               observer.error(new TRPCClientError('GENERATION_MISMATCH'));
               return;
@@ -71,22 +123,8 @@ export const generationLink: TRPCLink<AppRouter> = () => {
           },
           complete: () => observer.complete(),
           error: (err) => {
-            const conflict = generationConflictOf(err);
-            const userId = boundGenerationUser();
-            if (conflict !== 'GENERATION_MISMATCH' || attempted || !userId) {
-              observer.error(err);
-              return;
-            }
-            attempted = true;
-            const known = readMarker(userId) !== null;
-            void syncGeneration(userId).then((result) => {
-              // Only a device that had nothing to invalidate may repeat the
-              // call. Anything else hands the error back and lets the app
-              // reconcile first.
-              if (stopped) return;
-              if (!known && result?.outcome === 'adopted') run();
-              else observer.error(err);
-            });
+            if (generationConflictOf(err) === 'GENERATION_MISMATCH') learnAndRepeat(err);
+            else observer.error(err);
           },
         });
       };

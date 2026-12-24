@@ -8,9 +8,8 @@ import { useSession } from 'next-auth/react';
 import { useEffect, useRef, useState, type FC, type ReactNode } from 'react';
 
 import { trpc } from '@/lib/trpc';
-import { generationLink, unauthorizedLink } from '@/lib/trpcLinks';
+import { batchGenerationHeaders, generationLink, unauthorizedLink } from '@/lib/trpcLinks';
 import { getSessionClientHeaders } from '@/lib/sessionClient';
-import { generationHeaders } from '@/lib/encryptionGeneration';
 import { getQueryClient } from '@/utils/getQueryClient';
 import { setActiveAccountId } from '@/lib/accountScope';
 import { clearStableKeys } from '@/lib/stableKeyStore';
@@ -58,7 +57,7 @@ export const ReactQueryProvider: FC<{ children: ReactNode }> = ({ children }) =>
         generationLink,
         httpBatchLink({
           url: '/api/trpc',
-          headers: () => ({ ...getSessionClientHeaders(), ...generationHeaders() }),
+          headers: ({ opList }) => ({ ...getSessionClientHeaders(), ...batchGenerationHeaders(opList) }),
         }),
       ],
     }),
