@@ -3,7 +3,7 @@
 import { useQueryClient, useMutation, InfiniteData } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { queueTierWrite } from '@/lib/tierWriteQueue';
-import { rollbackItem } from '@/lib/queryCache';
+import { repaginate, rollbackItem } from '@/lib/queryCache';
 import { trpcClient } from '@/lib/trpcClient';
 
 type Resource = 'notes' | 'secrets' | 'seals';
@@ -40,14 +40,7 @@ export function useReorder<T extends WithId>(resource: Resource) {
         const [movedItem] = allItems.splice(itemIndex, 1);
         allItems.splice(newIndex, 0, { ...movedItem, position });
 
-        const newPages: T[][] = [];
-        let offset = 0;
-        for (const page of data.pages) {
-          newPages.push(allItems.slice(offset, offset + page.length));
-          offset += page.length;
-        }
-
-        qc.setQueryData(key, { ...data, pages: newPages });
+        qc.setQueryData(key, repaginate(data, allItems));
       });
 
       return { snapshots, reordered: true };

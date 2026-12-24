@@ -118,54 +118,69 @@ export function rollbackItem<T extends WithId>(
 ): void {
   for (const [key, before] of snapshots) {
     if (!before) continue;
-    const previous = before.pages.flat().find((item) => item._id === id);
-    qc.setQueryData<InfiniteData<T[]>>(key, (current) => {
-      if (!current) return current;
-      const present = current.pages.flat().find((item) => item._id === id);
-      if (!previous) return { ...current, pages: current.pages.map((page) => page.filter((item) => item._id !== id)) };
-      if (!present) {
-        if (optimistic && !('archived' in optimistic)) return current;
-        const pageIndex = before.pages.findIndex((page) => page.some((item) => item._id === id));
-        const index = before.pages[pageIndex].findIndex((item) => item._id === id);
-        return {
-          ...current,
-          pages: current.pages.map((page, i) => {
-            if (i !== pageIndex) return page;
-            const restored = [...page];
-            restored.splice(index, 0, previous);
-            return restored;
-          }),
-        };
-      }
-      const restored = { ...present };
-      for (const field of Object.keys(optimistic ?? previous) as (keyof T)[]) {
-        if (!optimistic || JSON.stringify(present[field]) === JSON.stringify(optimistic[field])) {
-          restored[field] = previous[field];
-        }
-      }
-      if (restorePosition) {
-        const ordered = current.pages.flat().filter((item) => item._id !== id);
-        ordered.splice(
-          before.pages.flat().findIndex((item) => item._id === id),
-          0,
-          restored,
-        );
-        let offset = 0;
-        return {
-          ...current,
-          pages: current.pages.map((page) => {
-            const result = ordered.slice(offset, offset + page.length);
-            offset += page.length;
-            return result;
-          }),
-        };
-      }
-      return {
-        ...current,
-        pages: current.pages.map((page) => page.map((item) => (item._id === id ? restored : item))),
-      };
-    });
+    qc.setQueryData<InfiniteData<T[]>>(
+      key,
+      (current) => current && rollbackListItem(current, before, id, optimistic, restorePosition),
+    );
   }
+}
+
+/** Used for both failed writes in the UI and unconfirmed writes in offline snapshots. */
+export function rollbackListItem<T extends WithId>(
+  current: InfiniteData<T[]>,
+  before: InfiniteData<T[]>,
+  id: string,
+  optimistic?: Partial<T>,
+  restorePosition = false,
+): InfiniteData<T[]> {
+  const previous = before.pages.flat().find((item) => item._id === id);
+  const present = current.pages.flat().find((item) => item._id === id);
+  if (!previous) return { ...current, pages: current.pages.map((page) => page.filter((item) => item._id !== id)) };
+  if (!present) {
+    if (optimistic && !('archived' in optimistic)) return current;
+    const pageIndex = before.pages.findIndex((page) => page.some((item) => item._id === id));
+    const index = before.pages[pageIndex].findIndex((item) => item._id === id);
+    return {
+      ...current,
+      pages: current.pages.map((page, i) => {
+        if (i !== pageIndex) return page;
+        const restored = [...page];
+        restored.splice(index, 0, previous);
+        return restored;
+      }),
+    };
+  }
+  const restored = { ...present };
+  for (const field of Object.keys(optimistic ?? previous) as (keyof T)[]) {
+    if (!optimistic || JSON.stringify(present[field]) === JSON.stringify(optimistic[field])) {
+      restored[field] = previous[field];
+    }
+  }
+  if (restorePosition) {
+    const ordered = current.pages.flat().filter((item) => item._id !== id);
+    ordered.splice(
+      before.pages.flat().findIndex((item) => item._id === id),
+      0,
+      restored,
+    );
+    return repaginate(current, ordered);
+  }
+  return {
+    ...current,
+    pages: current.pages.map((page) => page.map((item) => (item._id === id ? restored : item))),
+  };
+}
+
+export function repaginate<T>(data: InfiniteData<T[]>, ordered: T[]): InfiniteData<T[]> {
+  let offset = 0;
+  return {
+    ...data,
+    pages: data.pages.map((page) => {
+      const result = ordered.slice(offset, offset + page.length);
+      offset += page.length;
+      return result;
+    }),
+  };
 }
 
 /** Keep pin order immediate in ordinary lists, preserving the server's search ranking.
@@ -174,25 +189,20 @@ export function rollbackItem<T extends WithId>(
 export function sortTierLists<T extends WithId>(qc: QueryClient, snapshots: Snapshot<T>[]): void {
   for (const [key] of snapshots) {
     if (key[3]) continue;
-    qc.setQueryData<InfiniteData<T[]>>(key, (data) => {
-      if (!data) return data;
-      type Sortable = T & { pinned?: boolean; position?: number };
-      const now = Date.now();
-      const ordered = [...data.pages.flat()].sort(
-        (a: Sortable, b: Sortable) =>
-          Number(!!b.pinned) - Number(!!a.pinned) ||
-          Number(isSnoozeDue(b, now)) - Number(isSnoozeDue(a, now)) ||
-          (b.position ?? 0) - (a.position ?? 0),
-      );
-      let offset = 0;
-      return {
-        ...data,
-        pages: data.pages.map((page) => {
-          const result = ordered.slice(offset, offset + page.length);
-          offset += page.length;
-          return result;
-        }),
-      };
-    });
+    qc.setQueryData<InfiniteData<T[]>>(key, (data) => data && sortTierList(data));
   }
+}
+
+export function sortTierList<T extends WithId>(data: InfiniteData<T[]>): InfiniteData<T[]> {
+  type Sortable = T & { pinned?: boolean; position?: number };
+  const now = Date.now();
+  const ordered = data.pages
+    .flat()
+    .sort(
+      (a: Sortable, b: Sortable) =>
+        Number(!!b.pinned) - Number(!!a.pinned) ||
+        Number(isSnoozeDue(b, now)) - Number(isSnoozeDue(a, now)) ||
+        (b.position ?? 0) - (a.position ?? 0),
+    );
+  return repaginate(data, ordered);
 }
