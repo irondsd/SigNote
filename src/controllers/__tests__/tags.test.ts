@@ -7,9 +7,8 @@ import {
   createTag,
   deleteTagAndDetach,
   getOwnedTagIds,
-  getTagUsageCounts,
   isDuplicateKeyError,
-  listTags,
+  listTagsWithCounts,
   normalizeTagName,
   tagNameTaken,
   touchTags,
@@ -142,7 +141,7 @@ describe('getOwnedTagIds', () => {
   });
 });
 
-describe('listTags / touchTags ordering', () => {
+describe('listTagsWithCounts / touchTags ordering', () => {
   it('lists most-recently-used first, with never-used tags last alphabetically', async () => {
     const apple = await createTag(userId, 'apple');
     const banana = await createTag(userId, 'banana');
@@ -158,7 +157,7 @@ describe('listTags / touchTags ordering', () => {
       .set({ lastUsedAt: new Date('2024-06-01') })
       .where(eq(tags.id, apple._id.toString()));
 
-    const ordered = await listTags(userId);
+    const { tags: ordered } = await listTagsWithCounts(userId);
     expect(ordered.map((t) => t.name)).toEqual(['apple', 'banana', 'cherry']);
   });
 
@@ -176,7 +175,7 @@ describe('listTags / touchTags ordering', () => {
   });
 });
 
-describe('getTagUsageCounts', () => {
+describe('tag usage counts', () => {
   it('counts usage across notes, secrets and seals', async () => {
     const work = await createTag(userId, 'work');
     const home = await createTag(userId, 'home');
@@ -191,7 +190,7 @@ describe('getTagUsageCounts', () => {
     const gone = await createNote(userId, 'gone', '', undefined, undefined, [wid]);
     await db.update(notes).set({ deletedAt: new Date() }).where(eq(notes.id, gone._id.toString()));
 
-    const counts = await getTagUsageCounts(userId);
+    const { counts } = await listTagsWithCounts(userId);
     expect(counts[wid]).toBe(3); // 2 notes + 1 secret
     expect(counts[hid]).toBe(2); // 1 note + 1 seal
   });
@@ -212,7 +211,7 @@ describe('getTagUsageCounts', () => {
       .set({ expiresAt: new Date(Date.now() + 60 * 60_000) })
       .where(eq(notes.id, later._id.toString()));
 
-    const counts = await getTagUsageCounts(userId);
+    const { counts } = await listTagsWithCounts(userId);
     expect(counts[wid]).toBe(2); // live + future expiry; past expiry dropped
   });
 });
@@ -238,6 +237,18 @@ describe('deleteTagAndDetach', () => {
 });
 
 describe('list tag filtering (via getNotesByUserId)', () => {
+  it('paginates by note and returns all tags in their saved order', async () => {
+    const first = await createTag(userId, 'first');
+    const second = await createTag(userId, 'second');
+    const tagIds = [second._id, first._id];
+    await createNote(userId, 'untagged', '');
+    await createNote(userId, 'tagged', '', undefined, undefined, tagIds);
+
+    expect(await getNotesByUserId(userId, false, 1, 0)).toMatchObject([{ title: 'tagged', tags: tagIds }]);
+    expect(await getNotesByUserId(userId, false, 1, 1)).toMatchObject([{ title: 'untagged', tags: [] }]);
+    expect(await getNotesByUserId(userId, false, 1, 0, '', [first._id])).toMatchObject([{ tags: tagIds }]);
+  });
+
   it('filters with OR (any) and AND (all) semantics', async () => {
     const a = await createTag(userId, 'a');
     const b = await createTag(userId, 'b');

@@ -1,14 +1,14 @@
 import { getToken } from 'next-auth/jwt';
 import { NextRequest, NextResponse, after } from 'next/server';
 
-import { VaultConflictError, getEncryptionState, withRequestGeneration } from '@/db/encryptionState';
+import { VaultConflictError, withRequestGeneration } from '@/db/encryptionState';
 import {
   isSessionEpochAllowed,
   SessionEpochError,
   type SessionEpochClaim,
   type SessionValidationContext,
   TOUCH_THROTTLE_MS,
-  findSessionForValidation,
+  readSessionValidation,
   touchSession,
   upsertSessionIfMissing,
 } from '@/controllers/authSessions';
@@ -36,32 +36,25 @@ export class RouteAuthError extends Error {
 const isDeadSession = (row: { revokedAt: Date | null; expiresAt: Date }): boolean =>
   row.revokedAt !== null || row.expiresAt.getTime() <= Date.now();
 
-/**
- * Whether the `sid` decoded from a JWT may no longer authenticate anything.
- * For callers that resolve a session without going through
- * `authenticateRequest` — today only NextAuth's own `/api/auth/session`, which
- * decodes the JWT and knows nothing about the `auth_sessions` table.
- *
- * Named for the unusable case and fails closed on a missing sid, so a caller
- * that trusts the name inherits the policy rather than an exemption: a sid is
- * required, and `authenticateRequest` rejects a token without one outright.
- *
- * A sid whose row does not exist *yet* is usable while the account epoch
- * permits the lazy-create window. Once an epoch is active, even the explicit
- * survivor must still have its ordinary audit row so cleanup cannot recreate
- * an expired or revoked session.
- */
+/** Both NextAuth renewal and API access must apply the same revocation rules. */
+async function validateSession(userId: string, sid: string, epoch: SessionEpochClaim) {
+  const { row, state } = await readSessionValidation(userId, sid);
+  if (row && (row.userId !== userId || isDeadSession(row))) return { allowed: false } as const;
+  if (!isSessionEpochAllowed(state, sid, epoch)) return { allowed: false } as const;
+
+  // A fresh sign-in may still need its audit row. A surviving session after
+  // revocation must already have one, or cleanup could resurrect it.
+  if (!row && state.sessionEpoch > 0 && state.survivingSid === sid) return { allowed: false } as const;
+  return { allowed: true, row } as const;
+}
+
+/** NextAuth decodes the JWT itself and only needs the renewal decision. */
 export async function isSessionUnusable(
   sid: string | null | undefined,
   account: SessionValidationContext,
 ): Promise<boolean> {
   if (!sid || !account?.userId) return true;
-  const row = await findSessionForValidation(sid);
-  if (row && row.userId !== account.userId) return true;
-  if (row && isDeadSession(row)) return true;
-  const state = await getEncryptionState(account.userId);
-  if (!row && state.sessionEpoch > 0 && state.survivingSid === sid) return true;
-  return !isSessionEpochAllowed(state, sid, account.sessionEpoch);
+  return !(await validateSession(account.userId, sid, account.sessionEpoch)).allowed;
 }
 
 /** Decode the numeric epoch claim without treating malformed input as legacy. */
@@ -117,31 +110,9 @@ export async function authenticateRequest(
   }
 
   const sessionEpoch = readSessionEpochClaim(token?.sessionEpoch);
-  const state = await getEncryptionState(userId);
-  const row = await findSessionForValidation(sid);
-  const now = Date.now();
-
-  if (row && row.userId !== userId) {
-    throw new RouteAuthError(401, 'Session revoked');
-  }
-
-  // Check the immutable token claim before the lazy-row path. The surviving
-  // sid is the only exception to an older epoch; every other stale or legacy
-  // token must be rejected before it can create an audit row.
-  if (!isSessionEpochAllowed(state, sid, sessionEpoch)) {
-    throw new RouteAuthError(401, 'Session revoked');
-  }
-
-  // The survivor exception still requires its ordinary audit row. If the row
-  // has been removed, fail closed instead of allowing lazy creation to
-  // resurrect a session whose expiry/revocation history is gone.
-  if (!row && state.sessionEpoch > 0 && state.survivingSid === sid) {
-    throw new RouteAuthError(401, 'Session revoked');
-  }
-
-  if (row && isDeadSession(row)) {
-    throw new RouteAuthError(401, 'Session revoked');
-  }
+  const validation = await validateSession(userId, sid, sessionEpoch);
+  if (!validation.allowed) throw new RouteAuthError(401, 'Session revoked');
+  const { row } = validation;
 
   if (!row) {
     // First authed request after sign-in: lazy-create the audit row. We need
@@ -192,7 +163,7 @@ export async function authenticateRequest(
     const ip = getClientIp(req);
     const userAgent = req.headers.get('user-agent') ?? '';
     await touchSession(sid, ip, userAgent, 'pwa');
-  } else if (now - row.updatedAt.getTime() > TOUCH_THROTTLE_MS) {
+  } else if (Date.now() - row.updatedAt.getTime() > TOUCH_THROTTLE_MS) {
     // Slide the activity window. Fire-and-forget via `after` so the response
     // isn't held up by the write — serverless-safe.
     const ip = getClientIp(req);

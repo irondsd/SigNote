@@ -1,5 +1,5 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-import { and, asc, count, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
+import { unionAll } from 'drizzle-orm/pg-core';
+import { and, asc, count, getTableColumns, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 
 import { autoTagColor, TAG_COLORS, type TagColor } from '@/config/noteStyles';
 import { getDb } from '@/db/client';
@@ -28,13 +28,6 @@ const mapTag = (row: RawTag): TagRow => ({
   updatedAt: row.updatedAt,
 });
 
-// (join table, parent tier table) pairs for cross-tier tag queries.
-const TIER_JOINS: [any, any][] = [
-  [noteTags, notes],
-  [secretNoteTags, secretNotes],
-  [sealNoteTags, sealNotes],
-];
-
 export function normalizeTagName(name: string): string {
   // Slice by code points, not UTF-16 units — a plain .slice() could cut an
   // emoji's surrogate pair in half and store a malformed string.
@@ -57,16 +50,48 @@ export function isValidTagColor(color: unknown): color is TagColor {
   return typeof color === 'string' && (TAG_COLORS as readonly string[]).includes(color);
 }
 
-// Default ordering is most-recently-used first (never-used tags fall to the
-// bottom, alphabetised). The tags management page re-sorts by creation date.
-export const listTags = async (userId: string): Promise<TagRow[]> =>
+/** Fetch the picker and usage counts under one generation check and account lock. */
+export const listTagsWithCounts = async (userId: string) =>
   withVaultRead(userId, async () => {
-    const rows = await getDb()
-      .select()
+    const db = getDb();
+    const now = new Date();
+    // Match list visibility across all three tiers. A portable note id may
+    // exist in several accounts, so join on the owner as well.
+    const usage = (
+      join: typeof noteTags | typeof secretNoteTags | typeof sealNoteTags,
+      parent: typeof notes | typeof secretNotes | typeof sealNotes,
+    ) =>
+      db
+        .select({ tagId: join.tagId })
+        .from(join)
+        .innerJoin(parent, and(eq(join.userId, parent.userId), eq(join.noteId, parent.id)))
+        .where(
+          and(
+            eq(parent.userId, userId),
+            isNull(parent.deletedAt),
+            or(isNull(parent.expiresAt), gt(parent.expiresAt, now)),
+          ),
+        );
+
+    const references = unionAll(
+      usage(noteTags, notes),
+      usage(secretNoteTags, secretNotes),
+      usage(sealNoteTags, sealNotes),
+    ).as('tag_references');
+
+    const rows = await db
+      .select({ ...getTableColumns(tags), uses: count(references.tagId) })
       .from(tags)
+      .leftJoin(references, eq(tags.id, references.tagId))
       .where(eq(tags.userId, userId))
+      .groupBy(tags.id)
       .orderBy(sql`${tags.lastUsedAt} DESC NULLS LAST`, asc(tags.name));
-    return rows.map(mapTag);
+
+    const counts: Record<string, number> = {};
+    for (const row of rows) {
+      if (row.uses > 0) counts[row.id] = row.uses;
+    }
+    return { tags: rows.map(mapTag), counts };
   });
 
 // Bump lastUsedAt for the given tags so they float to the top of the picker.
@@ -113,36 +138,6 @@ export async function getOwnedTagIds(userId: string, ids: string[]): Promise<str
     const ownedSet = new Set(owned.map((t) => t.id));
     // Preserve incoming order, drop anything not owned.
     return candidates.filter((id) => ownedSet.has(id));
-  });
-}
-
-// Usage counts per tag id, aggregated across all three tiers (active docs only).
-export async function getTagUsageCounts(userId: string): Promise<Record<string, number>> {
-  return withVaultRead(userId, async () => {
-    const db = getDb();
-    const counts: Record<string, number> = {};
-    await Promise.all(
-      TIER_JOINS.map(async ([join, parent]) => {
-        // Match `list`'s visibility: skip soft-deleted AND already-expired docs,
-        // so the counts shown in the manager agree with filtered results.
-        const rows = (await (db as any)
-          .select({ tagId: join.tagId, n: count() })
-          .from(join)
-          .innerJoin(parent, and(eq(join.userId, parent.userId), eq(join.noteId, parent.id)))
-          .where(
-            and(
-              eq(parent.userId, userId),
-              isNull(parent.deletedAt),
-              or(isNull(parent.expiresAt), gt(parent.expiresAt, new Date())),
-            ),
-          )
-          .groupBy(join.tagId)) as { tagId: string; n: number }[];
-        for (const row of rows) {
-          counts[row.tagId] = (counts[row.tagId] || 0) + Number(row.n);
-        }
-      }),
-    );
-    return counts;
   });
 }
 

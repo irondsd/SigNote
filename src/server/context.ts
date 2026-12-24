@@ -1,4 +1,5 @@
 import { NextRequest } from 'next/server';
+import type { authenticateRequest } from '@/lib/routeAuth';
 
 /**
  * Per-request tRPC context. We intentionally do NOT authenticate here — the
@@ -16,4 +17,7 @@ export async function createContext({ req }: { req: Request }) {
   return { req: nextReq };
 }
 
-export type Context = Awaited<ReturnType<typeof createContext>>;
+export type Context = Awaited<ReturnType<typeof createContext>> & {
+  /** Shared only by procedures in this HTTP request, including concurrent calls. */
+  authentication?: ReturnType<typeof authenticateRequest>;
+};

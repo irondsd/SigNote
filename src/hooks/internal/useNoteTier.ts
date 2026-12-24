@@ -1,18 +1,15 @@
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useSession } from 'next-auth/react';
-import { fetchTierPage, getNextPageParam, viewLabel, type TierConfig, type TierKey } from './tierPagination';
-
-export type { TierConfig, TierKey };
-export { fetchTierPage, buildTierPrefetchOptions } from './tierPagination';
+import { tierQueryOptions, type TierFilters, type TierConfig } from './tierPagination';
 
 const SEARCH_DEBOUNCE_MS = 100;
 
-export const useNoteTier = <T>(
-  config: TierConfig,
-  params: { archived?: boolean; search?: string; tags?: string[]; tagMode?: 'or' | 'and'; enabled?: boolean },
-) => {
-  const { archived, search = '', tags, tagMode = 'or', enabled = true } = params;
+export type TierListParams = TierFilters & { enabled?: boolean };
+
+export const useNoteTier = <T>(config: TierConfig, params: TierListParams) => {
+  const { search = '', enabled = true, ...filters } = params;
+  const client = useQueryClient();
   const { data: session } = useSession();
   const userId = session?.user?.id;
   const [debouncedSearch, setDebouncedSearch] = useState(search);
@@ -22,17 +19,15 @@ export const useNoteTier = <T>(
     return () => clearTimeout(timeout);
   }, [search]);
 
-  // Stable, order-independent key fragment; empty when no tag filter is active
-  // so non-filtered views keep their original 4-element key (and prefetch hits).
-  const tagsKey = tags && tags.length > 0 ? `${tagMode}:${[...tags].sort().join(',')}` : '';
-  const baseKey = [config.key, userId, viewLabel(archived), debouncedSearch.trim()];
+  const refreshWhenIdle = (): 'always' | false =>
+    client.isMutating({ mutationKey: [config.key] }) === 0 ? 'always' : false;
 
   return useInfiniteQuery({
-    queryKey: tagsKey ? [...baseKey, tagsKey] : baseKey,
-    queryFn: ({ pageParam }: { pageParam: number }) =>
-      fetchTierPage<T>(config.key, { archived, search: debouncedSearch, tags, tagMode, pageParam }),
-    getNextPageParam,
-    initialPageParam: 0,
+    ...tierQueryOptions<T>(config, userId, { ...filters, search: debouncedSearch }),
+    // Another device can change a fresh list. During an optimistic write,
+    // let its settled handler refresh instead of overwriting local edits.
+    refetchOnWindowFocus: refreshWhenIdle,
+    refetchOnReconnect: refreshWhenIdle,
     enabled: userId !== undefined && enabled,
   });
 };

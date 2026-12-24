@@ -5,16 +5,8 @@ jest.mock('next/server', () => {
 });
 jest.mock('@/config/auth', () => ({ authOptions: {} }));
 jest.mock('@/controllers/authSessions', () => ({
-  TOUCH_THROTTLE_MS: 5 * 60 * 1000,
-  findSessionForValidation: jest.fn(),
-  isSessionEpochAllowed: (
-    state: { sessionEpoch: number; survivingSid: string | null },
-    sid: string,
-    epoch: number | null | undefined,
-  ) =>
-    epoch !== null &&
-    (state.survivingSid === sid || (epoch === undefined ? state.sessionEpoch === 0 : epoch === state.sessionEpoch)),
-  SessionEpochError: class SessionEpochError extends Error {},
+  ...jest.requireActual('@/controllers/authSessions'),
+  readSessionValidation: jest.fn(),
   touchSession: jest.fn(),
   upsertSessionIfMissing: jest.fn(),
 }));
@@ -22,7 +14,6 @@ jest.mock('@/db/encryptionState', () => ({
   VaultConflictError: class VaultConflictError extends Error {
     readonly code = 'CONFLICT';
   },
-  getEncryptionState: jest.fn(),
   withRequestGeneration: (_header: string | null, fn: () => Promise<unknown>) => fn(),
 }));
 
@@ -30,37 +21,38 @@ import { getToken } from 'next-auth/jwt';
 import { NextRequest, NextResponse } from 'next/server';
 
 import {
-  findSessionForValidation,
+  readSessionValidation,
   SessionEpochError,
   touchSession,
   upsertSessionIfMissing,
 } from '@/controllers/authSessions';
-import { getEncryptionState } from '@/db/encryptionState';
 import { RouteAuthError, isSessionUnusable, withSession, type AuthedContext } from '@/lib/routeAuth';
 
 type Handler = (req: NextRequest, ctx: AuthedContext) => Promise<NextResponse>;
 
 const mockGetToken = getToken as jest.MockedFunction<typeof getToken>;
-const mockFindSession = findSessionForValidation as jest.MockedFunction<typeof findSessionForValidation>;
+const mockFindSession = readSessionValidation as jest.MockedFunction<typeof readSessionValidation>;
 const mockTouchSession = touchSession as jest.MockedFunction<typeof touchSession>;
 const mockUpsertSession = upsertSessionIfMissing as jest.MockedFunction<typeof upsertSessionIfMissing>;
-const mockGetEncryptionState = getEncryptionState as jest.MockedFunction<typeof getEncryptionState>;
-
-const initialState = {
+const liveRow = (over: Partial<NonNullable<Validation['row']>> = {}) => ({
   userId: 'u1',
-  generation: 0,
-  sessionEpoch: 0,
-  survivingSid: null,
-  rotationSessionSid: null,
-  activeRotationId: null,
-};
+  client: 'web' as const,
+  updatedAt: new Date(),
+  expiresAt: new Date(Date.now() + 1000_000),
+  revokedAt: null,
+  ...over,
+});
+
+type Validation = Awaited<ReturnType<typeof readSessionValidation>>;
+function mockSession(row: Validation['row'], state: Validation['state'] = { sessionEpoch: 0, survivingSid: null }) {
+  mockFindSession.mockResolvedValueOnce({ row, state });
+}
 
 beforeEach(() => {
   mockGetToken.mockReset();
   mockFindSession.mockReset();
   mockTouchSession.mockClear();
   mockUpsertSession.mockClear();
-  mockGetEncryptionState.mockResolvedValue(initialState);
 });
 
 function setToken(token: Record<string, unknown> | null) {
@@ -94,23 +86,6 @@ describe('RouteAuthError', () => {
 });
 
 describe('isSessionUnusable', () => {
-  const row = (over: Partial<{ expiresAt: Date; revokedAt: Date | null }> = {}) => ({
-    _id: 'sid1',
-    userId: 'u1',
-    provider: 'google' as const,
-    client: 'web' as const,
-    ip: '',
-    userAgent: '',
-    browser: '',
-    os: '',
-    deviceType: 'desktop' as const,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-    expiresAt: new Date(Date.now() + 1000_000),
-    revokedAt: null,
-    ...over,
-  });
-
   // Fails closed: a sid is required, so the helper must not be the one place
   // that reports a sid-less token as fine to keep using.
   it.each([null, undefined, ''])('fails closed for a missing sid (%p)', async (sid) => {
@@ -119,22 +94,22 @@ describe('isSessionUnusable', () => {
   });
 
   it('treats a sid with no row yet as usable — the lazy-create window', async () => {
-    mockFindSession.mockResolvedValueOnce(null);
+    mockSession(null);
     expect(await isSessionUnusable('sid1', { userId: 'u1', sessionEpoch: undefined })).toBe(false);
   });
 
   it('reports a revoked row as unusable', async () => {
-    mockFindSession.mockResolvedValueOnce(row({ revokedAt: new Date() }));
+    mockSession(liveRow({ revokedAt: new Date() }));
     expect(await isSessionUnusable('sid1', { userId: 'u1', sessionEpoch: undefined })).toBe(true);
   });
 
   it('reports an expired row as unusable', async () => {
-    mockFindSession.mockResolvedValueOnce(row({ expiresAt: new Date(Date.now() - 1000) }));
+    mockSession(liveRow({ expiresAt: new Date(Date.now() - 1000) }));
     expect(await isSessionUnusable('sid1', { userId: 'u1', sessionEpoch: undefined })).toBe(true);
   });
 
   it('reports a live row as usable', async () => {
-    mockFindSession.mockResolvedValueOnce(row());
+    mockSession(liveRow());
     expect(await isSessionUnusable('sid1', { userId: 'u1', sessionEpoch: undefined })).toBe(false);
   });
 });
@@ -168,21 +143,7 @@ describe('withSession', () => {
 
   it('returns 401 when session row is revoked', async () => {
     setToken({ sub: 'u1', sid: 'sid1', provider: 'google' });
-    mockFindSession.mockResolvedValueOnce({
-      _id: 'sid1',
-      userId: 'u1',
-      provider: 'google',
-      client: 'web',
-      ip: '',
-      userAgent: '',
-      browser: '',
-      os: '',
-      deviceType: 'desktop',
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      expiresAt: new Date(Date.now() + 1000),
-      revokedAt: new Date(),
-    });
+    mockSession(liveRow({ revokedAt: new Date() }));
     const handler = jest.fn();
     const res = await withSession(handler)(buildReq(), { params: Promise.resolve({}) });
     expect(res.status).toBe(401);
@@ -192,21 +153,7 @@ describe('withSession', () => {
 
   it('returns 401 when session row has expired', async () => {
     setToken({ sub: 'u1', sid: 'sid1', provider: 'google' });
-    mockFindSession.mockResolvedValueOnce({
-      _id: 'sid1',
-      userId: 'u1',
-      provider: 'google',
-      client: 'web',
-      ip: '',
-      userAgent: '',
-      browser: '',
-      os: '',
-      deviceType: 'desktop',
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      expiresAt: new Date(Date.now() - 1000),
-      revokedAt: null,
-    });
+    mockSession(liveRow({ expiresAt: new Date(Date.now() - 1000) }));
     const handler = jest.fn();
     const res = await withSession(handler)(buildReq(), { params: Promise.resolve({}) });
     expect(res.status).toBe(401);
@@ -214,22 +161,7 @@ describe('withSession', () => {
 
   it('rejects a token from an older epoch before it reaches the handler', async () => {
     setToken({ sub: 'u1', sid: 'sid1', sessionEpoch: 2, provider: 'google' });
-    mockGetEncryptionState.mockResolvedValueOnce({ ...initialState, sessionEpoch: 3, survivingSid: 'keep' });
-    mockFindSession.mockResolvedValueOnce({
-      _id: 'sid1',
-      userId: 'u1',
-      provider: 'google',
-      client: 'web',
-      ip: '',
-      userAgent: '',
-      browser: '',
-      os: '',
-      deviceType: 'desktop',
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      expiresAt: new Date(Date.now() + 1000_000),
-      revokedAt: null,
-    });
+    mockSession(liveRow(), { sessionEpoch: 3, survivingSid: 'keep' });
     const handler = jest.fn();
     const res = await withSession(handler)(buildReq(), { params: Promise.resolve({}) });
     expect(res.status).toBe(401);
@@ -239,21 +171,7 @@ describe('withSession', () => {
 
   it('rejects a token whose sid row belongs to a different account', async () => {
     setToken({ sub: 'u1', sid: 'sid1', sessionEpoch: 0, provider: 'google' });
-    mockFindSession.mockResolvedValueOnce({
-      _id: 'sid1',
-      userId: 'u2',
-      provider: 'google',
-      client: 'web',
-      ip: '',
-      userAgent: '',
-      browser: '',
-      os: '',
-      deviceType: 'desktop',
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      expiresAt: new Date(Date.now() + 1000_000),
-      revokedAt: null,
-    });
+    mockSession(liveRow({ userId: 'u2' }));
     const handler = jest.fn();
     const res = await withSession(handler)(buildReq(), { params: Promise.resolve({}) });
     expect(res.status).toBe(401);
@@ -262,22 +180,7 @@ describe('withSession', () => {
 
   it('allows an older epoch only for the durable surviving sid', async () => {
     setToken({ sub: 'u1', sid: 'keep', sessionEpoch: 2, provider: 'google' });
-    mockGetEncryptionState.mockResolvedValueOnce({ ...initialState, sessionEpoch: 3, survivingSid: 'keep' });
-    mockFindSession.mockResolvedValueOnce({
-      _id: 'keep',
-      userId: 'u1',
-      provider: 'google',
-      client: 'web',
-      ip: '',
-      userAgent: '',
-      browser: '',
-      os: '',
-      deviceType: 'desktop',
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      expiresAt: new Date(Date.now() + 1000_000),
-      revokedAt: null,
-    });
+    mockSession(liveRow(), { sessionEpoch: 3, survivingSid: 'keep' });
     const handler = jest.fn<ReturnType<Handler>, Parameters<Handler>>(async () => NextResponse.json({ ok: true }));
     const res = await withSession(handler)(buildReq(), { params: Promise.resolve({}) });
     expect(res.status).toBe(200);
@@ -286,7 +189,7 @@ describe('withSession', () => {
 
   it('lazy-upserts a missing session row on first authed request', async () => {
     setToken({ sub: 'u1', sid: 'sid1', provider: 'google' });
-    mockFindSession.mockResolvedValueOnce(null);
+    mockSession(null);
     const handler = jest.fn<ReturnType<Handler>, Parameters<Handler>>(async () => NextResponse.json({ ok: true }));
     await withSession(handler)(buildReq(), { params: Promise.resolve({}) });
     expect(mockUpsertSession).toHaveBeenCalledWith(
@@ -304,7 +207,7 @@ describe('withSession', () => {
 
   it('labels a newly created standalone session as PWA', async () => {
     setToken({ sub: 'u1', sid: 'sid1', provider: 'google' });
-    mockFindSession.mockResolvedValueOnce(null);
+    mockSession(null);
     const handler = jest.fn<ReturnType<Handler>, Parameters<Handler>>(async () => NextResponse.json({ ok: true }));
 
     await withSession(handler)(buildPwaReq(), { params: Promise.resolve({}) });
@@ -314,7 +217,7 @@ describe('withSession', () => {
 
   it('turns an epoch race during lazy creation into a 401', async () => {
     setToken({ sub: 'u1', sid: 'sid1', sessionEpoch: 0, provider: 'google' });
-    mockFindSession.mockResolvedValueOnce(null);
+    mockSession(null);
     mockUpsertSession.mockRejectedValueOnce(new SessionEpochError());
     const handler = jest.fn();
     const res = await withSession(handler)(buildReq(), { params: Promise.resolve({}) });
@@ -324,21 +227,7 @@ describe('withSession', () => {
 
   it('promotes an existing web session when it is opened as a PWA', async () => {
     setToken({ sub: 'u1', sid: 'sid1', provider: 'google' });
-    mockFindSession.mockResolvedValueOnce({
-      _id: 'sid1',
-      userId: 'u1',
-      provider: 'google',
-      client: 'web',
-      ip: '',
-      userAgent: '',
-      browser: '',
-      os: '',
-      deviceType: 'desktop',
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      expiresAt: new Date(Date.now() + 1000_000),
-      revokedAt: null,
-    });
+    mockSession(liveRow());
     const handler = jest.fn<ReturnType<Handler>, Parameters<Handler>>(async () => NextResponse.json({ ok: true }));
 
     await withSession(handler)(buildPwaReq(), { params: Promise.resolve({}) });
@@ -348,21 +237,7 @@ describe('withSession', () => {
 
   it('does not touch a fresh session row', async () => {
     setToken({ sub: 'u1', sid: 'sid1', provider: 'google' });
-    mockFindSession.mockResolvedValueOnce({
-      _id: 'sid1',
-      userId: 'u1',
-      provider: 'google',
-      client: 'web',
-      ip: '',
-      userAgent: '',
-      browser: '',
-      os: '',
-      deviceType: 'desktop',
-      createdAt: new Date(),
-      updatedAt: new Date(), // fresh
-      expiresAt: new Date(Date.now() + 1000_000),
-      revokedAt: null,
-    });
+    mockSession(liveRow());
     const handler = jest.fn<ReturnType<Handler>, Parameters<Handler>>(async () => NextResponse.json({ ok: true }));
     await withSession(handler)(buildReq(), { params: Promise.resolve({}) });
     expect(mockTouchSession).not.toHaveBeenCalled();
@@ -370,21 +245,7 @@ describe('withSession', () => {
 
   it('touches a stale session row (fire-and-forget)', async () => {
     setToken({ sub: 'u1', sid: 'sid1', provider: 'google' });
-    mockFindSession.mockResolvedValueOnce({
-      _id: 'sid1',
-      userId: 'u1',
-      provider: 'google',
-      client: 'web',
-      ip: '',
-      userAgent: '',
-      browser: '',
-      os: '',
-      deviceType: 'desktop',
-      createdAt: new Date(),
-      updatedAt: new Date(Date.now() - 10 * 60 * 1000), // 10 min ago, > 5 min throttle
-      expiresAt: new Date(Date.now() + 1000_000),
-      revokedAt: null,
-    });
+    mockSession(liveRow({ updatedAt: new Date(Date.now() - 10 * 60 * 1000) }));
     const handler = jest.fn<ReturnType<Handler>, Parameters<Handler>>(async () => NextResponse.json({ ok: true }));
     await withSession(handler)(buildReq(), { params: Promise.resolve({}) });
     expect(mockTouchSession).toHaveBeenCalledWith('sid1', '9.9.9.9', 'TestUA');
@@ -392,7 +253,7 @@ describe('withSession', () => {
 
   it('passes empty params object when nextCtx is undefined', async () => {
     setToken({ sub: 'u1', sid: 'sid1' });
-    mockFindSession.mockResolvedValueOnce(null);
+    mockSession(null);
     const handler = jest.fn<ReturnType<Handler>, Parameters<Handler>>(async () => NextResponse.json({ ok: true }));
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     await withSession(handler)(buildReq(), undefined as any);
@@ -401,7 +262,7 @@ describe('withSession', () => {
 
   it('returns handler response on success', async () => {
     setToken({ sub: 'u1', sid: 'sid1' });
-    mockFindSession.mockResolvedValueOnce(null);
+    mockSession(null);
     const handler = jest.fn(async () => NextResponse.json({ ok: true }, { status: 201 }));
     const res = await withSession(handler)(buildReq(), { params: Promise.resolve({}) });
     expect(res.status).toBe(201);
@@ -410,7 +271,7 @@ describe('withSession', () => {
 
   it('catches RouteAuthError and returns JSON with its status/body', async () => {
     setToken({ sub: 'u1', sid: 'sid1' });
-    mockFindSession.mockResolvedValueOnce(null);
+    mockSession(null);
     const handler = jest.fn(async () => {
       throw new RouteAuthError(403, 'Forbidden');
     });
@@ -421,7 +282,7 @@ describe('withSession', () => {
 
   it('rethrows non-RouteAuthError errors', async () => {
     setToken({ sub: 'u1', sid: 'sid1' });
-    mockFindSession.mockResolvedValueOnce(null);
+    mockSession(null);
     const handler = jest.fn(async () => {
       throw new Error('boom');
     });

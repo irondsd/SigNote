@@ -9,6 +9,7 @@ jest.mock('@/lib/trpcClient', () => ({
 import { trpcClient } from '@/lib/trpcClient';
 import {
   viewLabel,
+  tierQueryOptions,
   getNextPageParam,
   fetchTierPage,
   buildTierPrefetchOptions,
@@ -150,6 +151,15 @@ describe('fetchTierPage', () => {
     expect(secretsQuery).toHaveBeenCalledTimes(1);
     expect(notesQuery).not.toHaveBeenCalled();
   });
+});
+
+it('shares cache keys across equivalent filters and distinguishes tag modes', () => {
+  const config = { key: 'notes' } as const;
+  const key = (tags: string[], tagMode?: 'and' | 'or') =>
+    tierQueryOptions(config, 'user', { archived: false, search: ' find ', tags, tagMode }).queryKey;
+  expect(key([])).toEqual(['notes', 'user', 'active', 'find']);
+  expect(key(['b', 'a'])).toEqual(key(['a', 'b'], 'or'));
+  expect(key(['a', 'b'], 'and')).not.toEqual(key(['a', 'b']));
 });
 
 describe('buildTierPrefetchOptions', () => {

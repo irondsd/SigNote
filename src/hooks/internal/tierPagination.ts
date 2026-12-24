@@ -6,6 +6,13 @@ export interface TierConfig {
   readonly key: TierKey;
 }
 
+export type TierFilters = {
+  archived?: boolean;
+  search?: string;
+  tags?: string[];
+  tagMode?: 'or' | 'and';
+};
+
 export type TierView = 'active' | 'archived' | 'all';
 
 export const INITIAL_PAGE_SIZE = 30;
@@ -23,10 +30,7 @@ export function getNextPageParam<T>(lastPage: T[], allPages: T[][]): number | un
   return allPages.length;
 }
 
-export async function fetchTierPage<T>(
-  tier: TierKey,
-  params: { archived?: boolean; search?: string; tags?: string[]; tagMode?: 'or' | 'and'; pageParam: number },
-): Promise<T[]> {
+export async function fetchTierPage<T>(tier: TierKey, params: TierFilters & { pageParam: number }): Promise<T[]> {
   const { archived, search = '', tags, tagMode = 'or', pageParam } = params;
   const normalizedSearch = search.trim();
   const isFirstPage = pageParam === 0;
@@ -46,13 +50,19 @@ export async function fetchTierPage<T>(
   return rows as unknown as T[];
 }
 
-export function buildTierPrefetchOptions<T>(config: TierConfig, userId: string) {
+export function tierQueryOptions<T>(config: TierConfig, userId: string | undefined, filters: TierFilters) {
+  const { archived, search = '', tags, tagMode = 'or' } = filters;
+  const baseKey = [config.key, userId, viewLabel(archived), search.trim()];
+  // Keep the original four-part key for unfiltered views and persisted lists.
+  const queryKey = tags?.length ? [...baseKey, `${tagMode}:${[...tags].sort().join(',')}`] : baseKey;
   return {
-    queryKey: [config.key, userId, 'active', ''] as const,
-    queryFn: ({ pageParam }: { pageParam: number }) =>
-      fetchTierPage<T>(config.key, { archived: false, search: '', pageParam }),
+    queryKey,
+    queryFn: ({ pageParam }: { pageParam: number }) => fetchTierPage<T>(config.key, { ...filters, pageParam }),
     initialPageParam: 0,
-    pages: 1,
     getNextPageParam,
   };
+}
+
+export function buildTierPrefetchOptions<T>(config: TierConfig, userId: string) {
+  return { ...tierQueryOptions<T>(config, userId, { archived: false }), pages: 1 };
 }

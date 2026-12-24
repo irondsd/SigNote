@@ -6,9 +6,8 @@ import {
   createTag,
   deleteTagAndDetach,
   getTagById,
-  getTagUsageCounts,
   isDuplicateKeyError,
-  listTags,
+  listTagsWithCounts,
   normalizeTagName,
   tagNameTaken,
   updateTag,
@@ -20,11 +19,7 @@ import { protectedProcedure, router } from '@/server/trpc';
 const tagColor = z.enum(TAG_COLORS);
 
 export const tagsRouter = router({
-  // GET /api/tags → { tags, counts }
-  list: protectedProcedure.query(async ({ ctx }) => {
-    const [tags, counts] = await Promise.all([listTags(ctx.userId), getTagUsageCounts(ctx.userId)]);
-    return { tags, counts };
-  }),
+  list: protectedProcedure.query(({ ctx }) => listTagsWithCounts(ctx.userId)),
 
   // POST /api/tags
   create: protectedProcedure

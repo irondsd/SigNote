@@ -33,8 +33,13 @@ export async function withAccountLock<T>(
 ): Promise<T> {
   const current = accountTransaction.getStore();
   const run = async (db: Db) => {
-    await db.insert(encryptionStates).values(initial(userId)).onConflictDoNothing();
-    const [state] = await db.select().from(encryptionStates).where(eq(encryptionStates.userId, userId)).for('update');
+    const lockState = () => db.select().from(encryptionStates).where(eq(encryptionStates.userId, userId)).for('update');
+    let [state] = await lockState();
+    if (!state) {
+      // Two first requests may race. Lock the winning row in either case.
+      await db.insert(encryptionStates).values(initial(userId)).onConflictDoNothing();
+      [state] = await lockState();
+    }
     const users = new Set(current?.users ?? []);
     users.add(userId);
     return accountTransaction.run({ db, users }, () => fn(db, state));

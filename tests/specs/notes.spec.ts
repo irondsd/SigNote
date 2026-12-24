@@ -10,6 +10,19 @@ type NoteRow = { _id: string; title: string; content: string; color: string | nu
 
 test.describe.configure({ mode: 'parallel' });
 
+test('returning to a recently loaded list picks up another device’s note', async ({ page }) => {
+  const { account } = makeAccount();
+  await seedNotes(account.address, [{ title: 'Already here' }]);
+  const notes = new NotesPage(page);
+  await notes.signInDirectly(account.address);
+  await expect(notes.noteCard('Already here')).toBeVisible();
+
+  // Write outside this browser so no local mutation invalidates its fresh cache.
+  await seedNotes(account.address, [{ title: 'From another device' }]);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
+  await expect(notes.noteCard('From another device')).toBeVisible();
+});
+
 // ─── Group 1: Create Note ────────────────────────────────────────────────────
 
 test.describe('create note', () => {
