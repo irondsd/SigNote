@@ -7,6 +7,7 @@ declare global {
     isDesktop: true;
     platform: SigNoteDesktopPlatform;
     appVersion: string;
+    setThemeSource?(theme: 'system' | 'light' | 'dark'): void;
     startBrowserLogin(url: string): Promise<void>;
     onAuthCallback(callback: (payload: DesktopAuthCallbackPayload) => void): () => void;
   }>;

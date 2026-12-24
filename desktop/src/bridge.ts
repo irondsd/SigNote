@@ -1,8 +1,10 @@
 import {
   AUTH_CALLBACK_CHANNEL,
   AUTH_CALLBACK_READY_CHANNEL,
+  SET_THEME_SOURCE_CHANNEL,
   START_BROWSER_LOGIN_CHANNEL,
   type DesktopAuthCallback,
+  type DesktopThemeSource,
 } from './ipc.js';
 
 export type DesktopPlatform = 'macos' | 'windows' | 'linux';
@@ -18,7 +20,7 @@ export function toDesktopPlatform(nodePlatform: NodeJS.Platform | string): Deskt
 export type DesktopIpc = {
   invoke(channel: string, payload: string): Promise<unknown>;
   on(channel: string, listener: (payload: DesktopAuthCallback) => void): void;
-  send(channel: string): void;
+  send(channel: string, payload?: string): void;
   removeListener(channel: string, listener: (payload: DesktopAuthCallback) => void): void;
 };
 
@@ -27,6 +29,9 @@ export function createDesktopBridge(ipc: DesktopIpc, platform: DesktopPlatform, 
     isDesktop: true as const,
     platform,
     appVersion,
+    setThemeSource: (theme: DesktopThemeSource): void => {
+      ipc.send(SET_THEME_SOURCE_CHANNEL, theme);
+    },
     startBrowserLogin: async (url: string): Promise<void> => {
       await ipc.invoke(START_BROWSER_LOGIN_CHANNEL, url);
     },

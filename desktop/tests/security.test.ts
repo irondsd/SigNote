@@ -11,7 +11,12 @@ import {
 } from '../src/security';
 import { offlinePageUrl } from '../src/offlinePage';
 import { findDesktopAuthCallback, parseDesktopAuthCallback } from '../src/deepLinks';
-import { AUTH_CALLBACK_CHANNEL, AUTH_CALLBACK_READY_CHANNEL, START_BROWSER_LOGIN_CHANNEL } from '../src/ipc';
+import {
+  AUTH_CALLBACK_CHANNEL,
+  AUTH_CALLBACK_READY_CHANNEL,
+  SET_THEME_SOURCE_CHANNEL,
+  START_BROWSER_LOGIN_CHANNEL,
+} from '../src/ipc';
 
 describe('resolveAppOrigin', () => {
   test('uses localhost for an unpackaged development build', () => {
@@ -112,7 +117,7 @@ describe('preload bridge boundary', () => {
         calls.push({ channel, payload });
       },
       on: (channel, listener) => listeners.set(channel, listener),
-      send: (channel) => calls.push({ channel }),
+      send: (channel, payload) => calls.push({ channel, payload }),
       removeListener: (channel, listener) => {
         if (listeners.get(channel) === listener) listeners.delete(channel);
       },
@@ -121,7 +126,7 @@ describe('preload bridge boundary', () => {
     const bridge = createDesktopBridge(ipc, 'macos', '0.1.0');
     expect(Object.isFrozen(bridge)).toBe(true);
     expect(Object.keys(bridge).sort()).toEqual(
-      ['appVersion', 'isDesktop', 'onAuthCallback', 'platform', 'startBrowserLogin'].sort(),
+      ['appVersion', 'isDesktop', 'onAuthCallback', 'platform', 'setThemeSource', 'startBrowserLogin'].sort(),
     );
 
     await bridge.startBrowserLogin('https://signote.tech/desktop/login?attempt=test');
@@ -129,6 +134,11 @@ describe('preload bridge boundary', () => {
       channel: START_BROWSER_LOGIN_CHANNEL,
       payload: 'https://signote.tech/desktop/login?attempt=test',
     });
+
+    for (const theme of ['dark', 'light', 'system'] as const) {
+      bridge.setThemeSource(theme);
+      expect(calls.at(-1)).toEqual({ channel: SET_THEME_SOURCE_CHANNEL, payload: theme });
+    }
 
     const delivered: (typeof callback)[] = [];
     const unsubscribe = bridge.onAuthCallback((payload) => delivered.push(payload));

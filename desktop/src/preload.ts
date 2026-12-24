@@ -49,7 +49,7 @@ const bridge = createDesktopBridge(
       authListeners.set(listener, wrapped);
       ipcRenderer.on(channel, wrapped);
     },
-    send: (channel) => ipcRenderer.send(channel),
+    send: (...args) => ipcRenderer.send(...args),
     removeListener: (channel, listener) => {
       const wrapped = authListeners.get(listener);
       if (!wrapped) return;
