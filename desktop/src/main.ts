@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { app, BrowserWindow, ipcMain, screen, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, screen, session, shell, systemPreferences } from 'electron';
 import { AuthCallbackQueue, focusDesktopWindow } from './authCallbackQueue.js';
 import { installContextMenu } from './contextMenu.js';
 import { findDesktopAuthCallback, parseDesktopAuthCallback } from './deepLinks.js';
@@ -9,6 +9,7 @@ import {
   START_BROWSER_LOGIN_CHANNEL,
   type DesktopAuthCallback,
 } from './ipc.js';
+import { offlinePageUrl } from './offlinePage.js';
 import {
   isAllowedAppNavigation,
   isAllowedBrowserLoginUrl,
@@ -27,6 +28,9 @@ const APP_USER_MODEL_ID = 'app.signote.desktop';
 // unreadable, so the unencrypted personal-build channel starts with a clean DB.
 const SESSION_PARTITION = 'persist:signote-v2';
 const DEFAULT_WINDOW_BOUNDS = { width: 1280, height: 820 };
+const MIN_WINDOW_SIZE = { minWidth: 900, minHeight: 640 };
+const WINDOW_BACKGROUND = '#09090b';
+const ERR_ABORTED = -3;
 
 let mainWindow: BrowserWindow | null = null;
 const authCallbackQueue = new AuthCallbackQueue();
@@ -62,14 +66,25 @@ function openExternal(rawUrl: string): void {
   void shell.openExternal(rawUrl);
 }
 
+async function grantPermission(permission: string): Promise<boolean> {
+  // macOS keeps its own per-app camera consent and only asks once; after a
+  // refusal this resolves false and the page explains the alternatives.
+  if (permission === 'media' && process.platform === 'darwin') return systemPreferences.askForMediaAccess('camera');
+  return true;
+}
+
 async function configureSession(): Promise<void> {
   const desktopSession = session.fromPartition(SESSION_PARTITION);
 
-  desktopSession.setPermissionRequestHandler((_webContents, permission, callback, details) =>
-    callback(isAllowedPermission(permission, details.requestingUrl, appOrigin)),
-  );
-  desktopSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin) =>
-    isAllowedPermission(permission, requestingOrigin, appOrigin),
+  desktopSession.setPermissionRequestHandler((_webContents, permission, callback, details) => {
+    if (!isAllowedPermission(permission, details.requestingUrl, appOrigin, details)) {
+      callback(false);
+      return;
+    }
+    grantPermission(permission).then(callback, () => callback(false));
+  });
+  desktopSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin, details) =>
+    isAllowedPermission(permission, requestingOrigin, appOrigin, details),
   );
   await desktopSession.clearStorageData({ storages: ['serviceworkers'] });
 }
@@ -93,6 +108,82 @@ function configureIpc(): void {
   });
 }
 
+const webPreferences: Electron.WebPreferences = {
+  preload: path.join(__dirname, 'preload.js'),
+  partition: SESSION_PARTITION,
+  nodeIntegration: false,
+  contextIsolation: true,
+  sandbox: true,
+  webSecurity: true,
+  spellcheck: true,
+  devTools: !app.isPackaged,
+  additionalArguments: [`--signote-app-version=${app.getVersion()}`],
+};
+
+function confirmLeave(window: BrowserWindow): boolean {
+  const choice = dialog.showMessageBoxSync(window, {
+    type: 'warning',
+    message: 'Leave this page?',
+    detail: 'Something is still in progress. Leaving now will interrupt it.',
+    buttons: ['Leave', 'Stay'],
+    defaultId: 1,
+    cancelId: 1,
+  });
+  return choice === 0;
+}
+
+/** Applied to the main window and to every window the app opens from it. */
+function secureWindow(window: BrowserWindow): void {
+  const { webContents } = window;
+
+  const guardNavigation = (event: Electron.Event, targetUrl: string): void => {
+    if (isAllowedAppNavigation(targetUrl, appOrigin)) return;
+
+    event.preventDefault();
+    openExternal(targetUrl);
+  };
+
+  webContents.on('will-navigate', guardNavigation);
+  webContents.on('will-redirect', guardNavigation);
+  webContents.setWindowOpenHandler(({ url }) => {
+    // The app's own "open in a new tab" links. In the system browser they would
+    // meet a different session, usually signed out.
+    if (isAllowedAppNavigation(url, appOrigin)) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          ...DEFAULT_WINDOW_BOUNDS,
+          ...MIN_WINDOW_SIZE,
+          autoHideMenuBar: true,
+          backgroundColor: WINDOW_BACKGROUND,
+          title: 'SigNote',
+          webPreferences,
+        },
+      };
+    }
+    openExternal(url);
+    return { action: 'deny' };
+  });
+  webContents.on('did-create-window', secureWindow);
+
+  // Electron has no built-in "leave page?" prompt: an unhandled `beforeunload`
+  // just makes the window ignore close, reload and quit.
+  webContents.on('will-prevent-unload', (event) => {
+    if (confirmLeave(window)) event.preventDefault();
+  });
+
+  webContents.on('did-fail-load', (_event, errorCode, _description, failedUrl, isMainFrame) => {
+    if (!isMainFrame || errorCode === ERR_ABORTED) return;
+    const retryUrl = isAllowedAppNavigation(failedUrl, appOrigin) ? failedUrl : appOrigin.href;
+    void webContents.loadURL(offlinePageUrl(retryUrl));
+  });
+
+  installContextMenu(window, {
+    canOpenExternal: isSafeExternalUrl,
+    openExternal,
+  });
+}
+
 function createWindow(): BrowserWindow {
   const stateFile = path.join(app.getPath('userData'), 'window-state.json');
   const savedState = loadWindowState(stateFile);
@@ -108,26 +199,14 @@ function createWindow(): BrowserWindow {
   const restoredBounds = savedBounds && isWindowVisible(savedBounds, displayWorkAreas) ? savedBounds : fallbackBounds;
   const window = new BrowserWindow({
     ...restoredBounds,
-    minWidth: 900,
-    minHeight: 640,
+    ...MIN_WINDOW_SIZE,
     show: false,
     autoHideMenuBar: true,
-    backgroundColor: '#09090b',
+    backgroundColor: WINDOW_BACKGROUND,
     title: 'SigNote',
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
-      partition: SESSION_PARTITION,
-      nodeIntegration: false,
-      contextIsolation: true,
-      sandbox: true,
-      webSecurity: true,
-      spellcheck: true,
-      devTools: !app.isPackaged,
-      additionalArguments: [`--signote-app-version=${app.getVersion()}`],
-    },
+    webPreferences,
   });
   if (savedState?.maximized) window.maximize();
-  window.webContents.setUserAgent(`${window.webContents.getUserAgent()} SigNoteDesktop/${app.getVersion()}`);
 
   let saveBoundsTimer: NodeJS.Timeout | undefined;
   const persistWindowState = (): void => {
@@ -147,23 +226,7 @@ function createWindow(): BrowserWindow {
   window.on('maximize', scheduleWindowStateSave);
   window.on('unmaximize', scheduleWindowStateSave);
 
-  const guardNavigation = (event: Electron.Event, targetUrl: string): void => {
-    if (isAllowedAppNavigation(targetUrl, appOrigin)) return;
-
-    event.preventDefault();
-    openExternal(targetUrl);
-  };
-
-  window.webContents.on('will-navigate', guardNavigation);
-  window.webContents.on('will-redirect', guardNavigation);
-  window.webContents.setWindowOpenHandler(({ url }) => {
-    openExternal(url);
-    return { action: 'deny' };
-  });
-  installContextMenu(window, {
-    canOpenExternal: isSafeExternalUrl,
-    openExternal,
-  });
+  secureWindow(window);
 
   window.once('ready-to-show', () => window.show());
   window.webContents.on('did-start-loading', () => {
@@ -178,9 +241,13 @@ function createWindow(): BrowserWindow {
   });
   window.on('close', persistWindowState);
 
-  void window.loadURL(appOrigin.href);
+  // A failure is already handled by `did-fail-load`.
+  window.loadURL(appOrigin.href).catch(() => undefined);
   return window;
 }
+
+// App-wide rather than per window, so a second window's first request has it too.
+app.userAgentFallback = `${app.userAgentFallback} SigNoteDesktop/${app.getVersion()}`;
 
 if (process.platform === 'win32') app.setAppUserModelId(APP_USER_MODEL_ID);
 

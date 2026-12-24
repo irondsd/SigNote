@@ -50,12 +50,12 @@ function hardenMacTransportSecurity(context) {
 
   // Electron's packaging defaults add usage strings for capabilities SigNote
   // does not request. Omitting them keeps the signed bundle metadata aligned
-  // with the main-process permission policy, which denies every request.
+  // with the main-process permission policy, which allows the camera
+  // (declared in build.mac.extendInfo) and none of these.
   for (const key of [
     'NSAudioCaptureUsageDescription',
     'NSBluetoothAlwaysUsageDescription',
     'NSBluetoothPeripheralUsageDescription',
-    'NSCameraUsageDescription',
     'NSLocationUsageDescription',
     'NSMicrophoneUsageDescription',
   ]) {
