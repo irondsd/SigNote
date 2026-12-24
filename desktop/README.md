@@ -62,6 +62,12 @@ Phase 2 browser-to-desktop authentication is implemented. The renderer creates s
 
 The preload exposes immutable desktop metadata, one constrained `startBrowserLogin` operation, and a validated authentication-callback subscription. The main process accepts only the configured SigNote origin with the exact `/desktop/login` path. It deliberately provides no filesystem, generic shell, cookie, token, or generic IPC access.
 
+Browser permissions are denied unless listed in `src/security.ts`, and only for the SigNote origin: clipboard write, camera (video only, for authenticator QR codes), writing to a file picked in the save dialog (vault export), and persistent storage. A web feature that needs another browser permission will not work in the desktop app until it is added there.
+
+Same-origin links that open a new tab get a second app window sharing the session, with the same navigation and permission rules. Every other `https:` or `mailto:` link goes to the system. A page that asks to confirm leaving (vault export and import) shows a native prompt on close, reload, or quit. If the site cannot be reached, the window shows a retry page and reloads when the network returns; offline cold start is still unsupported.
+
+Passkeys and biometric Authenticator unlock are unavailable on macOS: Electron needs a keychain access group tied to a Developer ID team, which the ad-hoc build does not have. Sign in with a passkey through the browser instead (**Continue with Google** opens the browser page, which also offers passkeys).
+
 Pending state and PKCE material live only in renderer `sessionStorage`; callbacks contain only the attempt ID, opaque single-use code, and state. The persistent Electron partition stores the HTTP-only NextAuth cookie so a desktop session survives window and application restarts.
 
 Desktop mode loads a dedicated RainbowKit configuration with only the generic WalletConnect connector. Injected wallets, browser extensions, and wallet-specific SDK connectors remain unavailable; users connect by scanning the QR code with a compatible mobile wallet. SIWE nonce creation and verification still use the deployed SigNote origin, and the resulting NextAuth cookie is written directly to Electron's persistent session. Add the production and staging origins to the Reown project allowlist before testing those deployments.

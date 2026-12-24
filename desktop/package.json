@@ -1,6 +1,6 @@
 {
   "name": "signote-desktop",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "Secure desktop shell for SigNote",
   "homepage": "https://signote.tech",
   "author": "SigNote",
@@ -59,6 +59,7 @@
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.inherit.plist",
       "extendInfo": {
+        "NSCameraUsageDescription": "SigNote uses the camera to scan authenticator QR codes. Frames never leave this device.",
         "NSAppTransportSecurity": {
           "NSAllowsArbitraryLoads": false,
           "NSAllowsLocalNetworking": false
