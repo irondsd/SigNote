@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react';
 import { getSession } from 'next-auth/react';
-import posthog from 'posthog-js';
+import posthog from '@/lib/analytics';
 import { getDesktopBridge } from '@/lib/desktop';
 import {
   DesktopAuthError,

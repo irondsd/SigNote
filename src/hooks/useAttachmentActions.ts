@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
-import posthog from 'posthog-js';
+import posthog from '@/lib/analytics';
 import { generationHeaders } from '@/lib/encryptionGeneration';
 import { useFileEncryption } from '@/contexts/FileEncryptionContext';
 import { fetchFileBlob } from '@/hooks/useDecryptedFile';

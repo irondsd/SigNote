@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
-import posthog from 'posthog-js';
+import posthog from '@/lib/analytics';
 import { trpcClient } from '@/lib/trpcClient';
 import { clearDeviceShare, deriveVaultKeyId, loadDeviceShare, saveDeviceShare } from '@/lib/crypto';
 import { clearStoredMaterial, type MaterialCachePolicy } from '@/lib/encryptionMaterialStore';

@@ -42,7 +42,8 @@ export function EncryptedNoteCard({
   burnAfterReading = false,
   tagIds,
 }: EncryptedNoteCardProps) {
-  const { resolve } = useTags();
+  // The page already refreshes tags. Cards can reuse a fresh result.
+  const { resolve } = useTags({ refetchOnMount: true });
   const showPlaceholder = burnAfterReading || !decryptedContent;
   const content = showPlaceholder ? (
     <EncryptedPlaceholder rows={4} ciphertext={ciphertext} />

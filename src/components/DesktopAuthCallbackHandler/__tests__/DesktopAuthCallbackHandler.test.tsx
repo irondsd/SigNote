@@ -8,7 +8,7 @@ import { emitDesktopAuthUiEvent } from '@/lib/desktopAuthEvents';
 import { DesktopAuthCallbackHandler } from '../DesktopAuthCallbackHandler';
 
 jest.mock('next-auth/react', () => ({ getSession: jest.fn() }));
-jest.mock('posthog-js', () => ({ capture: jest.fn() }));
+jest.mock('@/lib/analytics', () => ({ capture: jest.fn() }));
 jest.mock('@/lib/desktop', () => ({ getDesktopBridge: jest.fn() }));
 jest.mock('@/lib/desktopAuth', () => {
   const actual = jest.requireActual('@/lib/desktopAuth');

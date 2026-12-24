@@ -19,7 +19,8 @@ type NoteCardProps = {
 
 export function NoteCard({ note, onClick, showArchivedBadge = false }: NoteCardProps) {
   const hidePreview = note.burnAfterReading;
-  const { resolve } = useTags();
+  // The page already refreshes tags. Cards can reuse a fresh result.
+  const { resolve } = useTags({ refetchOnMount: true });
   return (
     <NoteCardBase
       title={note.title}

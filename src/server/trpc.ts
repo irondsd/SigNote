@@ -1,3 +1,4 @@
+import { startTiming } from '@/server/notesTiming';
 import { initTRPC, TRPCError } from '@trpc/server';
 
 import { withRequestGeneration, VaultConflictError } from '@/db/encryptionState';
@@ -47,8 +48,10 @@ const authMiddleware = t.middleware(async ({ ctx, next }) => {
   try {
     // Store the promise before awaiting so a batch performs one validation
     // and schedules at most one activity update. Public calls stay lazy.
+    const finishAuth = startTiming('auth');
     ctx.authentication ??= authenticateRequest(ctx.req);
     ({ userId, sid } = await ctx.authentication);
+    finishAuth?.();
   } catch (err) {
     if (err instanceof RouteAuthError) throw toTRPCError(err);
     throw err;

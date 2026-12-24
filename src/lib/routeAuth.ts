@@ -1,3 +1,4 @@
+import { startTiming } from '@/server/notesTiming';
 import { getToken } from 'next-auth/jwt';
 import { NextRequest, NextResponse, after } from 'next/server';
 
@@ -38,7 +39,10 @@ const isDeadSession = (row: { revokedAt: Date | null; expiresAt: Date }): boolea
 
 /** Both NextAuth renewal and API access must apply the same revocation rules. */
 async function validateSession(userId: string, sid: string, epoch: SessionEpochClaim) {
+  // Includes connection checkout and any first-use connection setup.
+  const finishSession = startTiming('session_db');
   const { row, state } = await readSessionValidation(userId, sid);
+  finishSession?.();
   if (row && (row.userId !== userId || isDeadSession(row))) return { allowed: false } as const;
   if (!isSessionEpochAllowed(state, sid, epoch)) return { allowed: false } as const;
 

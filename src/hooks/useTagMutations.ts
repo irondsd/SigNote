@@ -3,7 +3,7 @@
 import { useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import posthog from 'posthog-js';
+import posthog from '@/lib/analytics';
 import { trpc } from '@/lib/trpc';
 import { autoTagColor } from '@/config/noteStyles';
 import type { ClientTag } from './useTags';

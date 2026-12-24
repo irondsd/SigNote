@@ -1,3 +1,4 @@
+import { startTiming } from '@/server/notesTiming';
 import { eq } from 'drizzle-orm';
 import { getDb, type Db } from './client';
 import { encryptionStates } from './schema';
@@ -34,12 +35,14 @@ export async function withAccountLock<T>(
   const current = accountTransaction.getStore();
   const run = async (db: Db) => {
     const lockState = () => db.select().from(encryptionStates).where(eq(encryptionStates.userId, userId)).for('update');
+    const finishLock = startTiming('account_lock');
     let [state] = await lockState();
     if (!state) {
       // Two first requests may race. Lock the winning row in either case.
       await db.insert(encryptionStates).values(initial(userId)).onConflictDoNothing();
       [state] = await lockState();
     }
+    finishLock?.();
     const users = new Set(current?.users ?? []);
     users.add(userId);
     return accountTransaction.run({ db, users }, () => fn(db, state));
@@ -51,7 +54,12 @@ export async function withAccountLock<T>(
       throw new VaultConflictError('LOCK_ORDER');
     return run(current.db);
   }
-  return getDb().transaction((tx) => run(tx as Db));
+  // postgres.js enters the callback after checkout and BEGIN.
+  const finishBegin = startTiming('begin');
+  return getDb().transaction((tx) => {
+    finishBegin?.();
+    return run(tx as Db);
+  });
 }
 
 export function withRequestGeneration<T>(header: string | null, fn: () => Promise<T>): Promise<T> {

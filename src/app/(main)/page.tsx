@@ -1,11 +1,11 @@
 'use client';
 
-import { Suspense, useState } from 'react';
+import { Suspense, useState, useEffect } from 'react';
 import { useSession } from 'next-auth/react';
 import { SquarePlus, Archive } from 'lucide-react';
 import { useNotes } from '@/hooks/useNotes';
 import { NotesGrid } from '@/components/NotesGrid/NotesGrid';
-import { NewNoteModal } from '@/components/NewNoteModal/NewNoteModal';
+import { NewNoteModal, warmNoteEditors } from '@/components/NoteModal/LazyNoteModals';
 import { UnauthenticatedState } from '@/components/UnauthenticatedState/UnauthenticatedState';
 import { EmptyState } from '@/components/EmptyState/EmptyState';
 import { useDraftRestore } from '@/contexts/DraftRestoreContext';
@@ -31,6 +31,11 @@ function NotesPage() {
 
   const isAuthenticated = !!session?.user?.id;
   const notes = data?.pages.flatMap((page) => page) ?? [];
+  const ready = isAuthenticated && !!data;
+  useEffect(() => {
+    if (ready) return warmNoteEditors();
+  }, [ready]);
+
   const showLoadingState = isLoading || status === 'loading';
 
   return (
