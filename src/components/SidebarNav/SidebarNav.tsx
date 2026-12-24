@@ -17,6 +17,7 @@ import { InlineSvg } from '@irondsd/inline-svg';
 import { clearDraft } from '@/lib/draft';
 import { requestWalletDisconnect } from '@/lib/walletEvents';
 import { noteDeliberateSignOut } from '@/lib/authRedirect';
+import { announceLogout } from '@/lib/logoutChannel';
 
 const ThemeToggle = dynamic(() => import('@/components/ThemeToggle/ThemeToggle').then((mod) => mod.ThemeToggle), {
   ssr: false,
@@ -51,9 +52,7 @@ export function SidebarNav({ onNavClick }: SidebarNavProps) {
     requestWalletDisconnect();
     noteDeliberateSignOut();
     signOut({ redirect: false });
-    const channel = new BroadcastChannel('signote-auth');
-    channel.postMessage({ type: 'logout' });
-    channel.close();
+    announceLogout();
   };
 
   return (
