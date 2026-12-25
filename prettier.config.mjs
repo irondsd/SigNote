@@ -1,4 +1,5 @@
-module.exports = {
+/** @type {import('prettier').Config} */
+const config = {
   singleQuote: true,
   jsxSingleQuote: false,
   tabWidth: 2,
@@ -9,3 +10,5 @@ module.exports = {
   semi: true,
   endOfLine: 'auto',
 };
+
+export default config;
