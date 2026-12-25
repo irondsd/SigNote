@@ -40,6 +40,11 @@ and all parallel workers. It never uses an incoming `DATABASE_URL` or
 `TEST_DATABASE_URL`. Teardown stops the owned processes and deletes test data;
 setup failures also clean up. `.env.test` still supplies the app's test settings.
 
+`E2E_WORKERS` sets how many Playwright workers run at once (default 2, or 1 on CI).
+It describes the machine, so set it in the environment or in `.env.local`, and
+don't raise it on a machine you don't know: too many workers starve each other and
+fail tests that are fine.
+
 ## Node / npm
 
 `npm` is not on the default PATH (Node is managed via fnm). Always set up the environment before running npm commands:
@@ -135,6 +140,12 @@ The JSON API is **tRPC** (`@trpc/server` v11). Only auth (NextAuth/SIWE/OAuth re
 - **Client** uses two tRPC clients: `trpc` (`@trpc/react-query`, in `lib/trpc.ts`) for the `tags` hooks, and a vanilla `trpcClient` (`lib/trpcClient.ts`) used inside the note-tier/version/session/etc. hooks that keep the hand-tuned optimistic cache (`lib/queryCache.ts`, `hooks/internal/tierPagination.ts`). The polymorphic update is mapped to discrete procedures by `hooks/internal/tierClient.ts`. A shared `unauthorizedLink` (`lib/trpcLinks.ts`) does 401→sign-out.
 - **Hooks** (`src/hooks/`) wrap TanStack Query v5 — `useNotes`, `useSecrets`, `useSeals` for infinite queries; `useNoteMutations` etc. for mutations
 - **Components** consume hooks and render UI; `TiptapEditor` handles rich text input
+
+### Offline use
+
+Offline support is being built in steps. `plans/offline.md` holds the design, the order of
+work and what is done; read it before touching the service worker, the persisted query cache,
+drafts, note mutations or sign-out, and tick off steps there as they are merged.
 
 ### State & Rendering
 
