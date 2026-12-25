@@ -19,6 +19,7 @@ import { encryptAttachmentsForSeal, encryptPromotionAttachments, type FileReplac
 import { filterOut, snapshotLists, type WithId } from '@/lib/queryCache';
 import { releaseUploads } from '@/lib/releaseUploads';
 import { queueTierWrite } from '@/lib/tierWriteQueue';
+import { settleNote } from '@/lib/sync/client';
 import { trpcClient } from '@/lib/trpcClient';
 import { versionsKey } from '@/hooks/useVersions';
 import type { EncryptedPayload } from '@/types/crypto';
@@ -85,6 +86,7 @@ export function usePromoteNoteToSecret() {
     mutationFn: ({ id, mek, onProgress }: PromotionInput) =>
       queueTierWrite('notes', id, async () => {
         onProgress?.('Preparing note…');
+        await settleNote('notes', id);
         const prepared = await trpcClient.promotions.prepareNote.query({ id });
         const allContent = [prepared.note.content, ...prepared.versions.map((version) => version.content)];
         const secured = await encryptPromotionAttachments(prepared.attachments, allContent, mek, onProgress);

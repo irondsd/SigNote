@@ -8,13 +8,12 @@ import { SharedNoteModal } from '@/components/SharedNoteModal/SharedNoteModal';
 import { TiptapEditor } from '@/components/TiptapEditor/TiptapEditor';
 import { useDraftRecovery } from '@/hooks/useDraftRecovery';
 import { useNoteModalMeta } from '@/hooks/useNoteModalMeta';
-import { useCreateNote, useDeleteNote, useUndeleteNote, useUpdateNote } from '@/hooks/useNoteMutations';
+import { useCreateNote, useDeleteNote, useTextSource, useUndeleteNote, useUpdateNote } from '@/hooks/useNoteMutations';
 import { usePromoteNoteToSecret } from '@/hooks/usePromotions';
 import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
 import { useVersions, type PlainVersion } from '@/hooks/useVersions';
 import { deleteNoteWithUndo } from '@/lib/deleteNoteWithUndo';
 import { getNoteSaveError } from '@/lib/noteSaveValidation';
-import { isTempId } from '@/lib/tempId';
 import type { CachedNote } from '@/lib/tiers';
 
 const NotePromotionDialog = dynamic(
@@ -26,9 +25,10 @@ type NoteModalProps = {
   note: CachedNote;
   onClose: () => void;
   cardRect?: DOMRect;
+  startInHistory?: boolean;
 };
 
-export function NoteModal({ note, onClose, cardRect }: NoteModalProps) {
+export function NoteModal({ note, onClose, cardRect, startInHistory }: NoteModalProps) {
   const [content, setContent] = useState(note.content);
   const [savedContent, setSavedContent] = useState(note.content);
   const [promotionOpen, setPromotionOpen] = useState(false);
@@ -39,7 +39,11 @@ export function NoteModal({ note, onClose, cardRect }: NoteModalProps) {
   const createNote = useCreateNote();
   const promoteNote = usePromoteNoteToSecret();
 
-  const meta = useNoteModalMeta(note, updateNote.mutateAsync);
+  const textSource = useTextSource(note);
+  const meta = useNoteModalMeta(note, (patch) => updateNote.mutateAsync({ ...patch, note }), {
+    worksOffline: true,
+    startInHistory,
+  });
   const { noteId, editing, setEditing, title, setTitle, savedTitle, setSavedTitle, color, pattern, tags } = meta;
 
   const isDirty = editing && (title !== savedTitle || content !== savedContent);
@@ -54,14 +58,16 @@ export function NoteModal({ note, onClose, cardRect }: NoteModalProps) {
     meta.applyRestoredTitle(version.title);
     setContent(version.content);
     setSavedContent(version.content);
+    textSource.restored();
   };
 
   const handleDelete = () => {
+    const current: CachedNote = { ...note, title: savedTitle, content: savedContent, ...meta.saved };
     deleteNoteWithUndo(
       'Note',
-      () => deleteNote.mutate(noteId),
+      () => deleteNote.mutate({ id: noteId, note: current, from: textSource.current() }),
       onClose,
-      () => undeleteNote.mutate({ id: noteId, note }),
+      () => undeleteNote.mutate({ id: noteId, note: current }),
     );
   };
 
@@ -79,10 +85,7 @@ export function NoteModal({ note, onClose, cardRect }: NoteModalProps) {
       return;
     }
     recovery.save(
-      () =>
-        isTempId(noteId)
-          ? createNote.mutateAsync({ title, content, color, pattern, tags })
-          : updateNote.mutateAsync({ id: noteId, title, content }),
+      () => updateNote.mutateAsync({ id: noteId, note, title, content, ...textSource.replace() }),
       () => setEditing(true),
       () => {
         setSavedTitle(title);
@@ -97,7 +100,7 @@ export function NoteModal({ note, onClose, cardRect }: NoteModalProps) {
     setContent(html);
     if (editing) return;
     recovery.save(
-      () => updateNote.mutateAsync({ id: noteId, content: html }),
+      () => updateNote.mutateAsync({ id: noteId, note, content: html, ...textSource.replace() }),
       () => setEditing(true),
       () => setSavedContent(html),
       { content: html },
@@ -135,7 +138,6 @@ export function NoteModal({ note, onClose, cardRect }: NoteModalProps) {
         onOpenHistory={meta.openHistory}
         promotion={{
           label: 'Promote to Secrets',
-          disabled: isTempId(noteId),
           onSelect: () => setPromotionOpen(true),
         }}
       >

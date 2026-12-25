@@ -47,7 +47,12 @@ type NoteMeta = Pick<
 export function useNoteModalMeta(
   note: NoteMeta,
   save: (patch: MetaPatch) => Promise<unknown>,
-  options?: { burnReady?: boolean },
+  options?: {
+    burnReady?: boolean;
+    /** Changes are kept while there is no connection, instead of failing. */
+    worksOffline?: boolean;
+    startInHistory?: boolean;
+  },
 ) {
   const noteId = note._id;
   // The mutation reports its own failure; here it only has to be undone.
@@ -80,10 +85,10 @@ export function useNoteModalMeta(
   const [expiresAt, setExpiresAt] = useState<Date | string | null>(note.expiresAt);
   const [burnAfterReading, setBurnAfterReading] = useState(note.burnAfterReading);
   const [tags, setTags] = useState(note.tags);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(options?.startInHistory ?? false);
   // Once history has been opened, returning to the note modal must not replay
   // the entrance animation — it's the same surface switching modes.
-  const [historyWasOpen, setHistoryWasOpen] = useState(false);
+  const [historyWasOpen, setHistoryWasOpen] = useState(options?.startInHistory ?? false);
   const [menuOpened, setMenuOpened] = useState(false);
   const bumpTagCounts = useTagCountBump();
 
@@ -109,19 +114,20 @@ export function useNoteModalMeta(
   };
 
   // First open of a note that came back from a snooze: make it an ordinary
-  // active note again. Skipped offline — the write could only fail, and the
-  // note simply keeps its marker until it is next opened with a connection.
+  // active note again. Skipped where that could only fail: the note then keeps
+  // its marker until it is next opened with a connection.
   const wokeRef = useRef(false);
   const saveRef = useRef(save);
+  const worksOffline = options?.worksOffline ?? false;
   useEffect(() => {
     saveRef.current = save;
   }, [save]);
   useEffect(() => {
     if (wokeRef.current || !returnedFromSnooze) return;
-    if (!isOnline()) return;
+    if (!worksOffline && !isOnline()) return;
     wokeRef.current = true;
     saveRef.current({ id: noteId, archived: false, snoozedUntil: null }).catch(() => {});
-  }, [noteId, returnedFromSnooze]);
+  }, [noteId, returnedFromSnooze, worksOffline]);
 
   const handleColorChange = (newColor: string | null) => {
     setColor(newColor);
@@ -196,8 +202,21 @@ export function useNoteModalMeta(
     setUpdatedAt(new Date().toISOString());
   };
 
+  const isoDate = (date: Date | string | null) => (date instanceof Date ? date.toISOString() : date);
+
   return {
     noteId,
+    /** The note's metadata as it is now, in the form the lists hold it. */
+    saved: {
+      archived: isArchived,
+      snoozedUntil: isoDate(snoozedUntil),
+      color,
+      pattern,
+      pinned,
+      expiresAt: isoDate(expiresAt),
+      burnAfterReading,
+      tags,
+    },
     editing,
     setEditing,
     title,

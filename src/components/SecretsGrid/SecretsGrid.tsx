@@ -17,7 +17,7 @@ export function SecretsGrid(props: TierGridProps<CachedSecretNote>) {
   const previews = useDecryptedPreviews(props.notes, mek);
   const { opened, open, close, passphraseDialog } = useOpenSecret({ onUndecryptable: clearNoteIdParam });
 
-  useInitialNoteId(props.notes, open, phase !== 'loading');
+  useInitialNoteId(props.notes, open, { ready: phase !== 'loading' });
 
   const preview = (note: CachedSecretNote) => (phase === 'unlocked' ? previews.get(note._id)?.content : undefined);
 

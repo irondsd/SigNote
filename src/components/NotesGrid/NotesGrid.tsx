@@ -1,33 +1,36 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { BaseGrid, type TierGridProps } from '@/components/BaseGrid/BaseGrid';
 import { NoteCard } from '@/components/NoteCard/NoteCard';
 import { SortableNoteCard } from '@/components/NoteCard/SortableNoteCard';
 import { NoteModal } from '@/components/NoteModal/LazyNoteModals';
 import { useInitialNoteId } from '@/hooks/useInitialNoteId';
-import { getStableKey } from '@/lib/stableKeyStore';
 import type { CachedNote } from '@/lib/tiers';
 import { setNoteIdParam, clearNoteIdParam } from '@/utils/noteIdUrl';
 
-export function NotesGrid(props: TierGridProps<CachedNote>) {
-  const [selected, setSelected] = useState<CachedNote | null>(null);
-  const [cardRect, setCardRect] = useState<DOMRect | null>(null);
+type Selected = { note: CachedNote; cardRect?: DOMRect; history?: boolean };
 
-  useInitialNoteId(props.notes, setSelected);
+export function NotesGrid(props: TierGridProps<CachedNote>) {
+  const [selected, setSelected] = useState<Selected | null>(null);
+
+  const open = useCallback(
+    (note: CachedNote, options?: { history?: boolean }) => setSelected({ note, history: options?.history }),
+    [],
+  );
+  useInitialNoteId(props.notes, open, { tier: 'notes' });
 
   return (
     <BaseGrid
       {...props}
       tier="notes"
-      onNoteClick={(note, rect) => {
+      onNoteClick={(note, cardRect) => {
         setNoteIdParam(note._id);
-        setSelected(note);
-        setCardRect(rect);
+        setSelected({ note, cardRect });
       }}
       renderCard={(note, onClick, showArchivedBadge, isDragDisabled) => (
         <SortableNoteCard
-          key={getStableKey(note._id)}
+          key={note._id}
           note={note}
           onClick={onClick}
           showArchivedBadge={showArchivedBadge}
@@ -40,12 +43,13 @@ export function NotesGrid(props: TierGridProps<CachedNote>) {
     >
       {selected && (
         <NoteModal
-          note={selected}
-          cardRect={cardRect ?? undefined}
+          key={selected.note._id}
+          note={selected.note}
+          cardRect={selected.cardRect}
+          startInHistory={selected.history}
           onClose={() => {
             clearNoteIdParam();
             setSelected(null);
-            setCardRect(null);
           }}
         />
       )}

@@ -40,6 +40,8 @@ export type TierGridProps<T> = {
   isLoadingMore?: boolean;
   showArchivedBadge?: boolean;
   isDragDisabled?: boolean;
+  /** Shown in place of the cards when there are none. */
+  empty?: ReactNode;
 };
 
 type BaseGridProps<T extends BaseItem> = TierGridProps<T> & {
@@ -52,6 +54,7 @@ type BaseGridProps<T extends BaseItem> = TierGridProps<T> & {
   ) => ReactNode;
   renderOverlayCard: (note: T, showArchivedBadge: boolean) => ReactNode;
   onNoteClick: (note: T, rect: DOMRect) => void;
+  /** The open note. It stays open when the last card goes, which is what archiving or burning it does. */
   children?: ReactNode;
 };
 
@@ -66,6 +69,7 @@ export function BaseGrid<T extends BaseItem>({
   showArchivedBadge = false,
   isDragDisabled = false,
   onNoteClick,
+  empty,
   children,
 }: BaseGridProps<T>) {
   const [activeNote, setActiveNote] = useState<T | null>(null);
@@ -73,7 +77,7 @@ export function BaseGrid<T extends BaseItem>({
   const [naturalHeights, setNaturalHeights] = useState<number[] | null>(null);
   const isOnline = useOnlineStatus();
   const sentinelRef = useLoadMoreSentinel({ onLoadMore, hasMore: hasMore && isOnline, isLoadingMore });
-  const reorderMutation = useReorder(tier);
+  const reorder = useReorder<T>(tier);
 
   const pointerSensor = useSensor(PointerSensor, { activationConstraint: { distance: 8 } });
   const touchSensor = useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 5 } });
@@ -125,16 +129,12 @@ export function BaseGrid<T extends BaseItem>({
       const below = withoutDragged.slice(newIndex).find(sameGroup)?.position ?? null;
       const newPosition = calculatePosition(above, below);
 
-      reorderMutation.mutate({ id: active.id as string, position: newPosition, oldIndex, newIndex });
+      reorder({ note: dragged, position: newPosition, newIndex });
     },
-    [notes, reorderMutation],
+    [notes, reorder],
   );
 
-  if (notes.length === 0) {
-    return null;
-  }
-
-  return (
+  const cards = (
     <>
       <DndContext
         sensors={dragEnabled ? sensors : undefined}
@@ -180,7 +180,12 @@ export function BaseGrid<T extends BaseItem>({
           <span className={s.spinner} />
         </div>
       )}
+    </>
+  );
 
+  return (
+    <>
+      {notes.length === 0 ? empty : cards}
       {children}
     </>
   );

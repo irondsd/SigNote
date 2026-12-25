@@ -67,10 +67,8 @@ function NotesPage() {
         <UnauthenticatedState />
       ) : availability === 'unavailable' ? (
         <NotAvailable />
-      ) : grid.notes.length === 0 ? (
-        <EmptyState onNewNote={() => setShowNewNote(true)} />
       ) : (
-        <NotesGrid {...grid} />
+        <NotesGrid {...grid} empty={<EmptyState onNewNote={() => setShowNewNote(true)} />} />
       )}
 
       {modalOpen && (

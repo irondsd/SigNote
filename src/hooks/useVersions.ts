@@ -8,6 +8,8 @@ import type { RouterOutputs } from '@/lib/routerOutputs';
 import { trpcClient } from '@/lib/trpcClient';
 import { cancelAndSnapshot, rollbackItem, patchInPlace, snapshotLists, type WithId } from '@/lib/queryCache';
 import type { Tier } from '@/lib/tiers';
+import { settleNote } from '@/lib/sync/client';
+import { versionsKey } from '@/lib/versionsKey';
 
 type TierVersions = {
   [T in Tier]: Omit<RouterOutputs[T]['versions']['list'][number], 'generation' | 'fileIds'> & {
@@ -18,8 +20,7 @@ type TierVersions = {
 export type PlainVersion = TierVersions['notes'];
 export type EncryptedVersion = TierVersions['secrets'];
 
-export const versionsKey = (tier: Tier, id: string, userId?: string | null) =>
-  ['versions', userId ?? 'unscoped', tier, id] as const;
+export { versionsKey };
 
 /**
  * Version history of one note, newest first. The endpoint returns oldest →
@@ -56,7 +57,10 @@ export function useRestoreVersion(tier: Tier) {
   return useMutation({
     networkMode: 'always',
     mutationFn: ({ id, versionId }: { id: string; versionId: string }) =>
-      queueTierWrite<RestoredHead>(tier, id, () => trpcClient[tier].versions.restore.mutate({ id, versionId })),
+      queueTierWrite<RestoredHead>(tier, id, async () => {
+        await settleNote(tier, id);
+        return trpcClient[tier].versions.restore.mutate({ id, versionId });
+      }),
     mutationKey: [tier],
     onMutate: async ({ id, versionId }) => {
       const snapshots = await cancelAndSnapshot<RestoredHead>(qc, tier);
@@ -94,8 +98,10 @@ export function useDeleteVersion(tier: Tier) {
   const userId = session?.user.id;
   return useMutation({
     networkMode: 'always',
-    mutationFn: ({ id, versionId }: { id: string; versionId: string }) =>
-      trpcClient[tier].versions.delete.mutate({ id, versionId }),
+    mutationFn: async ({ id, versionId }: { id: string; versionId: string }) => {
+      await settleNote(tier, id);
+      return trpcClient[tier].versions.delete.mutate({ id, versionId });
+    },
     onMutate: async ({ id, versionId }) => {
       const key = versionsKey(tier, id, userId);
       await qc.cancelQueries({ queryKey: key });

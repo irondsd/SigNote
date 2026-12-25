@@ -41,7 +41,7 @@ export function EncryptedNoteCard({
       snoozedUntil={note.snoozedUntil}
       pinned={note.pinned}
       hasExpiry={Boolean(note.expiresAt || note.burnAfterReading)}
-      saving={saving}
+      pending={saving ? 'sending' : undefined}
       tags={resolve(showTags ? note.tags : undefined)}
       content={
         note.burnAfterReading || !decryptedContent ? (

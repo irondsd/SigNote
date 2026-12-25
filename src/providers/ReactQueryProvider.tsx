@@ -14,6 +14,7 @@ import { getQueryClient } from '@/utils/getQueryClient';
 import { setActiveAccountId } from '@/lib/accountScope';
 import { clearStableKeys } from '@/lib/stableKeyStore';
 import { claimLegacyDrafts } from '@/lib/draft';
+import { startSync } from '@/lib/sync/client';
 
 // ssr:false ensures QueryPersister and all its imports (idb-keyval, persist client)
 // are never included in the server bundle or evaluated during SSR / static generation.
@@ -45,6 +46,14 @@ const QueryCacheGuard: FC = () => {
   return null;
 };
 
+/** Sends what this device has waiting for the account, for as long as it is signed in. */
+const SyncRunner: FC = () => {
+  const { data: session, status } = useSession();
+  const userId = status === 'authenticated' ? session?.user.id : undefined;
+  useEffect(() => (userId ? startSync(userId) : undefined), [userId]);
+  return null;
+};
+
 export const ReactQueryProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const queryClient = getQueryClient();
   // Stable tRPC client for the lifetime of the provider. The 401 → sign-out
@@ -70,6 +79,7 @@ export const ReactQueryProvider: FC<{ children: ReactNode }> = ({ children }) =>
         {children}
         <QueryPersister />
         <QueryCacheGuard />
+        <SyncRunner />
       </QueryClientProvider>
     </trpc.Provider>
   );

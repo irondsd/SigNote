@@ -209,14 +209,31 @@
   color: var(--destructive);
 }
 
-.savingIndicator {
+.savingIndicator,
+.waitingIndicator,
+.attentionIndicator {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   color: var(--muted-foreground);
+}
+
+.savingIndicator {
+  // Usually over in no time, and then not worth a flicker.
+  animation: savingAppear 0.2s ease-out 0.5s backwards;
 
   svg {
     animation: savingSpin 0.9s linear infinite;
+  }
+}
+
+.attentionIndicator {
+  color: var(--destructive);
+}
+
+@keyframes savingAppear {
+  from {
+    opacity: 0;
   }
 }
 
