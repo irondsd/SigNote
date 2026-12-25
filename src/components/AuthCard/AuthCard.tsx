@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react';
 
-import type { AuthRecord } from '@/contexts/OtpVaultContext';
+import type { AuthRecord } from '@/contexts/otpVault/types';
 import type { AuthCodeState } from '@/hooks/useAuthCodes';
 import type { NoteColor, NotePattern } from '@/config/noteStyles';
 import { AuthCardMenu } from './AuthCardMenu';

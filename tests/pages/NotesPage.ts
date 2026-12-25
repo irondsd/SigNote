@@ -4,7 +4,7 @@ import { trpcMutationOf, trpcQuery, trpcData } from '../utils/trpc';
 import { clickModalButton } from '../utils/settleModal';
 
 export class NotesPage extends BasePage {
-  protected defaultUrl = '/';
+  protected override defaultUrl = '/';
 
   noteCard(title: string): Locator {
     return this.page.getByTestId('note-card').filter({ hasText: title });

@@ -1,6 +1,5 @@
-import { arrayMove } from '@dnd-kit/sortable';
+import { arrayMove, type SortingStrategy } from '@dnd-kit/sortable';
 import type { ClientRect } from '@dnd-kit/core';
-import type { SortingStrategy } from '@dnd-kit/sortable';
 
 // Only used if the gap cannot be read off the measured rects (a single-row grid).
 // Keep in step with `gap` in styles/_grid.scss.

@@ -2,6 +2,7 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { protectedProcedure, router } from '@/server/trpc';
 import {
+  ROTATION_LIMITS,
   RotationError,
   beginSchema,
   fileKindSchema,
@@ -12,30 +13,18 @@ import {
 import { RotationStorageError } from '@/server/rotation/objectStore';
 import { getRotationService } from '@/server/rotation/instance';
 import { rotationStartEnabled } from '@/server/rotation/enablement';
+import { mapError, withMappedErrors } from './_errors';
 
-async function execute<T>(fn: () => Promise<T>): Promise<T> {
-  try {
-    return await fn();
-  } catch (error) {
-    if (error instanceof TRPCError) throw error;
-    if (error instanceof RotationError) {
-      const code =
-        error.code === 'NOT_FOUND'
-          ? 'NOT_FOUND'
-          : error.code === 'INVALID_INPUT'
-            ? 'BAD_REQUEST'
-            : error.code === 'LIMIT'
-              ? 'PAYLOAD_TOO_LARGE'
-              : 'CONFLICT';
-      throw new TRPCError({ code, message: error.code });
-    }
-    if (error instanceof RotationStorageError)
-      throw new TRPCError({ code: 'PRECONDITION_FAILED', message: error.code });
-    // Provider errors can contain request context; expose no signed URLs, keys,
-    // filenames or payloads through RPC error serialization.
-    throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'ROTATION_OPERATION_FAILED' });
-  }
-}
+const execute = withMappedErrors(
+  'ROTATION_OPERATION_FAILED',
+  mapError(
+    RotationError,
+    { NOT_FOUND: 'NOT_FOUND', INVALID_INPUT: 'BAD_REQUEST', LIMIT: 'PAYLOAD_TOO_LARGE' },
+    'CONFLICT',
+  ),
+  mapError(RotationStorageError, {}, 'PRECONDITION_FAILED'),
+);
+
 const reference = workerSchema.extend({ item: itemRefSchema });
 export const rotationRouter = router({
   status: protectedProcedure
@@ -99,11 +88,7 @@ export const rotationRouter = router({
         kind: fileKindSchema.default('file'),
         file: z
           .object({
-            bytes: z
-              .number()
-              .int()
-              .min(16)
-              .max(5 * 1024 * 1024),
+            bytes: z.number().int().min(16).max(ROTATION_LIMITS.maxFileSize),
             iv: z.string().length(16),
             checksum: z.string().length(44),
           })

@@ -18,19 +18,8 @@ import {
 } from '@/lib/vaultKey';
 import { useSecurityPreferences } from '@/hooks/useSecurityPreferences';
 import { HARD_LOCK_MS, SOFT_LOCK_TS_KEY } from '@/config/constants';
-import { type EncryptedPayload, type KdfParams } from '@/types/crypto';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
-
-type ProfileData = {
-  version: number;
-  salt: string;
-  kdf: KdfParams;
-  keyCheck: EncryptedPayload;
-  vaultKeyId: string | null;
-};
-
-type ProfileResponse = { exists: false } | ({ exists: true } & ProfileData);
 
 export type EncryptionPhase = 'loading' | 'setup' | 'locked' | 'unlocked';
 export type LockType = 'none' | 'soft';
@@ -121,9 +110,9 @@ export function EncryptionProvider({ children }: { children: React.ReactNode }) 
   const userId = sessionData?.user?.id;
 
   // Fetch the encryption profile (non-sensitive metadata)
-  const { data: profileResponse, isLoading: profileLoading } = useQuery<ProfileResponse>({
+  const { data: profileResponse, isLoading: profileLoading } = useQuery({
     queryKey: ['encryption-profile', userId],
-    queryFn: async () => (await trpcClient.encryption.profile.query()) as unknown as ProfileResponse,
+    queryFn: () => trpcClient.encryption.profile.query(),
     enabled: sessionStatus === 'authenticated' && !!userId,
     staleTime: Infinity, // profile rarely changes
   });

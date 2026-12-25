@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
-import type { VaultExportCategory } from '@/lib/vaultBackup/exportTypes';
+import type { VaultCategory } from '@/lib/vaultBackup/categories';
 import {
   importDecisionKey,
   type ImportConflict,
@@ -12,7 +12,7 @@ import {
 } from '@/lib/vaultBackup/importMerge';
 import s from './page.module.scss';
 
-const LABELS: Record<VaultExportCategory, string> = {
+const LABELS: Record<VaultCategory, string> = {
   notes: 'Notes',
   secrets: 'Secrets',
   seals: 'Seals',
@@ -20,12 +20,12 @@ const LABELS: Record<VaultExportCategory, string> = {
 };
 const PAGE = 50;
 
-export const BOUND_TO_ID =
+const BOUND_TO_ID =
   'This encrypted item is cryptographically bound to its original ID. Unlocking and re-encrypting it would be required to create a second copy.';
 const ATTACHMENT_IN_USE =
   'An attachment of this item already exists here as a different file, and the item refers to its attachments by ID.';
 
-export const RECENTLY_DELETED =
+const RECENTLY_DELETED =
   'An attachment of this item was deleted here recently, and its ID is released by the daily storage cleanup. Try this import again tomorrow.';
 
 function when(value: string) {
@@ -42,7 +42,7 @@ function name(conflict: ImportConflict, summary: ImportRecordSummary) {
   return summary.title || 'Untitled';
 }
 
-const ROUTES: Partial<Record<VaultExportCategory, string>> = { notes: '', secrets: '/secrets', seals: '/seals' };
+const ROUTES: Partial<Record<VaultCategory, string>> = { notes: '', secrets: '/secrets', seals: '/seals' };
 
 /** Where the existing item opens (`?id=` reopens it in its grid). Encrypted
  * items unlock in the ordinary vault, in that tab — this page never holds the
@@ -83,7 +83,7 @@ export function ImportConflicts({
   onChange: (next: Map<string, ImportDecision>) => void;
 }) {
   const groups = useMemo(() => {
-    const map = new Map<VaultExportCategory, ImportConflict[]>();
+    const map = new Map<VaultCategory, ImportConflict[]>();
     for (const conflict of conflicts) {
       const list = map.get(conflict.category) ?? [];
       list.push(conflict);

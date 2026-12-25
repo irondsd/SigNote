@@ -3,21 +3,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
 import { useSyncExternalStore } from 'react';
-import { startRegistration, type PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/browser';
+import { startRegistration } from '@simplewebauthn/browser';
 
-import { browserSupportsWebAuthn } from '@/lib/passkeyClient';
+import { browserSupportsWebAuthn, creationOptions } from '@/lib/passkeyClient';
 import { refetchAfterWrite } from '@/lib/refetchAfterWrite';
+import type { RouterOutputs } from '@/lib/routerOutputs';
 import { trpcClient } from '@/lib/trpcClient';
 
-export type Passkey = {
-  id: string;
-  nickname: string;
-  deviceType: 'singleDevice' | 'multiDevice';
-  backedUp: boolean;
-  createdAt: string;
-  updatedAt: string;
-  lastUsedAt: string | null;
-};
+export type Passkey = RouterOutputs['passkeys']['list'][number];
 
 const subscribe = () => () => undefined;
 
@@ -30,7 +23,7 @@ export function usePasskeys() {
   const userId = session?.user?.id;
   return useQuery({
     queryKey: ['passkeys', userId],
-    queryFn: async () => (await trpcClient.passkeys.list.query()) as unknown as Passkey[],
+    queryFn: () => trpcClient.passkeys.list.query(),
     enabled: !!userId,
   });
 }
@@ -42,8 +35,7 @@ export function useAddPasskey() {
   return useMutation({
     mutationFn: async () => {
       if (!browserSupportsWebAuthn()) throw new Error('WEBAUTHN_UNSUPPORTED');
-      const optionsJSON =
-        (await trpcClient.passkeys.registrationOptions.mutate()) as unknown as PublicKeyCredentialCreationOptionsJSON;
+      const optionsJSON = creationOptions(await trpcClient.passkeys.registrationOptions.mutate());
       const response = await startRegistration({ optionsJSON });
       return trpcClient.passkeys.finishRegistration.mutate({ response });
     },

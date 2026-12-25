@@ -1,5 +1,4 @@
-import posthog from 'posthog-js';
-import type { CaptureResult } from 'posthog-js';
+import posthog, { type CaptureResult } from 'posthog-js';
 
 // Keep URL-derived properties out of every event. The app puts search terms in
 // the URL, and note routes can contain note identifiers.

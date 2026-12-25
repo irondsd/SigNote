@@ -1,4 +1,4 @@
-import { DocPage, DocsSidebarNav } from '@/components/DocsSidebarNav/DocsSidebarNav';
+import { type DocPage, DocsSidebarNav } from '@/components/DocsSidebarNav/DocsSidebarNav';
 import s from './DocsSidebar.module.scss';
 
 type Props = {

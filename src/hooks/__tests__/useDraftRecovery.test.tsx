@@ -170,9 +170,10 @@ it('keeps checkpointing after the vault locks mid-edit', async () => {
 
   // Hard lock: the MEK is gone from the context. The draft key was derived at
   // mount, so typing must still reach disk — and still encrypted.
+  const beforeLock = loadDrafts()[0].enc?.ciphertext;
   editor.rerender({ content: 'typed while locked', key: null });
   act(() => jest.advanceTimersByTime(500));
-  await settle(() => Boolean(loadDrafts()[0]?.enc));
+  await settle(() => loadDrafts()[0]?.enc?.ciphertext !== beforeLock);
 
   const [stored] = loadDrafts();
   expect(stored.content).toBeUndefined();

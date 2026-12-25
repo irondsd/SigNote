@@ -10,15 +10,15 @@ import { Tag } from '@/components/Tag/Tag';
 import { Button } from '@/components/ui/button';
 import { useRecentSearches } from '@/hooks/useRecentSearches';
 import { useTags } from '@/hooks/useTags';
+import { isTier, TIERS } from '@/lib/tiers';
 import s from './page.module.scss';
 
-const ALL_TIERS: TierSet = new Set(['notes', 'secrets', 'seals']);
-const VALID = new Set(['notes', 'secrets', 'seals']);
+const ALL_TIERS: TierSet = new Set(TIERS);
 const MAX_POPULAR_TAGS = 8;
 
 function parseTiers(raw: string | null): TierSet {
   if (!raw) return new Set(ALL_TIERS);
-  const parts = raw.split(',').filter((t) => VALID.has(t)) as Array<'notes' | 'secrets' | 'seals'>;
+  const parts = raw.split(',').filter(isTier);
   return parts.length > 0 ? new Set(parts) : new Set(ALL_TIERS);
 }
 

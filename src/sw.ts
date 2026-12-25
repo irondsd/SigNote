@@ -1,6 +1,13 @@
 import { defaultCache } from '@serwist/next/worker';
-import type { PrecacheEntry, SerwistGlobalConfig } from 'serwist';
-import { ExpirationPlugin, NetworkFirst, NetworkOnly, Serwist, type RouteHandlerCallback } from 'serwist';
+import {
+  ExpirationPlugin,
+  NetworkFirst,
+  NetworkOnly,
+  Serwist,
+  type PrecacheEntry,
+  type RouteHandlerCallback,
+  type SerwistGlobalConfig,
+} from 'serwist';
 
 declare global {
   interface ServiceWorkerGlobalScope extends SerwistGlobalConfig {

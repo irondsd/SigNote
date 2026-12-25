@@ -5,8 +5,8 @@ import { useSession } from 'next-auth/react';
 import { trpc } from '@/lib/trpc';
 import type { TagColor } from '@/config/noteStyles';
 
+/** What the client uses of a tag. */
 export type ClientTag = { _id: string; name: string; color: TagColor; createdAt: string };
-export type TagsResponse = { tags: ClientTag[]; counts: Record<string, number> };
 
 const EMPTY_TAGS: ClientTag[] = [];
 const EMPTY_COUNTS: Record<string, number> = {};
@@ -27,10 +27,7 @@ export function useTags({ refetchOnMount = 'always' }: { refetchOnMount?: true |
     refetchOnMount,
   });
 
-  // tRPC has no data transformer here, so the inferred type still says `Date`
-  // where the wire actually carries an ISO string. ClientTag is that runtime
-  // shape.
-  const tags = (query.data?.tags as unknown as ClientTag[] | undefined) ?? EMPTY_TAGS;
+  const tags = query.data?.tags ?? EMPTY_TAGS;
   const counts = query.data?.counts ?? EMPTY_COUNTS;
 
   const byId = useMemo(() => {

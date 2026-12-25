@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { TAG_COLORS, type TagColor } from '@/config/noteStyles';
 import {
   createTag,
-  deleteTagAndDetach,
+  deleteTag,
   getTagById,
   isDuplicateKeyError,
   listTagsWithCounts,
@@ -21,7 +21,6 @@ const tagColor = z.enum(TAG_COLORS);
 export const tagsRouter = router({
   list: protectedProcedure.query(({ ctx }) => listTagsWithCounts(ctx.userId)),
 
-  // POST /api/tags
   create: protectedProcedure
     .input(z.object({ name: z.string(), color: tagColor.nullish() }))
     .mutation(async ({ ctx, input }) => {
@@ -31,7 +30,6 @@ export const tagsRouter = router({
       return createTag(ctx.userId, input.name, input.color);
     }),
 
-  // PATCH /api/tags/[id]
   update: protectedProcedure
     .input(
       z.object({
@@ -63,7 +61,7 @@ export const tagsRouter = router({
       }
 
       try {
-        return await updateTag(input.id, patch, ctx.userId);
+        return await updateTag(ctx.userId, input.id, patch);
       } catch (err) {
         // A concurrent rename can win the uniqueness race after the tagNameTaken check.
         if (isDuplicateKeyError(err)) {
@@ -73,10 +71,9 @@ export const tagsRouter = router({
       }
     }),
 
-  // DELETE /api/tags/[id]
   delete: protectedProcedure.input(z.object({ id: objectId })).mutation(async ({ ctx, input }) => {
     assertOwner(await getTagById(input.id), ctx.userId);
-    await deleteTagAndDetach(input.id, ctx.userId);
+    await deleteTag(ctx.userId, input.id);
     return { success: true as const };
   }),
 });

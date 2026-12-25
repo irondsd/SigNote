@@ -3,11 +3,7 @@
 import { useEffect, useRef } from 'react';
 import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
-import { buildTierPrefetchOptions } from './internal/tierPagination';
-import { SECRETS_CONFIG } from './useSecrets';
-import { SEALS_CONFIG } from './useSeals';
-import type { CachedSecretNote } from './useSecretMutations';
-import type { CachedSealNote } from './useSealMutations';
+import { tierPrefetchOptions } from './internal/tierPagination';
 import { scheduleIdle } from '@/lib/scheduleIdle';
 
 export function useIdlePreload(): void {
@@ -29,8 +25,8 @@ export function useIdlePreload(): void {
 
     return scheduleIdle(() => {
       preloaded.current = userId;
-      queryClient.prefetchInfiniteQuery(buildTierPrefetchOptions<CachedSecretNote>(SECRETS_CONFIG, userId));
-      queryClient.prefetchInfiniteQuery(buildTierPrefetchOptions<CachedSealNote>(SEALS_CONFIG, userId));
+      queryClient.prefetchInfiniteQuery(tierPrefetchOptions('secrets', userId));
+      queryClient.prefetchInfiniteQuery(tierPrefetchOptions('seals', userId));
     });
   }, [userId, queryClient, busy]);
 }

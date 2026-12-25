@@ -1,9 +1,9 @@
 import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
-import { getFileAttachment, type NoteTier } from '@/controllers/files';
+import { getFileAttachment } from '@/controllers/files';
 import type { Db } from '@/db/client';
-import { fileAttachments, notes, sealNotes, secretNotes } from '@/db/schema';
+import { fileAttachments, notes, sealNotes, secretNotes, type NoteTier } from '@/db/schema';
 import { resetTestDb, setupTestDb, teardownTestDb } from '@/test/db';
 
 let db: Db;

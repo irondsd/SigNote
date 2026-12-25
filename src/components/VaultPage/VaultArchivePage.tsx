@@ -7,31 +7,17 @@ import { EncryptionSetup } from '@/components/EncryptionSetup/EncryptionSetup';
 import { EmptyStateArchive } from '@/components/EmptyStateArchive/EmptyStateArchive';
 import { ArchivePageHeader } from '@/components/ArchivePageHeader/ArchivePageHeader';
 import { useEncryption } from '@/contexts/EncryptionContext';
+import type { TierGridProps } from '@/components/BaseGrid/BaseGrid';
+import { gridProps, type TierListQuery } from '@/components/BaseGrid/gridProps';
 import { PageLoading, PageShell } from '@/components/PageShell/PageShell';
-
-type ListQuery<T> = {
-  data?: { pages: T[][] };
-  isLoading: boolean;
-  isFetchingNextPage: boolean;
-  hasNextPage?: boolean;
-  fetchNextPage: () => unknown;
-};
-
-type GridProps<T> = {
-  notes: T[];
-  onLoadMore?: () => void;
-  hasMore?: boolean;
-  isLoadingMore?: boolean;
-  isDragDisabled?: boolean;
-};
 
 export type VaultArchivePageConfig<T> = {
   title: string;
   backHref: string;
   backLabel: string;
   backIcon: string;
-  useItems: (params: { archived?: boolean }) => ListQuery<T>;
-  Grid: ComponentType<GridProps<T>>;
+  useItems: (params: { archived?: boolean }) => TierListQuery<T>;
+  Grid: ComponentType<TierGridProps<T>>;
 };
 
 /** Shared archive page for the encrypted tiers (secrets, seals). */
@@ -45,11 +31,12 @@ export function VaultArchivePage<T>({
 }: VaultArchivePageConfig<T>) {
   const { data: session, status } = useSession();
   const { phase } = useEncryption();
-  const { data, isLoading, isFetchingNextPage, hasNextPage, fetchNextPage } = useItems({ archived: true });
+  const query = useItems({ archived: true });
+  const grid = gridProps(query);
 
   const isAuthenticated = !!session?.user?.id;
-  const notes = data?.pages.flatMap((page) => page) ?? [];
-  const showLoadingState = isLoading || status === 'loading' || (status === 'authenticated' && phase === 'loading');
+  const showLoadingState =
+    query.isLoading || status === 'loading' || (status === 'authenticated' && phase === 'loading');
 
   return (
     <PageShell>
@@ -61,16 +48,10 @@ export function VaultArchivePage<T>({
         <UnauthenticatedState />
       ) : phase === 'setup' ? (
         <EncryptionSetup />
-      ) : notes.length === 0 ? (
+      ) : grid.notes.length === 0 ? (
         <EmptyStateArchive />
       ) : (
-        <Grid
-          notes={notes}
-          onLoadMore={() => fetchNextPage()}
-          hasMore={hasNextPage ?? false}
-          isLoadingMore={isFetchingNextPage}
-          isDragDisabled
-        />
+        <Grid {...grid} isDragDisabled />
       )}
     </PageShell>
   );

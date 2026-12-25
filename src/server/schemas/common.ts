@@ -10,9 +10,8 @@ import { NOTE_COLORS, NOTE_PATTERNS } from '@/config/noteStyles';
 export const objectId = z.string().min(1).max(64);
 
 /** Pagination + filter params shared by the notes/secrets/seals list queries.
- *  search/limit/offset clamp (rather than reject) to match the old route's
- *  lenient `.trim().slice(0, MAX_SEARCH)` / `Math.min(100, Math.max(1, …))`
- *  behaviour — an over-long search truncates instead of failing the list. */
+ *  search/limit/offset clamp rather than reject: an over-long search
+ *  truncates instead of failing the list. */
 export const listParams = z.object({
   archived: z.boolean().optional(),
   search: z
@@ -40,11 +39,11 @@ export const notePattern = z.enum(NOTE_PATTERNS).nullable();
 
 /** Incoming tag-id list for create/setTags. Strings (not strict ids): the
  *  per-note cap is enforced here, but foreign/malformed ids are dropped
- *  server-side by `getOwnedTagIds` — matching the old lenient route behaviour. */
+ *  server-side by `getOwnedTagIds`. */
 export const tagIdList = z.array(z.string()).max(MAX_TAGS_PER_NOTE);
 
 /** AES-GCM payload as stored on secrets/seals. Mirrors `EncryptedPayload`.
- *  Ciphertext is capped at MAX_CIPHER — the old routes' 413 guard. */
+ *  Ciphertext is capped at MAX_CIPHER. */
 export const encryptedPayload = z.object({
   alg: z.literal('A256GCM'),
   iv: z.string(),

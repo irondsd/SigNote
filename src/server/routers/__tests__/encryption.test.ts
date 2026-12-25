@@ -5,10 +5,10 @@ const VAULT_KEY_ID = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 const OTHER_VAULT_KEY_ID = 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA';
 
 // The procedures under test are `protectedProcedure`s; authentication itself is
-// covered by `lib/__tests__/routeAuth*`. Stubbing it here keeps these about what
+// covered by `server/auth/__tests__/routeAuth*`. Stubbing it here keeps these about what
 // the router puts on the wire.
-jest.mock('@/lib/routeAuth', () => {
-  const actual = jest.requireActual('@/lib/routeAuth');
+jest.mock('@/server/auth/routeAuth', () => {
+  const actual = jest.requireActual('@/server/auth/routeAuth');
   return { ...actual, authenticateRequest: async () => ({ userId: 'user-alice', sid: 'sid-1', provider: 'siwe' }) };
 });
 

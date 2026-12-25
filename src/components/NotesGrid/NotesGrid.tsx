@@ -1,62 +1,42 @@
 'use client';
 
 import { useState } from 'react';
-import type { CachedNote } from '@/hooks/useNoteMutations';
+import { BaseGrid, type TierGridProps } from '@/components/BaseGrid/BaseGrid';
 import { NoteCard } from '@/components/NoteCard/NoteCard';
 import { SortableNoteCard } from '@/components/NoteCard/SortableNoteCard';
 import { NoteModal } from '@/components/NoteModal/LazyNoteModals';
-import { BaseGrid } from '@/components/BaseGrid/BaseGrid';
-import { getStableKey } from '@/lib/stableKeyStore';
-import { setNoteIdParam, clearNoteIdParam } from '@/utils/noteIdUrl';
 import { useInitialNoteId } from '@/hooks/useInitialNoteId';
+import { getStableKey } from '@/lib/stableKeyStore';
+import type { CachedNote } from '@/lib/tiers';
+import { setNoteIdParam, clearNoteIdParam } from '@/utils/noteIdUrl';
 
-type NotesGridProps = {
-  notes: CachedNote[] | undefined;
-  onLoadMore?: () => void;
-  hasMore?: boolean;
-  isLoadingMore?: boolean;
-  showArchivedBadge?: boolean;
-  isDragDisabled?: boolean;
-};
-
-export function NotesGrid({
-  notes,
-  onLoadMore,
-  hasMore = false,
-  isLoadingMore = false,
-  showArchivedBadge = false,
-  isDragDisabled = false,
-}: NotesGridProps) {
+export function NotesGrid(props: TierGridProps<CachedNote>) {
   const [selected, setSelected] = useState<CachedNote | null>(null);
   const [cardRect, setCardRect] = useState<DOMRect | null>(null);
 
-  useInitialNoteId(notes, (n) => n._id.toString(), setSelected);
+  useInitialNoteId(props.notes, setSelected);
 
   return (
     <BaseGrid
-      notes={notes}
-      getId={(note) => note._id.toString()}
-      reorderType="notes"
-      onLoadMore={onLoadMore}
-      hasMore={hasMore}
-      isLoadingMore={isLoadingMore}
-      showArchivedBadge={showArchivedBadge}
-      isDragDisabled={isDragDisabled}
+      {...props}
+      tier="notes"
       onNoteClick={(note, rect) => {
-        setNoteIdParam(note._id.toString());
+        setNoteIdParam(note._id);
         setSelected(note);
         setCardRect(rect);
       }}
-      renderCard={(note, onClick, showBadge, dragDisabled) => (
+      renderCard={(note, onClick, showArchivedBadge, isDragDisabled) => (
         <SortableNoteCard
-          key={getStableKey(note._id.toString())}
+          key={getStableKey(note._id)}
           note={note}
           onClick={onClick}
-          showArchivedBadge={showBadge}
-          isDragDisabled={dragDisabled}
+          showArchivedBadge={showArchivedBadge}
+          isDragDisabled={isDragDisabled}
         />
       )}
-      renderOverlayCard={(note, showBadge) => <NoteCard note={note} onClick={() => {}} showArchivedBadge={showBadge} />}
+      renderOverlayCard={(note, showArchivedBadge) => (
+        <NoteCard note={note} onClick={() => {}} showArchivedBadge={showArchivedBadge} />
+      )}
     >
       {selected && (
         <NoteModal

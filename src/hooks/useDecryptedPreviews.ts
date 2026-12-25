@@ -1,16 +1,16 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { type CachedSecretNote } from '@/hooks/useSecretMutations';
+import type { CachedSecretNote } from '@/lib/tiers';
 import { decryptSecretBody } from '@/lib/crypto';
 
 type Preview = { content: string; iv: string };
 
-export function useDecryptedPreviews(notes: CachedSecretNote[] | undefined, mek: CryptoKey | null) {
+export function useDecryptedPreviews(notes: CachedSecretNote[], mek: CryptoKey | null) {
   const [previews, setPreviews] = useState<Map<string, Preview>>(new Map());
 
   useEffect(() => {
-    if (!mek || !notes) {
+    if (!mek) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- clearing state when mek is revoked is intentional
       setPreviews(new Map());
       return;

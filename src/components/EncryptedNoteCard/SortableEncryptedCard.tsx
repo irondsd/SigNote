@@ -1,64 +1,16 @@
 'use client';
 
-import { EncryptedNoteCard } from './EncryptedNoteCard';
 import { SortableWrapper } from '@/components/SortableWrapper/SortableWrapper';
+import { isTempId } from '@/lib/tempId';
+import { EncryptedNoteCard, type EncryptedNoteCardProps } from './EncryptedNoteCard';
 
-type SortableEncryptedCardProps = {
-  id: string;
-  title: string;
-  updatedAt: string;
-  color: string | null | undefined;
-  pattern?: string | null;
-  onClick: (rect: DOMRect) => void;
-  decryptedContent?: string;
-  ciphertext?: string;
-  showArchivedBadge?: boolean;
-  archived?: boolean;
-  snoozedUntil?: string | Date | null;
-  isDragDisabled?: boolean;
-  pinned?: boolean;
-  hasExpiry?: boolean;
-  burnAfterReading?: boolean;
-  tagIds?: string[];
-};
+type SortableEncryptedCardProps = Omit<EncryptedNoteCardProps, 'saving'> & { isDragDisabled: boolean };
 
-export function SortableEncryptedCard({
-  id,
-  title,
-  updatedAt,
-  color,
-  pattern,
-  onClick,
-  decryptedContent,
-  ciphertext,
-  showArchivedBadge,
-  archived,
-  snoozedUntil,
-  isDragDisabled = false,
-  pinned,
-  hasExpiry,
-  burnAfterReading,
-  tagIds,
-}: SortableEncryptedCardProps) {
+export function SortableEncryptedCard({ isDragDisabled, ...card }: SortableEncryptedCardProps) {
+  const id = card.note._id;
   return (
     <SortableWrapper id={id} isDragDisabled={isDragDisabled}>
-      <EncryptedNoteCard
-        title={title}
-        updatedAt={updatedAt}
-        color={color}
-        pattern={pattern}
-        onClick={onClick}
-        decryptedContent={decryptedContent}
-        ciphertext={ciphertext}
-        showArchivedBadge={showArchivedBadge}
-        archived={archived}
-        snoozedUntil={snoozedUntil}
-        pinned={pinned}
-        hasExpiry={hasExpiry}
-        saving={id.startsWith('temp-')}
-        burnAfterReading={burnAfterReading}
-        tagIds={tagIds}
-      />
+      <EncryptedNoteCard {...card} saving={isTempId(id)} />
     </SortableWrapper>
   );
 }

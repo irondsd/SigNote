@@ -94,7 +94,7 @@ export default function RecoverPage() {
 
       let material: StoredMaterial;
       try {
-        material = (await trpcClient.encryption.material.query()) as unknown as StoredMaterial;
+        material = await trpcClient.encryption.material.query();
       } catch {
         setUploadError('Failed to load encryption profile. Please try again.');
         return;

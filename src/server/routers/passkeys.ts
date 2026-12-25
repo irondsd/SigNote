@@ -7,14 +7,14 @@ import { createChallenge, checkChallengeRateLimit, consumeChallenge } from '@/co
 import { deletePasskey, insertPasskey, listPasskeys, renamePasskey } from '@/controllers/passkeys';
 import { getDisplayName } from '@/controllers/users';
 import { LastIdentityError } from '@/controllers/identities';
-import { getClientIp } from '@/lib/clientIp';
+import { getClientIp } from '@/server/auth/clientIp';
 import {
   getPasskeyRpConfig,
   makeAuthenticationOptions,
   makeRegistrationOptions,
   readWebAuthnChallenge,
   verifyPasskeyRegistration,
-} from '@/lib/passkeys';
+} from '@/server/auth/passkeys';
 import { protectedProcedure, publicProcedure, router } from '@/server/trpc';
 
 const registrationResponse = z.custom<RegistrationResponseJSON>(

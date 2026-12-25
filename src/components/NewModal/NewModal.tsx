@@ -14,21 +14,19 @@ import s from './NewModal.module.scss';
 type NewModalProps = {
   heading: ReactNode;
   onClose: () => void;
-  onBackdropClose?: () => void;
   footerLeft?: ReactNode;
   footerActions: ReactNode;
   toolbar?: ReactNode;
   children: ReactNode;
-  onColorChange?: (color: string | null) => void;
-  onPatternChange?: (pattern: string | null) => void;
-  onTagsChange?: (ids: string[]) => void;
-  isDirty?: boolean;
+  onColorChange: (color: string | null) => void;
+  onPatternChange: (pattern: string | null) => void;
+  onTagsChange: (ids: string[]) => void;
+  isDirty: boolean;
 };
 
 export function NewModal({
   heading,
   onClose,
-  onBackdropClose,
   footerLeft,
   footerActions,
   toolbar,
@@ -46,21 +44,21 @@ export function NewModal({
 
   const handleTagsChange = (ids: string[]) => {
     setTags(ids);
-    onTagsChange?.(ids);
+    onTagsChange(ids);
   };
 
   const handleColorChange = (c: string | null) => {
     setColor(c);
-    onColorChange?.(c);
+    onColorChange(c);
   };
 
   const handlePatternChange = (p: string | null) => {
     setPattern(p);
-    onPatternChange?.(p);
+    onPatternChange(p);
   };
 
   return (
-    <Backdrop onClose={onBackdropClose ?? onClose}>
+    <Backdrop onClose={onClose}>
       <Modal data-color={color || undefined} className={s.modal}>
         <div className={s.header}>
           {heading}
@@ -79,35 +77,31 @@ export function NewModal({
           onColorChange={handleColorChange}
           onPatternChange={handlePatternChange}
         />
-        {onTagsChange && tagStripOpen && <TagStrip value={tags} onChange={handleTagsChange} isDirty={isDirty} />}
+        {tagStripOpen && <TagStrip value={tags} onChange={handleTagsChange} isDirty={isDirty} />}
         <div className={s.footer}>
           <div className={s.footerLeft}>
             {footerLeft}
-            {onColorChange && (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                onClick={() => setStylePickerOpen(!stylePickerOpen)}
-                title="Note style"
-                aria-label="Note style"
-                className={cn(stylePickerOpen && s.activePickerBtn)}
-              >
-                <Palette size={16} />
-              </Button>
-            )}
-            {onTagsChange && (
-              <Button
-                data-testid="tag-toggle-btn"
-                variant="ghost"
-                size="icon-sm"
-                onClick={toggleTagStrip}
-                title="Tags"
-                aria-label="Tags"
-                className={cn(tagStripOpen && s.activePickerBtn)}
-              >
-                <TagIcon size={16} />
-              </Button>
-            )}
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onClick={() => setStylePickerOpen(!stylePickerOpen)}
+              title="Note style"
+              aria-label="Note style"
+              className={cn(stylePickerOpen && s.activePickerBtn)}
+            >
+              <Palette size={16} />
+            </Button>
+            <Button
+              data-testid="tag-toggle-btn"
+              variant="ghost"
+              size="icon-sm"
+              onClick={toggleTagStrip}
+              title="Tags"
+              aria-label="Tags"
+              className={cn(tagStripOpen && s.activePickerBtn)}
+            >
+              <TagIcon size={16} />
+            </Button>
           </div>
           <div className={s.footerRight}>{footerActions}</div>
         </div>

@@ -96,7 +96,9 @@ it('a failed create does not roll back a different in-flight create', async () =
 
 it('metadata is immediate and rolls back without changing the content timestamp', async () => {
   const request = deferred<void>();
-  const hook = renderHook(() => useUpdateTier<Item>('notes', () => request.promise, 'content'), { wrapper });
+  const hook = renderHook(() => useUpdateTier<Item, Pick<Item, 'content'>>('notes', () => request.promise, 'content'), {
+    wrapper,
+  });
   act(() => hook.result.current.mutate({ id: 'one', color: 'red' }));
   await waitFor(() => expect(items()[0].color).toBe('red'));
   expect(items()[0].updatedAt).toBe('yesterday');
@@ -108,7 +110,9 @@ it('archive and restore move immediately between cached views and roll back on f
   const archivedKey = ['notes', 'user', 'archived'];
   qc.setQueryData(archivedKey, { pages: [[]], pageParams: [0] });
   const request = deferred<void>();
-  const hook = renderHook(() => useUpdateTier<Item>('notes', () => request.promise, 'content'), { wrapper });
+  const hook = renderHook(() => useUpdateTier<Item, Pick<Item, 'content'>>('notes', () => request.promise, 'content'), {
+    wrapper,
+  });
   act(() => hook.result.current.mutate({ id: 'one', archived: true }));
   await waitFor(() => expect(items()).toHaveLength(0));
   expect(qc.getQueryData<InfiniteData<Item[]>>(archivedKey)!.pages[0][0].archived).toBe(true);
@@ -145,7 +149,9 @@ it.each([
   ['burnAfterReading', true],
 ])('%s changes immediately and rolls back on failure', async (field, value) => {
   const request = deferred<void>();
-  const hook = renderHook(() => useUpdateTier<Item>('notes', () => request.promise, 'content'), { wrapper });
+  const hook = renderHook(() => useUpdateTier<Item, Pick<Item, 'content'>>('notes', () => request.promise, 'content'), {
+    wrapper,
+  });
   act(() => hook.result.current.mutate({ id: 'one', [field as string]: value }));
   await waitFor(() => expect((items()[0] as unknown as Record<string, unknown>)[field as string]).toEqual(value));
   expect(items()[0].updatedAt).toBe('yesterday');
@@ -164,7 +170,9 @@ it('pinning reorders the list before the response and restores its order on fail
     pageParams: [0],
   });
   const request = deferred<void>();
-  const hook = renderHook(() => useUpdateTier<Item>('notes', () => request.promise, 'content'), { wrapper });
+  const hook = renderHook(() => useUpdateTier<Item, Pick<Item, 'content'>>('notes', () => request.promise, 'content'), {
+    wrapper,
+  });
   act(() => hook.result.current.mutate({ id: 'two', pinned: true }));
   await waitFor(() => expect(items()[0]._id).toBe('two'));
   await act(async () => request.reject(new Error('offline')));

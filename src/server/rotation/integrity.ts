@@ -13,7 +13,7 @@ export type RotationReplacement = RotationManifestItem & {
   verifiedDigest: string | null;
 };
 
-export class RotationIntegrityError extends Error {
+class RotationIntegrityError extends Error {
   constructor(
     readonly code:
       'INVALID_MANIFEST' | 'INCOMPLETE' | 'SOURCE_CHANGED' | 'UNVERIFIED' | 'PAYLOAD_CONFLICT' | 'BYTE_LIMIT',

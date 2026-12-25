@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { eq, inArray } from 'drizzle-orm';
 
 import { RotationPage } from '../pages/RotationPage';
@@ -31,7 +31,7 @@ const control = (action: string, body: unknown = {}) =>
     body: JSON.stringify(body),
   });
 
-async function vaultWithFiles(page: import('@playwright/test').Page, sizes: number[]) {
+async function vaultWithFiles(page: Page, sizes: number[]) {
   const rotationPage = new RotationPage(page);
   const { address, mekBytes } = await rotationPage.signInWithProfile({ navigate: false });
   const userId = await getOrCreateUserId(address);

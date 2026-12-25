@@ -1,3 +1,4 @@
+import { isAttachmentPath } from './categories';
 import type { VaultExportEntryPlan, VaultExportManifestBase } from './exportTypes';
 
 export type VaultExportManifestEntry = { path: string; bytes: number; sha256: string };
@@ -33,7 +34,7 @@ export function vaultExportManifestWithoutDigest(
     totals: {
       plaintextBytes: entries.reduce((total, entry) => total + entry.bytes, 0),
       attachmentBytes: entries
-        .filter((entry) => entry.path.startsWith('attachments/') && entry.path !== 'attachments/index.ndjson')
+        .filter((entry) => isAttachmentPath(entry.path))
         .reduce((total, entry) => total + entry.bytes, 0),
     },
     entries,

@@ -296,7 +296,7 @@ test.describe('edit seal', () => {
 
     // Clear and type new content in the editor
     await page.getByTestId('tiptap-editor').click();
-    await page.keyboard.press('Meta+a');
+    await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.type('Updated seal content');
 
     const patchPromise = page.waitForResponse(trpcMutationOf('seals.'));

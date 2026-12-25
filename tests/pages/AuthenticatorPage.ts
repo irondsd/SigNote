@@ -9,7 +9,7 @@ import { injectSession } from '../utils/injectSession';
 import { trpcMutationOf } from '../utils/trpc';
 
 export class AuthenticatorPage extends BasePage {
-  protected defaultUrl = '/auth';
+  protected override defaultUrl = '/auth';
   static readonly PASSPHRASE = 'correct-horse-battery-staple-42';
 
   constructor(page: Page) {
@@ -17,9 +17,9 @@ export class AuthenticatorPage extends BasePage {
   }
 
   /** Fresh account with an encryption profile, signed in via cookie injection. */
-  async signInDirectly(): Promise<{ address: Address; mekBytes: Uint8Array }>;
-  async signInDirectly(address: Address): Promise<{ address: Address }>;
-  async signInDirectly(address?: Address): Promise<unknown> {
+  override async signInDirectly(): Promise<{ address: Address; mekBytes: Uint8Array }>;
+  override async signInDirectly(address: Address): Promise<{ address: Address }>;
+  override async signInDirectly(address?: Address): Promise<unknown> {
     if (address) {
       await injectSession(this.page, await createTestSession(address));
       await this.goto();

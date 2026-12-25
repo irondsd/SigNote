@@ -18,6 +18,9 @@ import {
 import { v7 as uuidv7 } from 'uuid';
 
 import type { NoteColor, NotePattern } from '@/config/noteStyles';
+import type { VaultCategory } from '@/lib/vaultBackup/categories';
+import type { VaultImportItemPayload } from '@/lib/vaultBackup/importTypes';
+import type { VaultExportManifest } from '@/lib/vaultBackup/manifest';
 import type { EncryptedPayload, KdfParams } from '@/types/crypto';
 
 /**
@@ -787,10 +790,9 @@ export const encryptionRotations = pgTable(
 // ---------------------------------------------------------------------------
 // Portable vault exports
 
-export type VaultExportCategory = 'notes' | 'secrets' | 'seals' | 'authenticators';
-export type VaultExportSelection = Record<VaultExportCategory, boolean>;
+export type VaultExportSelection = Record<VaultCategory, boolean>;
 export type VaultExportStatus = 'active' | 'completed' | 'cancelled';
-export type VaultExportCounts = Record<VaultExportCategory, number> & { attachments: number };
+export type VaultExportCounts = Record<VaultCategory, number> & { attachments: number };
 
 /** A short-lived snapshot fence. It stores no archive password and no archive
  * bytes; the browser produces the encrypted file directly. */
@@ -869,7 +871,7 @@ export const vaultImports = pgTable(
     generation: integer('generation').notNull(),
     phase: text('phase').$type<VaultImportPhase>().notNull().default('review'),
     manifestDigest: text('manifest_digest').notNull(),
-    manifest: jsonb('manifest').$type<Record<string, unknown>>().notNull(),
+    manifest: jsonb('manifest').$type<VaultExportManifest>().notNull(),
     profile: jsonb('profile').$type<PendingEncryptionMaterial>(),
     tagPolicy: text('tag_policy').$type<VaultImportTagPolicy>(),
     mode: text('mode').$type<VaultImportMode>().notNull().default('fresh'),
@@ -908,7 +910,7 @@ export const vaultImportItems = pgTable(
       .references(() => vaultImports.id, { onDelete: 'cascade' }),
     kind: text('kind').$type<VaultImportItemKind>().notNull(),
     resourceId: text('resource_id').notNull(),
-    payload: jsonb('payload').$type<Record<string, unknown>>(),
+    payload: jsonb('payload').$type<VaultImportItemPayload>(),
     sourceDigest: text('source_digest').notNull(),
     bytes: bigint('bytes', { mode: 'number' }).notNull(),
     ordinal: integer('ordinal').notNull(),

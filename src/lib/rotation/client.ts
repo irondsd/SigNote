@@ -36,7 +36,7 @@ import { getSessionClientHeaders } from '@/lib/sessionClient';
  * numbers win — `status` and `begin` both return them — but a client needs a
  * budget before it has spoken to the server at all.
  */
-export const ROTATION_TRANSPORT_BUDGET = {
+const ROTATION_TRANSPORT_BUDGET = {
   maxRequestBytes: 3_000_000,
   maxResponseBytes: 3_000_000,
 };

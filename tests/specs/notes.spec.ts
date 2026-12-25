@@ -246,7 +246,7 @@ test.describe('edit note', () => {
     await clickModalButton(page, 'edit-btn');
 
     await page.getByTestId('tiptap-editor').click();
-    await page.keyboard.press('Meta+a');
+    await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.type('New content');
 
     const patchPromise = page.waitForResponse(trpcMutationOf('notes.'));
@@ -302,7 +302,7 @@ test.describe('edit note', () => {
     // Change title and content
     await page.getByTestId('note-title-input').fill('Changed Title');
     await page.getByTestId('tiptap-editor').click();
-    await page.keyboard.press('Meta+a');
+    await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.type('Changed content');
 
     // Click Cancel — no PATCH request should fire

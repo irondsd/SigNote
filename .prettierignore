@@ -1,0 +1,5 @@
+# .gitignore is honoured automatically; this only lists tracked files that must
+# keep the exact bytes they were generated or captured with.
+bun.lock
+patches/
+tests/fixtures/vault-archives/

@@ -1,5 +1,5 @@
 import { InlineSvg } from '@irondsd/inline-svg';
-import { FC } from 'react';
+import { type FC } from 'react';
 
 export const EthereumIcon: FC<{ className?: string }> = ({ className }) => (
   <InlineSvg className={className} src="/icons/ethereum.svg" />

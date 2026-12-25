@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { makeAccount } from '../utils/makeAccount';
 import { NotesPage } from '../pages/NotesPage';
 import { SecretsPage } from '../pages/SecretsPage';
@@ -19,7 +19,7 @@ const pngBuffer = fs.readFileSync(pngPath);
 
 test.describe.configure({ mode: 'parallel' });
 
-async function uploadFile(page: import('@playwright/test').Page, buffer: Buffer, name: string, mimeType: string) {
+async function uploadFile(page: Page, buffer: Buffer, name: string, mimeType: string) {
   return page.request.post('/api/files', {
     multipart: { file: { name, mimeType, buffer } },
   });
@@ -176,7 +176,7 @@ test.describe('auth and isolation', () => {
 
 // ─── Encrypted file uploads ───────────────────────────────────────────────
 
-async function waitForFileUpload(page: import('@playwright/test').Page) {
+async function waitForFileUpload(page: Page) {
   const res = await page.waitForResponse(
     (r) => r.url().includes('/api/files') && r.request().method() === 'POST' && r.status() === 201,
   );
@@ -192,7 +192,7 @@ async function assertFileEncrypted(fileId: string) {
   return rows[0];
 }
 
-async function openNewSecret(page: import('@playwright/test').Page) {
+async function openNewSecret(page: Page) {
   const secretsPage = new SecretsPage(page);
   await secretsPage.signInDirectly();
   await secretsPage.unlock();
@@ -201,7 +201,7 @@ async function openNewSecret(page: import('@playwright/test').Page) {
   await page.getByTestId('note-title-input').fill(`Secret ${Date.now()}`);
 }
 
-async function openNewSeal(page: import('@playwright/test').Page) {
+async function openNewSeal(page: Page) {
   const sealsPage = new SealsPage(page);
   await sealsPage.signInDirectly();
   await sealsPage.unlock();
@@ -210,14 +210,14 @@ async function openNewSeal(page: import('@playwright/test').Page) {
   await page.getByTestId('note-title-input').fill(`Seal ${Date.now()}`);
 }
 
-async function openFormatToolbar(page: import('@playwright/test').Page) {
+async function openFormatToolbar(page: Page) {
   await settleModal(page);
   await page.getByRole('button', { name: 'Formatting options' }).click();
   await expect(page.getByRole('button', { name: 'Attach file' })).toBeVisible();
   await settleModal(page);
 }
 
-async function uploadViaDropZone(page: import('@playwright/test').Page, filePath: string) {
+async function uploadViaDropZone(page: Page, filePath: string) {
   await openFormatToolbar(page);
   await page.getByRole('button', { name: 'Attach file' }).click();
   const fileInput = page.locator('input[type="file"]');
@@ -227,7 +227,7 @@ async function uploadViaDropZone(page: import('@playwright/test').Page, filePath
   return uploadPromise;
 }
 
-async function uploadViaDrop(page: import('@playwright/test').Page, filePath: string) {
+async function uploadViaDrop(page: Page, filePath: string) {
   const editor = page.getByTestId('tiptap-editor');
   await editor.click();
 

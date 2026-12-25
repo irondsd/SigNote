@@ -3,9 +3,15 @@
 import { signIn } from 'next-auth/react';
 import { toast } from 'sonner';
 import posthog from '@/lib/analytics';
-import { useSiweSign } from '@/hooks/useSiweSign';
+import { useSiweSign, type SiweStep } from '@/hooks/useSiweSign';
 import { EthereumIcon } from '../icons/SignInIcons';
 import { SignInMethodButton } from '@/components/SignInMethodButton/SignInMethodButton';
+
+const LABELS: Record<SiweStep, string> = {
+  idle: 'Continue with Ethereum',
+  connecting: 'Connecting wallet…',
+  signing: 'Sign in your wallet…',
+};
 
 export function SiweSignInButton({
   client = 'web',
@@ -36,13 +42,6 @@ export function SiweSignInButton({
     }
   };
 
-  const label =
-    step === 'connecting'
-      ? 'Connecting wallet…'
-      : step === 'signing'
-        ? 'Sign in your wallet…'
-        : 'Continue with Ethereum';
-
   return (
     <>
       {wallet}
@@ -54,7 +53,7 @@ export function SiweSignInButton({
         icon={<EthereumIcon />}
         isLastUsed={isLastUsed}
       >
-        {label}
+        {LABELS[step]}
       </SignInMethodButton>
     </>
   );

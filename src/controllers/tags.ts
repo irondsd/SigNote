@@ -3,7 +3,7 @@ import { and, asc, count, getTableColumns, eq, gt, inArray, isNull, or, sql } fr
 
 import { autoTagColor, TAG_COLORS, type TagColor } from '@/config/noteStyles';
 import { getDb } from '@/db/client';
-import { withVaultRead, withVaultWrite } from '@/db/encryptionState';
+import { VaultConflictError, withVaultRead, withVaultWrite } from '@/db/encryptionState';
 import { noteTags, notes, sealNoteTags, sealNotes, secretNoteTags, secretNotes, tags } from '@/db/schema';
 
 export type TagRow = {
@@ -46,7 +46,7 @@ export function isDuplicateKeyError(err: unknown): boolean {
   return false;
 }
 
-export function isValidTagColor(color: unknown): color is TagColor {
+function isValidTagColor(color: unknown): color is TagColor {
   return typeof color === 'string' && (TAG_COLORS as readonly string[]).includes(color);
 }
 
@@ -94,36 +94,34 @@ export const listTagsWithCounts = async (userId: string) =>
     return { tags: rows.map(mapTag), counts };
   });
 
-// Bump lastUsedAt for the given tags so they float to the top of the picker.
-// Fire-and-forget at call sites; never throws.
-export async function touchTags(userId: string, ids: string[]): Promise<void>;
-export async function touchTags(ids: string[]): Promise<void>;
-export async function touchTags(userOrIds: string | string[], maybeIds?: string[]): Promise<void> {
-  const userId = typeof userOrIds === 'string' ? userOrIds : null;
-  const ids = typeof userOrIds === 'string' ? (maybeIds ?? []) : userOrIds;
+/**
+ * Bump `lastUsedAt` so these tags float to the top of the picker. Usage
+ * tracking is best-effort: a failure here must not fail the note save it
+ * accompanies. Fencing conflicts are security state, though, and do escape.
+ */
+export async function touchTags(userId: string, ids: string[]): Promise<void> {
   if (ids.length === 0) return;
-  const write = async () => {
+  await withVaultWrite(userId, async () => {
     try {
       await getDb().update(tags).set({ lastUsedAt: new Date() }).where(inArray(tags.id, ids));
     } catch (err) {
-      // Usage tracking is best-effort; a failure here must not fail the note
-      // save. Fencing conflicts are security state, though, and must escape.
-      if (err instanceof Error && err.name === 'VaultConflictError') throw err;
+      if (err instanceof VaultConflictError) throw err;
     }
-  };
-  if (userId) await withVaultWrite(userId, write);
-  else await write();
+  });
 }
 
-export const getTagById = async (id: string, userId?: string): Promise<TagRow | null> => {
+/**
+ * Deliberately not scoped to an owner, so a caller can tell a foreign tag (403)
+ * from a missing one (404). Check `userId` on the result before using it.
+ */
+export async function getTagById(id: string): Promise<TagRow | null> {
   const read = async () => {
-    const rows = await getDb().select().from(tags).where(eq(tags.id, id)).limit(1);
-    return rows[0] ? mapTag(rows[0]) : null;
+    const [row] = await getDb().select().from(tags).where(eq(tags.id, id)).limit(1);
+    return row ? mapTag(row) : null;
   };
-  if (userId) return withVaultRead(userId, read);
-  const row = await read();
-  return row ? withVaultRead(row.userId, read) : null;
-};
+  const tag = await read();
+  return tag ? withVaultRead(tag.userId, read) : null;
+}
 
 // Subset of `ids` owned by the user. Used to sanitize a note's incoming tag
 // list so a note can never reference a foreign or deleted tag.
@@ -141,34 +139,32 @@ export async function getOwnedTagIds(userId: string, ids: string[]): Promise<str
   });
 }
 
+const findTagByName = async (userId: string, name: string): Promise<TagRow | null> => {
+  const [row] = await getDb()
+    .select()
+    .from(tags)
+    .where(and(eq(tags.userId, userId), eq(tags.name, name)))
+    .limit(1);
+  return row ? mapTag(row) : null;
+};
+
 // Create a tag, or return the existing one if the name is already taken (the
 // picker's "create" path is idempotent). Color defaults to the auto-assigned
 // hue when not supplied.
 export async function createTag(userId: string, rawName: string, color?: string | null): Promise<TagRow> {
   return withVaultWrite(userId, async () => {
-    const db = getDb();
     const name = normalizeTagName(rawName);
-    const existing = await db
-      .select()
-      .from(tags)
-      .where(and(eq(tags.userId, userId), eq(tags.name, name)))
-      .limit(1);
-    if (existing[0]) return mapTag(existing[0]);
+    const existing = await findTagByName(userId, name);
+    if (existing) return existing;
 
     const resolvedColor = isValidTagColor(color) ? color : autoTagColor(name);
     try {
-      const inserted = await db.insert(tags).values({ userId, name, color: resolvedColor }).returning();
-      return mapTag(inserted[0]);
+      const [inserted] = await getDb().insert(tags).values({ userId, name, color: resolvedColor }).returning();
+      return mapTag(inserted);
     } catch (err) {
       // Lost the race against a concurrent create of the same name — return the winner.
-      if (isDuplicateKeyError(err)) {
-        const winner = await db
-          .select()
-          .from(tags)
-          .where(and(eq(tags.userId, userId), eq(tags.name, name)))
-          .limit(1);
-        if (winner[0]) return mapTag(winner[0]);
-      }
+      const winner = isDuplicateKeyError(err) ? await findTagByName(userId, name) : null;
+      if (winner) return winner;
       throw err;
     }
   });
@@ -178,44 +174,34 @@ export async function createTag(userId: string, rawName: string, color?: string 
 // pre-checked for uniqueness by the caller; a concurrent rename can still lose
 // the race and throw a duplicate-key error (see isDuplicateKeyError).
 export async function updateTag(
+  userId: string,
   id: string,
   patch: { name?: string; color?: TagColor },
-  userId?: string,
 ): Promise<TagRow | null> {
-  const existing = userId ? null : await getTagById(id);
-  const owner = userId ?? existing?.userId;
-  if (!owner) return null;
-  return withVaultWrite(owner, async () => {
-    const rows = await getDb()
+  return withVaultWrite(userId, async () => {
+    const [row] = await getDb()
       .update(tags)
       .set({ ...patch, updatedAt: new Date() })
-      .where(and(eq(tags.id, id), eq(tags.userId, owner)))
+      .where(and(eq(tags.id, id), eq(tags.userId, userId)))
       .returning();
-    return rows[0] ? mapTag(rows[0]) : null;
+    return row ? mapTag(row) : null;
   });
 }
 
-// Delete the tag; the join tables' ON DELETE CASCADE detaches it from every
-// note/secret/seal that referenced it.
-export async function deleteTagAndDetach(id: string, userId?: string): Promise<void> {
-  const existing = userId ? null : await getTagById(id);
-  const owner = userId ?? existing?.userId;
-  if (!owner) return;
-  await withVaultWrite(owner, async () => {
+// The join tables' ON DELETE CASCADE detaches the tag from every note, secret
+// and seal that carried it.
+export async function deleteTag(userId: string, id: string): Promise<void> {
+  await withVaultWrite(userId, async () => {
     await getDb()
       .delete(tags)
-      .where(and(eq(tags.id, id), eq(tags.userId, owner)));
+      .where(and(eq(tags.id, id), eq(tags.userId, userId)));
   });
 }
 
 // Whether another tag (besides `excludeId`) already uses this name for the user.
 export async function tagNameTaken(userId: string, name: string, excludeId: string): Promise<boolean> {
   return withVaultRead(userId, async () => {
-    const rows = await getDb()
-      .select({ id: tags.id })
-      .from(tags)
-      .where(and(eq(tags.userId, userId), eq(tags.name, normalizeTagName(name))))
-      .limit(1);
-    return rows[0] !== undefined && rows[0].id !== excludeId;
+    const holder = await findTagByName(userId, normalizeTagName(name));
+    return holder !== null && holder._id !== excludeId;
   });
 }

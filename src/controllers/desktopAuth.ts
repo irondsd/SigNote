@@ -4,9 +4,9 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { getDb } from '@/db/client';
 import { desktopAuthAttempts, type AuthProvider } from '@/db/schema';
 
-export const DESKTOP_ATTEMPT_TTL_MS = 5 * 60 * 1000;
-export const DESKTOP_AUTH_CODE_TTL_MS = 60 * 1000;
-export const DESKTOP_ATTEMPT_RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
+const DESKTOP_ATTEMPT_TTL_MS = 5 * 60 * 1000;
+const DESKTOP_AUTH_CODE_TTL_MS = 60 * 1000;
+const DESKTOP_ATTEMPT_RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
 export const DESKTOP_ATTEMPT_RATE_LIMIT_MAX = 10;
 export const DESKTOP_EXCHANGE_ATTEMPT_MAX = 5;
 

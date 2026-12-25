@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 
-import { createFileAttachment, ALLOWED_MIME_TYPES, MAX_ENCRYPTED_FILE_SIZE, MAX_FILE_SIZE } from '@/controllers/files';
-import { withSession } from '@/lib/routeAuth';
+import { ALLOWED_MIME_TYPES, MAX_ENCRYPTED_FILE_SIZE, MAX_FILE_SIZE } from '@/config/fileConstants';
+import { createFileAttachment } from '@/controllers/files';
+import { withSession } from '@/server/auth/routeAuth';
 
 export const runtime = 'nodejs';
 
@@ -45,7 +46,7 @@ export const POST = withSession(async (req, { userId }) => {
 
     return NextResponse.json(
       {
-        fileId: doc._id.toString(),
+        fileId: doc._id,
         filename: doc.filename,
         size: doc.size,
         mimeType: doc.mimeType,

@@ -1,11 +1,11 @@
 import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
-import { linkFilesToNote, resolveFileKeyBinding, type NoteTier } from '@/controllers/files';
-import { createSeal } from '@/controllers/seals';
+import { linkFilesToNote, resolveFileKeyBinding } from '@/controllers/files';
+import { sealTier } from '@/db/tiers';
 import { isDuplicateKeyError } from '@/controllers/tags';
 import type { Db } from '@/db/client';
-import { fileAttachments, notes, sealNotes, secretNotes, type FileKeyScope } from '@/db/schema';
+import { fileAttachments, notes, sealNotes, secretNotes, type FileKeyScope, type NoteTier } from '@/db/schema';
 import { resetTestDb, setupTestDb, teardownTestDb } from '@/test/db';
 
 let db: Db;
@@ -156,7 +156,12 @@ describe('createSeal with a client-minted id', () => {
   it('stores the Seal under the given id, body and key in one write', async () => {
     const id = uuidv7();
 
-    const seal = await createSeal(userId, 'minted', wrapper, wrapper, undefined, undefined, undefined, id);
+    const seal = await sealTier.create(userId, {
+      title: 'minted',
+      encryptedBody: wrapper,
+      wrappedNoteKey: wrapper,
+      id,
+    });
 
     expect(seal._id).toBe(id);
     const [row] = await db.select().from(sealNotes).where(eq(sealNotes.id, id));
@@ -165,15 +170,17 @@ describe('createSeal with a client-minted id', () => {
 
   it('raises a duplicate-key error when the id is taken', async () => {
     const id = uuidv7();
-    await createSeal(userId, 'first', null, null, undefined, undefined, undefined, id);
+    await sealTier.create(userId, { title: 'first', encryptedBody: null, wrappedNoteKey: null, id });
 
-    const error = await createSeal(userId, 'second', null, null, undefined, undefined, undefined, id).catch((e) => e);
+    const error = await sealTier
+      .create(userId, { title: 'second', encryptedBody: null, wrappedNoteKey: null, id })
+      .catch((e) => e);
 
     expect(isDuplicateKeyError(error)).toBe(true);
   });
 
   it('still assigns an id when none is given', async () => {
-    const seal = await createSeal(userId, 'server');
+    const seal = await sealTier.create(userId, { title: 'server', encryptedBody: null, wrappedNoteKey: null });
 
     expect(seal._id).toEqual(expect.any(String));
   });

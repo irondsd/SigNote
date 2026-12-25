@@ -22,9 +22,9 @@ function resolveOrigin() {
   return raw.startsWith('http://') || raw.startsWith('https://') ? raw : `https://${raw}`;
 }
 
-export const origin = resolveOrigin();
+const origin = resolveOrigin();
 
-export const absoluteUrl = (path: string) => new URL(path, origin).toString();
+const absoluteUrl = (path: string) => new URL(path, origin).toString();
 
 export const brand = {
   name: 'SigNote',

@@ -7,23 +7,7 @@ import { notes, sealNotes } from '@/db/schema';
 import { shouldRecordVersion } from '@/db/tier';
 import { resetTestDb, setupTestDb, teardownTestDb } from '@/test/db';
 import { type EncryptedPayload } from '@/types/crypto';
-import {
-  createNote,
-  deleteNoteVersion,
-  getNoteById,
-  getNotesByUserId,
-  getNoteVersions,
-  restoreNoteVersion,
-  updateNote,
-} from '@/controllers/notes';
-import {
-  createSecret,
-  deleteSecretVersion,
-  getSecretVersions,
-  restoreSecretVersion,
-  updateSecret,
-} from '@/controllers/secrets';
-import { createSeal, deleteSealVersion, getSealVersions, restoreSealVersion, updateSeal } from '@/controllers/seals';
+import { noteTier, sealTier, secretTier } from '@/db/tiers';
 
 let db: Db;
 
@@ -45,9 +29,11 @@ const pay = (c: string): EncryptedPayload => ({ alg: 'A256GCM', iv: `iv-${c}`, c
 type NoteVersion = { _id: string; title: string; content: string; createdAt: Date };
 type EncVersion = { _id: string; title: string; encryptedBody: EncryptedPayload | null; createdAt: Date };
 
-const noteHistory = async (id: string) => (await getNoteVersions(userId, id))!.versions as unknown as NoteVersion[];
-const secretHistory = async (id: string) => (await getSecretVersions(userId, id))!.versions as unknown as EncVersion[];
-const sealHistory = async (id: string) => (await getSealVersions(userId, id))!.versions as unknown as EncVersion[];
+const noteHistory = async (id: string) =>
+  (await noteTier.getVersions(userId, id))!.versions as unknown as NoteVersion[];
+const secretHistory = async (id: string) =>
+  (await secretTier.getVersions(userId, id))!.versions as unknown as EncVersion[];
+const sealHistory = async (id: string) => (await sealTier.getVersions(userId, id))!.versions as unknown as EncVersion[];
 
 // Push the head's last save back beyond the compression window, as if its
 // content had stood that long, so the next edit is guaranteed to record it.
@@ -83,15 +69,15 @@ describe('shouldRecordVersion', () => {
 
 describe('note versioning', () => {
   it('records a pre-edit snapshot on the first edit and advances the head', async () => {
-    const note = await createNote(userId, 'v0', 'body0');
+    const note = await noteTier.create(userId, { title: 'v0', content: 'body0' });
     const id = note._id.toString();
 
-    const updated = await updateNote(userId, id, 'v1', 'body1');
+    const updated = await noteTier.update(userId, id, { title: 'v1', content: 'body1' });
 
     expect(updated?.title).toBe('v1');
     expect(updated?.content).toBe('body1');
     // Write responses never ship history.
-    expect(updated?.versions).toBeUndefined();
+    expect(updated).not.toHaveProperty('versions');
 
     const versions = await noteHistory(id);
     expect(versions).toHaveLength(1);
@@ -100,23 +86,23 @@ describe('note versioning', () => {
   });
 
   it('treats an identical edit as a no-op (no version, no updatedAt bump)', async () => {
-    const note = await createNote(userId, 'same', 'body');
+    const note = await noteTier.create(userId, { title: 'same', content: 'body' });
     const id = note._id.toString();
     const before = note.updatedAt.getTime();
 
-    const updated = await updateNote(userId, id, 'same', 'body');
+    const updated = await noteTier.update(userId, id, { title: 'same', content: 'body' });
 
     expect(updated?.updatedAt.getTime()).toBe(before);
-    expect(updated?.versions).toBeUndefined();
+    expect(updated).not.toHaveProperty('versions');
     expect(await noteHistory(id)).toHaveLength(0);
   });
 
   it('collapses edits inside the compression window into one version', async () => {
-    const note = await createNote(userId, 'v0', 'body0');
+    const note = await noteTier.create(userId, { title: 'v0', content: 'body0' });
     const id = note._id.toString();
 
-    await updateNote(userId, id, 'v1', 'body1'); // pushes snapshot of v0
-    const second = await updateNote(userId, id, 'v2', 'body2'); // within window → suppressed
+    await noteTier.update(userId, id, { title: 'v1', content: 'body1' }); // pushes snapshot of v0
+    const second = await noteTier.update(userId, id, { title: 'v2', content: 'body2' }); // within window → suppressed
 
     expect(second?.title).toBe('v2');
     const versions = await noteHistory(id);
@@ -125,12 +111,12 @@ describe('note versioning', () => {
   });
 
   it('records a new version once the window has elapsed', async () => {
-    const note = await createNote(userId, 'v0', 'body0');
+    const note = await noteTier.create(userId, { title: 'v0', content: 'body0' });
     const id = note._id.toString();
 
-    await updateNote(userId, id, 'v1', 'body1'); // snapshot of v0
+    await noteTier.update(userId, id, { title: 'v1', content: 'body1' }); // snapshot of v0
     await ageHead(id);
-    await updateNote(userId, id, 'v2', 'body2'); // window elapsed → snapshot of v1
+    await noteTier.update(userId, id, { title: 'v2', content: 'body2' }); // window elapsed → snapshot of v1
 
     const versions = await noteHistory(id);
     expect(versions).toHaveLength(2);
@@ -139,24 +125,24 @@ describe('note versioning', () => {
   });
 
   it("keeps a burst's final state once it has stood, however soon after the last version it was saved", async () => {
-    const note = await createNote(userId, 'v0', 'body0');
+    const note = await noteTier.create(userId, { title: 'v0', content: 'body0' });
     const id = note._id.toString();
 
-    await updateNote(userId, id, 'v1', 'body1'); // first snapshot: body0
-    await updateNote(userId, id, 'v2', 'body2'); // burst → body1 suppressed
+    await noteTier.update(userId, id, { title: 'v1', content: 'body1' }); // first snapshot: body0
+    await noteTier.update(userId, id, { title: 'v2', content: 'body2' }); // burst → body1 suppressed
     await ageHead(id); // body2 stands; its save is still seconds after body0's version
-    await updateNote(userId, id, 'v3', 'body3'); // → snapshot of body2
+    await noteTier.update(userId, id, { title: 'v3', content: 'body3' }); // → snapshot of body2
 
     const versions = await noteHistory(id);
     expect(versions.map((v) => v.content)).toEqual(['body0', 'body2']);
   });
 
   it('caps history at MAX_VERSIONS, dropping the oldest', async () => {
-    const note = await createNote(userId, 't0', 'c0');
+    const note = await noteTier.create(userId, { title: 't0', content: 'c0' });
     const id = note._id.toString();
 
     for (let i = 1; i <= MAX_VERSIONS + 5; i++) {
-      await updateNote(userId, id, `t${i}`, `c${i}`);
+      await noteTier.update(userId, id, { title: `t${i}`, content: `c${i}` });
       await ageHead(id);
     }
 
@@ -169,18 +155,18 @@ describe('note versioning', () => {
   });
 
   it('restores a version: head matches, pre-restore head snapshotted, version retained', async () => {
-    const note = await createNote(userId, 'v0', 'body0');
+    const note = await noteTier.create(userId, { title: 'v0', content: 'body0' });
     const id = note._id.toString();
-    await updateNote(userId, id, 'v1', 'body1');
+    await noteTier.update(userId, id, { title: 'v1', content: 'body1' });
     await ageHead(id);
-    await updateNote(userId, id, 'v2', 'body2'); // versions: [body0, body1], head = v2
+    await noteTier.update(userId, id, { title: 'v2', content: 'body2' }); // versions: [body0, body1], head = v2
 
     const target = (await noteHistory(id))[0]; // body0
-    const restored = await restoreNoteVersion(userId, id, target._id.toString());
+    const restored = await noteTier.restoreVersion(userId, id, target._id.toString());
 
     expect(restored?.title).toBe('v0');
     expect(restored?.content).toBe('body0');
-    expect(restored?.versions).toBeUndefined();
+    expect(restored).not.toHaveProperty('versions');
 
     const versions = await noteHistory(id);
     // pre-restore head (v2) is appended as a new version
@@ -190,27 +176,27 @@ describe('note versioning', () => {
   });
 
   it('returns null restoring an unknown version id', async () => {
-    const note = await createNote(userId, 'v0', 'body0');
-    expect(await restoreNoteVersion(userId, note._id.toString(), uuidv7())).toBeNull();
+    const note = await noteTier.create(userId, { title: 'v0', content: 'body0' });
+    expect(await noteTier.restoreVersion(userId, note._id.toString(), uuidv7())).toBeNull();
   });
 
   it('returns null restoring a malformed version id', async () => {
-    const note = await createNote(userId, 'v0', 'body0');
-    expect(await restoreNoteVersion(userId, note._id.toString(), 'not-a-real-id')).toBeNull();
+    const note = await noteTier.create(userId, { title: 'v0', content: 'body0' });
+    expect(await noteTier.restoreVersion(userId, note._id.toString(), 'not-a-real-id')).toBeNull();
   });
 
   it('returns null restoring on a missing note', async () => {
-    expect(await restoreNoteVersion(userId, uuidv7(), uuidv7())).toBeNull();
+    expect(await noteTier.restoreVersion(userId, uuidv7(), uuidv7())).toBeNull();
   });
 
   it('stamps the snapshot with when its content was saved, not when the edit displaced it', async () => {
-    const note = await createNote(userId, 'v0', 'body0');
+    const note = await noteTier.create(userId, { title: 'v0', content: 'body0' });
     const id = note._id.toString();
     // Pretend the head was last saved an hour ago.
     const savedAt = new Date(Date.now() - 3600_000);
     await db.update(notes).set({ updatedAt: savedAt }).where(eq(notes.id, id));
 
-    await updateNote(userId, id, 'v1', 'body1');
+    await noteTier.update(userId, id, { title: 'v1', content: 'body1' });
 
     const versions = await noteHistory(id);
     expect(versions).toHaveLength(1);
@@ -218,14 +204,14 @@ describe('note versioning', () => {
   });
 
   it('restore stamps the pre-restore snapshot with its save time, not restore time', async () => {
-    const note = await createNote(userId, 'v0', 'body0');
+    const note = await noteTier.create(userId, { title: 'v0', content: 'body0' });
     const id = note._id.toString();
-    await updateNote(userId, id, 'v1', 'body1');
+    await noteTier.update(userId, id, { title: 'v1', content: 'body1' });
     const savedAt = new Date(Date.now() - 3600_000);
     await db.update(notes).set({ updatedAt: savedAt }).where(eq(notes.id, id));
 
     const target = (await noteHistory(id))[0];
-    const restored = await restoreNoteVersion(userId, id, target._id.toString());
+    const restored = await noteTier.restoreVersion(userId, id, target._id.toString());
 
     // The head itself moves to "now"…
     expect(restored!.updatedAt.getTime()).toBeGreaterThan(savedAt.getTime());
@@ -236,17 +222,17 @@ describe('note versioning', () => {
   });
 
   it('deletes a single version row, leaving the head and other versions intact', async () => {
-    const note = await createNote(userId, 'v0', 'body0');
+    const note = await noteTier.create(userId, { title: 'v0', content: 'body0' });
     const id = note._id.toString();
-    await updateNote(userId, id, 'v1', 'body1');
+    await noteTier.update(userId, id, { title: 'v1', content: 'body1' });
     await ageHead(id);
-    await updateNote(userId, id, 'v2', 'body2'); // versions: [body0, body1], head = v2
+    await noteTier.update(userId, id, { title: 'v2', content: 'body2' }); // versions: [body0, body1], head = v2
 
     const target = (await noteHistory(id))[0]; // body0
-    const updated = await deleteNoteVersion(userId, id, target._id.toString());
+    const updated = await noteTier.deleteVersion(userId, id, target._id.toString());
 
     expect(updated?.title).toBe('v2');
-    expect(updated?.versions).toBeUndefined();
+    expect(updated).not.toHaveProperty('versions');
 
     const versions = await noteHistory(id);
     expect(versions).toHaveLength(1);
@@ -254,30 +240,30 @@ describe('note versioning', () => {
   });
 
   it('delete is idempotent: pulling a missing version id still resolves to the head', async () => {
-    const note = await createNote(userId, 'v0', 'body0');
+    const note = await noteTier.create(userId, { title: 'v0', content: 'body0' });
     const id = note._id.toString();
-    await updateNote(userId, id, 'v1', 'body1');
+    await noteTier.update(userId, id, { title: 'v1', content: 'body1' });
 
-    const updated = await deleteNoteVersion(userId, id, uuidv7());
+    const updated = await noteTier.deleteVersion(userId, id, uuidv7());
 
     expect(updated?.title).toBe('v1');
     expect(await noteHistory(id)).toHaveLength(1);
   });
 
   it('delete returns null for a missing note', async () => {
-    expect(await deleteNoteVersion(userId, uuidv7(), uuidv7())).toBeNull();
+    expect(await noteTier.deleteVersion(userId, uuidv7(), uuidv7())).toBeNull();
   });
 
   it('strips versions from list and head reads; exposes them via getNoteVersions', async () => {
-    const note = await createNote(userId, 'v0', 'body0');
+    const note = await noteTier.create(userId, { title: 'v0', content: 'body0' });
     const id = note._id.toString();
-    await updateNote(userId, id, 'v1', 'body1');
+    await noteTier.update(userId, id, { title: 'v1', content: 'body1' });
 
-    const list = await getNotesByUserId(userId);
-    expect(list[0].versions).toBeUndefined();
+    const list = await noteTier.list(userId);
+    expect(list[0]).not.toHaveProperty('versions');
 
-    const single = await getNoteById(userId, id);
-    expect(single?.versions).toBeUndefined();
+    const single = await noteTier.getById(userId, id);
+    expect(single).not.toHaveProperty('versions');
 
     expect(await noteHistory(id)).toHaveLength(1);
   });
@@ -285,14 +271,14 @@ describe('note versioning', () => {
 
 describe('secret versioning', () => {
   it('records a snapshot of the prior encrypted body', async () => {
-    const secret = await createSecret(userId, 's0', pay('c0'));
+    const secret = await secretTier.create(userId, { title: 's0', encryptedBody: pay('c0') });
     const id = secret._id.toString();
 
-    const updated = await updateSecret(userId, id, 's1', pay('c1'));
+    const updated = await secretTier.update(userId, id, { title: 's1', encryptedBody: pay('c1') });
 
     expect(updated?.title).toBe('s1');
     expect(updated?.encryptedBody?.ciphertext).toBe('c1');
-    expect(updated?.versions).toBeUndefined();
+    expect(updated).not.toHaveProperty('versions');
 
     const versions = await secretHistory(id);
     expect(versions).toHaveLength(1);
@@ -301,36 +287,36 @@ describe('secret versioning', () => {
   });
 
   it('no-ops on identical title + ciphertext', async () => {
-    const secret = await createSecret(userId, 's', pay('c'));
+    const secret = await secretTier.create(userId, { title: 's', encryptedBody: pay('c') });
     const id = secret._id.toString();
-    const updated = await updateSecret(userId, id, 's', pay('c'));
-    expect(updated?.versions).toBeUndefined();
+    const updated = await secretTier.update(userId, id, { title: 's', encryptedBody: pay('c') });
+    expect(updated).not.toHaveProperty('versions');
     expect(await secretHistory(id)).toHaveLength(0);
   });
 
   it('restores a prior encrypted version', async () => {
-    const secret = await createSecret(userId, 's0', pay('c0'));
+    const secret = await secretTier.create(userId, { title: 's0', encryptedBody: pay('c0') });
     const id = secret._id.toString();
-    await updateSecret(userId, id, 's1', pay('c1'));
+    await secretTier.update(userId, id, { title: 's1', encryptedBody: pay('c1') });
 
     const target = (await secretHistory(id))[0];
-    const restored = await restoreSecretVersion(userId, id, target._id.toString());
+    const restored = await secretTier.restoreVersion(userId, id, target._id.toString());
 
     expect(restored?.title).toBe('s0');
     expect(restored?.encryptedBody?.ciphertext).toBe('c0');
-    expect(restored?.versions).toBeUndefined();
+    expect(restored).not.toHaveProperty('versions');
 
     const versions = await secretHistory(id);
     expect(versions[versions.length - 1].encryptedBody?.ciphertext).toBe('c1');
   });
 
   it('deletes a single encrypted version row', async () => {
-    const secret = await createSecret(userId, 's0', pay('c0'));
+    const secret = await secretTier.create(userId, { title: 's0', encryptedBody: pay('c0') });
     const id = secret._id.toString();
-    await updateSecret(userId, id, 's1', pay('c1'));
+    await secretTier.update(userId, id, { title: 's1', encryptedBody: pay('c1') });
 
     const target = (await secretHistory(id))[0];
-    await deleteSecretVersion(userId, id, target._id.toString());
+    await secretTier.deleteVersion(userId, id, target._id.toString());
 
     expect(await secretHistory(id)).toHaveLength(0);
   });
@@ -338,13 +324,13 @@ describe('secret versioning', () => {
 
 describe('seal versioning', () => {
   it('records a snapshot without a wrappedNoteKey field', async () => {
-    const seal = await createSeal(userId, 'l0', pay('c0'), pay('wrap'));
+    const seal = await sealTier.create(userId, { title: 'l0', encryptedBody: pay('c0'), wrappedNoteKey: pay('wrap') });
     const id = seal._id.toString();
 
-    const updated = await updateSeal(userId, id, { title: 'l1', encryptedBody: pay('c1') });
+    const updated = await sealTier.update(userId, id, { title: 'l1', encryptedBody: pay('c1') });
 
     expect(updated?.title).toBe('l1');
-    expect(updated?.versions).toBeUndefined();
+    expect(updated).not.toHaveProperty('versions');
     // head keeps its wrapped key
     expect(updated?.wrappedNoteKey?.ciphertext).toBe('wrap');
 
@@ -358,52 +344,52 @@ describe('seal versioning', () => {
   // Regression: created, quick burst of edits, left for hours, edited again —
   // the burst's final state must land in history rather than vanish.
   it('records the state a seal was left in after a burst, once it has stood for hours', async () => {
-    const seal = await createSeal(userId, 'l0', pay('c0'), pay('wrap'));
+    const seal = await sealTier.create(userId, { title: 'l0', encryptedBody: pay('c0'), wrappedNoteKey: pay('wrap') });
     const id = seal._id.toString();
 
-    await updateSeal(userId, id, { encryptedBody: pay('c1') }); // first snapshot: c0
-    await updateSeal(userId, id, { encryptedBody: pay('c12') }); // burst → c1 suppressed
-    await updateSeal(userId, id, { encryptedBody: pay('c123') }); // burst → c12 suppressed
+    await sealTier.update(userId, id, { encryptedBody: pay('c1') }); // first snapshot: c0
+    await sealTier.update(userId, id, { encryptedBody: pay('c12') }); // burst → c1 suppressed
+    await sealTier.update(userId, id, { encryptedBody: pay('c123') }); // burst → c12 suppressed
     await ageSealHead(id, 3 * 3600_000); // c123 stands for three hours
-    await updateSeal(userId, id, { encryptedBody: pay('c1235555') });
+    await sealTier.update(userId, id, { encryptedBody: pay('c1235555') });
 
     const versions = await sealHistory(id);
     expect(versions.map((v) => v.encryptedBody?.ciphertext)).toEqual(['c0', 'c123']);
   });
 
   it('does not version a wrappedNoteKey-only change', async () => {
-    const seal = await createSeal(userId, 'l0', pay('c0'), pay('wrap0'));
+    const seal = await sealTier.create(userId, { title: 'l0', encryptedBody: pay('c0'), wrappedNoteKey: pay('wrap0') });
     const id = seal._id.toString();
 
-    const updated = await updateSeal(userId, id, { wrappedNoteKey: pay('wrap1') });
+    const updated = await sealTier.update(userId, id, { wrappedNoteKey: pay('wrap1') });
 
     expect(updated?.wrappedNoteKey?.ciphertext).toBe('wrap1');
     expect(await sealHistory(id)).toHaveLength(0);
   });
 
   it('restores a seal version, leaving wrappedNoteKey on the head intact', async () => {
-    const seal = await createSeal(userId, 'l0', pay('c0'), pay('wrap'));
+    const seal = await sealTier.create(userId, { title: 'l0', encryptedBody: pay('c0'), wrappedNoteKey: pay('wrap') });
     const id = seal._id.toString();
-    await updateSeal(userId, id, { title: 'l1', encryptedBody: pay('c1') });
+    await sealTier.update(userId, id, { title: 'l1', encryptedBody: pay('c1') });
 
     const target = (await sealHistory(id))[0];
-    const restored = await restoreSealVersion(userId, id, target._id.toString());
+    const restored = await sealTier.restoreVersion(userId, id, target._id.toString());
 
     expect(restored?.encryptedBody?.ciphertext).toBe('c0');
     expect(restored?.wrappedNoteKey?.ciphertext).toBe('wrap');
-    expect(restored?.versions).toBeUndefined();
+    expect(restored).not.toHaveProperty('versions');
 
     const versions = await sealHistory(id);
     expect(versions[versions.length - 1].encryptedBody?.ciphertext).toBe('c1');
   });
 
   it('deletes a single seal version row, leaving the head wrapped key intact', async () => {
-    const seal = await createSeal(userId, 'l0', pay('c0'), pay('wrap'));
+    const seal = await sealTier.create(userId, { title: 'l0', encryptedBody: pay('c0'), wrappedNoteKey: pay('wrap') });
     const id = seal._id.toString();
-    await updateSeal(userId, id, { title: 'l1', encryptedBody: pay('c1') });
+    await sealTier.update(userId, id, { title: 'l1', encryptedBody: pay('c1') });
 
     const target = (await sealHistory(id))[0];
-    const updated = await deleteSealVersion(userId, id, target._id.toString());
+    const updated = await sealTier.deleteVersion(userId, id, target._id.toString());
 
     expect(updated?.wrappedNoteKey?.ciphertext).toBe('wrap');
     expect(await sealHistory(id)).toHaveLength(0);

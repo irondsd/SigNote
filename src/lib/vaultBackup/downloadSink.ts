@@ -1,6 +1,6 @@
 import { VAULT_EXPORT_MIME } from './exportTypes';
 
-export const VAULT_EXPORT_BLOB_LIMIT = 64 * 1024 * 1024;
+const VAULT_EXPORT_BLOB_LIMIT = 64 * 1024 * 1024;
 
 export type PreparedVaultDownload = {
   save(stream: ReadableStream<Uint8Array>, signal: AbortSignal): Promise<{ bytesWritten: number }>;

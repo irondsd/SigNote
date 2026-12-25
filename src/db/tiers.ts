@@ -1,109 +1,54 @@
+import type { EncryptedPayload } from '@/types/crypto';
 import {
   noteTags,
-  noteVersions,
   notes,
+  noteVersions,
+  sealNotes,
   sealNoteTags,
   sealNoteVersions,
-  sealNotes,
+  secretNotes,
   secretNoteTags,
   secretNoteVersions,
-  secretNotes,
 } from './schema';
 import { makeTierRepo } from './tier';
 
-/** The metadata columns every tier shares, in the shape `makeTierRepo` wants. */
-const tierCols = (t: typeof notes | typeof secretNotes | typeof sealNotes) => ({
-  id: t.id,
-  userId: t.userId,
-  title: t.title,
-  position: t.position,
-  createdAt: t.createdAt,
-  updatedAt: t.updatedAt,
-  deletedAt: t.deletedAt,
-  archived: t.archived,
-  color: t.color,
-  pattern: t.pattern,
-  pinned: t.pinned,
-  expiresAt: t.expiresAt,
-  burnAfterReading: t.burnAfterReading,
-  snoozedUntil: t.snoozedUntil,
-  searchTsv: t.searchTsv,
-});
+type EncryptedContent = { encryptedBody: EncryptedPayload | null };
 
-export const noteTier = makeTierRepo({
+const samePayload = (a: EncryptedPayload | null, b: EncryptedPayload | null): boolean => {
+  if (a === null || b === null) return a === b;
+  return a.alg === b.alg && a.iv === b.iv && a.ciphertext === b.ciphertext;
+};
+
+const sameEncrypted = (a: { title: string } & EncryptedContent, b: { title: string } & EncryptedContent): boolean =>
+  a.title === b.title && samePayload(a.encryptedBody, b.encryptedBody);
+
+/** Tier 1: plaintext content, searchable along with the title. */
+export const noteTier = makeTierRepo<{ content: string }, { content: string }>({
   table: notes,
-  cols: tierCols(notes),
-  // Tier 1 stores plaintext — the tsvector spans title (weight A) and content (B).
-  contentKeys: ['content'],
-  versions: {
-    table: noteVersions,
-    cols: {
-      id: noteVersions.id,
-      seq: noteVersions.seq,
-      userId: noteVersions.userId,
-      noteId: noteVersions.noteId,
-      title: noteVersions.title,
-      createdAt: noteVersions.createdAt,
-    },
-    contentKeys: ['content'],
-  },
-  join: {
-    table: noteTags,
-    cols: { userId: noteTags.userId, noteId: noteTags.noteId, tagId: noteTags.tagId, sortOrder: noteTags.sortOrder },
-  },
+  versionTable: noteVersions,
+  tagTable: noteTags,
+  classifyEdit: (head, next) => (head.title === next.title && head.content === next.content ? 'skip' : 'record'),
 });
 
-export const secretTier = makeTierRepo({
+/** Tier 2: the body is ciphertext under the session's shared key. */
+export const secretTier = makeTierRepo<EncryptedContent, EncryptedContent>({
   table: secretNotes,
-  cols: tierCols(secretNotes),
-  // Body is ciphertext — the tsvector covers the plaintext title only.
-  contentKeys: ['encryptedBody'],
-  versions: {
-    table: secretNoteVersions,
-    cols: {
-      id: secretNoteVersions.id,
-      seq: secretNoteVersions.seq,
-      userId: secretNoteVersions.userId,
-      noteId: secretNoteVersions.noteId,
-      title: secretNoteVersions.title,
-      createdAt: secretNoteVersions.createdAt,
-    },
-    contentKeys: ['encryptedBody'],
-  },
-  join: {
-    table: secretNoteTags,
-    cols: {
-      userId: secretNoteTags.userId,
-      noteId: secretNoteTags.noteId,
-      tagId: secretNoteTags.tagId,
-      sortOrder: secretNoteTags.sortOrder,
-    },
-  },
+  versionTable: secretNoteVersions,
+  tagTable: secretNoteTags,
+  // Re-encryption changes the IV, so this only skips a genuinely identical
+  // payload, not a re-save of the same plaintext.
+  classifyEdit: (head, next) => (sameEncrypted(head, next) ? 'skip' : 'record'),
 });
 
-export const sealTier = makeTierRepo({
+/**
+ * Tier 3: ciphertext under a per-note key, itself wrapped with the MEK. History
+ * leaves the wrapped key out: the per-note key never rotates, so the head's
+ * decrypts every version body and a restore must not touch it.
+ */
+export const sealTier = makeTierRepo<EncryptedContent & { wrappedNoteKey: EncryptedPayload | null }, EncryptedContent>({
   table: sealNotes,
-  cols: tierCols(sealNotes),
-  contentKeys: ['encryptedBody', 'wrappedNoteKey'],
-  versions: {
-    table: sealNoteVersions,
-    cols: {
-      id: sealNoteVersions.id,
-      seq: sealNoteVersions.seq,
-      userId: sealNoteVersions.userId,
-      noteId: sealNoteVersions.noteId,
-      title: sealNoteVersions.title,
-      createdAt: sealNoteVersions.createdAt,
-    },
-    contentKeys: ['encryptedBody'],
-  },
-  join: {
-    table: sealNoteTags,
-    cols: {
-      userId: sealNoteTags.userId,
-      noteId: sealNoteTags.noteId,
-      tagId: sealNoteTags.tagId,
-      sortOrder: sealNoteTags.sortOrder,
-    },
-  },
+  versionTable: sealNoteVersions,
+  tagTable: sealNoteTags,
+  // A change to the wrapped key alone is written through without a version.
+  classifyEdit: (head, next) => (sameEncrypted(head, next) ? 'save' : 'record'),
 });

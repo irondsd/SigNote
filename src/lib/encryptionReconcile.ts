@@ -29,14 +29,6 @@ import { getQueryClient } from '@/utils/getQueryClient';
  * hold a response body belonging to the superseded generation. */
 const GENERATION_SCOPED_CACHES = ['apis', 'pages-cache', 'static-data-assets', 'next-data'];
 
-const settle = async (work: Promise<unknown>): Promise<void> => {
-  try {
-    await work;
-  } catch {
-    // Reported by the marker staying unreconciled, not by throwing here.
-  }
-};
-
 /** Locks the vault by removing every key fragment this device holds. */
 function dropLocalKeyMaterial(): boolean {
   try {
@@ -64,7 +56,9 @@ function dropEncryptedDrafts(userId: string): boolean {
     for (const draft of loadDrafts().filter(belongsToGeneration)) {
       if (draft.enc !== undefined) clearDraft(draft);
     }
-    return !loadDrafts().filter(belongsToGeneration).some((draft) => draft.enc !== undefined);
+    return !loadDrafts()
+      .filter(belongsToGeneration)
+      .some((draft) => draft.enc !== undefined);
   } catch {
     // A malformed draft store is diagnosed in the wizard, not silently wiped.
     return false;
@@ -141,6 +135,3 @@ export async function reconcileToGeneration({
   if (ok) completeReconciliation(userId, generation);
   return ok;
 }
-
-/** Best-effort variant for callers that only want the caches gone. */
-export const purgeGenerationCaches = () => settle(purgeHttpCaches());

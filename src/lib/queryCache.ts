@@ -1,19 +1,27 @@
-import { QueryClient, InfiniteData, QueryKey } from '@tanstack/react-query';
+import type { InfiniteData, QueryClient, QueryKey } from '@tanstack/react-query';
+import { POSITION_STEP } from '@/config/constants';
 import { isInArchive, isSnoozeDue } from '@/lib/snooze';
+import { readTierQueryKey } from '@/lib/tierQueryKey';
+import type { Tier } from '@/lib/tiers';
 
 export type WithId = { _id: string; archived: boolean; snoozedUntil?: string | Date | null };
 
-const VIEW_INDEX = 2;
-
-function isArchivedView(queryKey: QueryKey): boolean {
-  return queryKey[VIEW_INDEX] === 'archived';
+/** Whether the list under `queryKey` is one the note would appear in, filters aside. */
+function belongsInView(queryKey: QueryKey, note: WithId): boolean {
+  const { view } = readTierQueryKey(queryKey);
+  return view === 'all' || isInArchive(note) === (view === 'archived');
 }
 
 export type Snapshot<T> = [QueryKey, InfiniteData<T[]> | undefined];
 
-export async function cancelAndSnapshot<T>(qc: QueryClient, rootKey: string): Promise<Snapshot<T>[]> {
-  await qc.cancelQueries({ queryKey: [rootKey] });
-  return qc.getQueriesData<InfiniteData<T[]>>({ queryKey: [rootKey] });
+/** Every cached list of the tier, as it stands. */
+export function snapshotLists<T>(qc: QueryClient, tier: Tier): Snapshot<T>[] {
+  return qc.getQueriesData<InfiniteData<T[]>>({ queryKey: [tier] });
+}
+
+export async function cancelAndSnapshot<T>(qc: QueryClient, tier: Tier): Promise<Snapshot<T>[]> {
+  await qc.cancelQueries({ queryKey: [tier] });
+  return snapshotLists<T>(qc, tier);
 }
 
 export function restoreSnapshots<T>(qc: QueryClient, snapshots: Snapshot<T>[]): void {
@@ -23,8 +31,8 @@ export function restoreSnapshots<T>(qc: QueryClient, snapshots: Snapshot<T>[]): 
 export function insertAtTop<T extends WithId>(qc: QueryClient, snapshots: Snapshot<T>[], item: T): void {
   snapshots.forEach(([queryKey, data]) => {
     if (!data) return;
-    if (queryKey[VIEW_INDEX] !== 'all' && isArchivedView(queryKey) !== isInArchive(item)) return;
-    if (queryKey[3] || queryKey[4]) return; // Filtered searches are reconciled by the server.
+    // Filtered lists are reconciled by the server.
+    if (!belongsInView(queryKey, item) || readTierQueryKey(queryKey).isFiltered) return;
     const firstPage = data.pages[0] ?? [];
     qc.setQueryData(queryKey, {
       ...data,
@@ -69,28 +77,16 @@ export function toggleArchive<T extends WithId>(
   archived: boolean,
   patch: Partial<T>,
 ): void {
-  let foundNote: T | undefined;
-  outer: for (const [, data] of snapshots) {
-    if (!data) continue;
-    for (const page of data.pages) {
-      const n = page.find((note) => note._id === id);
-      if (n) {
-        foundNote = n;
-        break outer;
-      }
-    }
-  }
+  const foundNote = snapshots.flatMap(([, data]) => data?.pages.flat() ?? []).find((note) => note._id === id);
   if (!foundNote) return;
 
   const updated = { ...foundNote, ...patch, archived } as T;
 
   snapshots.forEach(([queryKey, data]) => {
     if (!data) return;
-    const isArchiveQuery = isArchivedView(queryKey);
-    const noteNowBelongsHere = queryKey[VIEW_INDEX] === 'all' || isInArchive(updated) === isArchiveQuery;
-
-    if (noteNowBelongsHere) {
-      if ((queryKey[3] || queryKey[4]) && !data.pages.some((page) => page.some((n) => n._id === id))) return;
+    if (belongsInView(queryKey, updated)) {
+      const isListed = data.pages.some((page) => page.some((n) => n._id === id));
+      if (readTierQueryKey(queryKey).isFiltered && !isListed) return;
       const firstPage = data.pages[0] ?? [];
       qc.setQueryData(queryKey, {
         ...data,
@@ -106,6 +102,14 @@ export function toggleArchive<T extends WithId>(
       });
     }
   });
+}
+
+/** A position that sorts above every cached note, for a note that moves to the top. */
+export function topPosition<T extends WithId>(snapshots: Snapshot<T>[]): number {
+  const positions = snapshots.flatMap(
+    ([, data]) => data?.pages.flat().map((note) => (note as T & { position?: number }).position ?? 0) ?? [],
+  );
+  return Math.max(0, ...positions) + POSITION_STEP;
 }
 
 /** Roll back only this item. Other optimistic mutations may already be in the cache. */
@@ -184,11 +188,11 @@ export function repaginate<T>(data: InfiniteData<T[]>, ordered: T[]): InfiniteDa
 }
 
 /** Keep pin order immediate in ordinary lists, preserving the server's search ranking.
- *  Mirrors the browse ordering of `list` in `src/db/tier.ts`: pinned, then notes
+ *  Mirrors the browse ordering of `buildListQuery` in `src/db/tierSearch.ts`: pinned, then notes
  *  back from a snooze, then manual position. */
 export function sortTierLists<T extends WithId>(qc: QueryClient, snapshots: Snapshot<T>[]): void {
   for (const [key] of snapshots) {
-    if (key[3]) continue;
+    if (readTierQueryKey(key).isSearch) continue;
     qc.setQueryData<InfiniteData<T[]>>(key, (data) => data && sortTierList(data));
   }
 }

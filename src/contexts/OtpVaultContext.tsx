@@ -4,11 +4,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useSession } from 'next-auth/react';
 import { v7 as uuidv7 } from 'uuid';
 
-import type { NoteColor, NotePattern } from '@/config/noteStyles';
 import { deriveOtpVaultKey, importOtpVaultKey } from '@/lib/crypto';
 import { unlockWithBiometrics, type BiometricWrap } from '@/lib/otpBiometric';
-import { compareAuthRecords, nextAuthPosition, renumberPositions } from '@/lib/otp/order';
-import { decryptOtpRecord, encryptOtpRecord, type OtpSecrets } from '@/lib/otp/record';
 import {
   announceVaultRemoval,
   clearLastActiveUserId,
@@ -16,107 +13,21 @@ import {
   listVaultUserIds,
   loadRecords,
   loadVault,
+  OTP_CHANNEL,
   removeVault,
   replaceRecords,
   requestPersistentStorage,
   saveVault,
+  setLastActiveUserId,
   updateVault,
   type OtpCachedRecord,
 } from '@/lib/otpStore';
-import { conflictRow, handleOtpUnauthorized, otpTrpcClient } from '@/lib/otpTrpcClient';
-
-// ─── Types ───────────────────────────────────────────────────────────────────
-
-export type OtpPhase =
-  /** Resolving the session and any local vault. Render nothing decisive yet. */
-  | 'loading'
-  /** No local vault and no session: there is nothing to show and nothing to enroll. */
-  | 'signed-out'
-  /** A session, but this device is not enrolled — show the trust prompt. */
-  | 'not-enrolled'
-  /** A trusted device that requires biometrics, and they have not been given
-   *  yet. The key is stored only encrypted under a passkey; nothing renders. */
-  | 'locked'
-  /** A vault key is in hand. Codes generate, with or without a session. */
-  | 'ready';
-
-export type OtpSyncState =
-  | 'idle'
-  /** A request is in flight. */
-  | 'syncing'
-  /** Last sync succeeded; writes are allowed. */
-  | 'online'
-  /** Network failed. Codes keep generating; writes are disabled. */
-  | 'offline'
-  /** Session termination is being handled. */
-  | 'signed-out'
-  | 'error';
-
-export type AuthRecord = {
-  id: string;
-  revision: number;
-  position: number;
-  archived: boolean;
-  color: NoteColor | null;
-  pattern: NotePattern | null;
-  updatedAt: string;
-  /** Null when this record could not be decrypted with the current key. */
-  secrets: OtpSecrets | null;
-};
-
-export type NewAuthInput = {
-  secrets: OtpSecrets;
-  color?: NoteColor | null;
-  pattern?: NotePattern | null;
-};
-
-type OtpVaultValue = {
-  phase: OtpPhase;
-  syncState: OtpSyncState;
-  /** True when the key is persisted on this device; false in memory-only mode. */
-  trusted: boolean;
-  /** True when this device's key is locked behind Face ID / Touch ID /
-   *  fingerprint. Implies `trusted`. */
-  biometric: boolean;
-  /** Which account's vault is on screen. */
-  vaultUserId: string | null;
-  records: AuthRecord[];
-  /** Clock correction. Codes are generated from `Date.now() + this`. */
-  serverTimeOffsetMs: number;
-  /** True when the device clock is more than half a period out. */
-  clockSuspect: boolean;
-  /** Vaults belonging to *other* accounts, offered for removal on sign-in. */
-  strandedUserIds: string[];
-  /** False while `phase` is 'ready' but no record snapshot has arrived yet —
-   *  the list is empty because nothing has been fetched, not because the vault
-   *  is. Enrollment is the one path that gets there, so the page waits for the
-   *  first sync instead of flashing the empty state. */
-  hydrated: boolean;
-
-  enroll: (mek: CryptoKey, options: { trust: boolean }) => Promise<void>;
-  /**
-   * Trusts this device with the key stored only under a passkey. Also turns
-   * biometric unlock on for a device that is already trusted. `keyBits` is the
-   * raw vault key `wrap` encrypts; the caller zeroes it afterwards.
-   */
-  enrollWithBiometrics: (keyBits: Uint8Array, wrap: BiometricWrap) => Promise<void>;
-  /** Biometric prompt → key in memory. Call straight from a tap (iOS). */
-  unlock: () => Promise<void>;
-  /** Drops the key and every decrypted record. No-op without biometrics. */
-  lock: () => void;
-  forget: () => Promise<void>;
-  forgetUser: (userId: string) => Promise<void>;
-  sync: () => Promise<void>;
-
-  create: (input: NewAuthInput) => Promise<void>;
-  updateSecrets: (id: string, secrets: OtpSecrets) => Promise<void>;
-  setStyle: (id: string, patch: { color?: NoteColor | null; pattern?: NotePattern | null }) => Promise<void>;
-  setArchived: (id: string, archived: boolean) => Promise<void>;
-  setPosition: (id: string, position: number) => Promise<void>;
-  /** Rewrites every position from the given order. See `renumber`. */
-  renumber: (ordered: AuthRecord[]) => Promise<void>;
-  remove: (id: string) => Promise<void>;
-};
+import { handleOtpUnauthorized, otpTrpcClient } from '@/lib/otpTrpcClient';
+import { decryptAll, isClockSuspect, toCached } from './otpVault/records';
+import type { AuthRecord, OtpPhase, OtpSyncState, OtpVaultValue } from './otpVault/types';
+import { useBiometricAutoLock } from './otpVault/useBiometricAutoLock';
+import { useOtpMutations } from './otpVault/useOtpMutations';
+import { useSyncTriggers } from './otpVault/useSyncTriggers';
 
 const OtpVaultContext = createContext<OtpVaultValue | null>(null);
 
@@ -126,63 +37,13 @@ export function useOtpVault(): OtpVaultValue {
   return ctx;
 }
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
-
-const CHANNEL = 'signote-otp';
-const SYNC_INTERVAL_MS = 5 * 60 * 1000;
-/** Background time after which a biometric device locks. Short enough that a
- *  phone grabbed from your hand and reopened later asks again; long enough to
- *  switch to another app, paste a code and come back. */
-export const BIOMETRIC_LOCK_AFTER_HIDDEN_MS = 30 * 1000;
-/** Codes left on screen with nobody touching the page. */
-export const BIOMETRIC_IDLE_LOCK_MS = 2 * 60 * 1000;
-
-type WireRecord = {
-  id: string;
-  payload: { alg: 'A256GCM'; iv: string; ciphertext: string } | null;
-  payloadVersion: number;
-  position: number;
-  revision: number;
-  archived: boolean;
-  color: NoteColor | null;
-  pattern: NotePattern | null;
-  updatedAt: string;
-  deletedAt: string | null;
-};
-
-const toCached = (userId: string, r: WireRecord): OtpCachedRecord => ({ ...r, userId });
-
-/** Tombstones stay in the cache so a later snapshot can still reconcile them,
- *  but they are never part of the list the UI renders. */
-const isLive = (r: OtpCachedRecord) => r.deletedAt === null && r.payload !== null;
-
-async function decryptAll(key: CryptoKey, cached: OtpCachedRecord[]): Promise<AuthRecord[]> {
-  const live = cached.filter(isLive);
-  const out = await Promise.all(
-    live.map(async (r): Promise<AuthRecord> => {
-      let secrets: OtpSecrets | null = null;
-      try {
-        secrets = await decryptOtpRecord(key, r.id, r.payload!);
-      } catch {
-        // Wrong key, or a payload bound to a different id. Shown as an
-        // unreadable card rather than silently vanishing.
-      }
-      return {
-        id: r.id,
-        revision: r.revision,
-        position: r.position,
-        archived: r.archived,
-        color: (r.color as NoteColor | null) ?? null,
-        pattern: (r.pattern as NotePattern | null) ?? null,
-        updatedAt: r.updatedAt,
-        secrets,
-      };
-    }),
-  );
-  return out.sort(compareAuthRecords);
+/** Which profile, and which generation of its keys, a new enrollment belongs to. */
+async function currentProfile(): Promise<{ profileId: string; generation: number }> {
+  const profile = await otpTrpcClient.encryption.profile.query();
+  return profile.exists
+    ? { profileId: profile.profileId ?? '', generation: profile.generation ?? 0 }
+    : { profileId: '', generation: 0 };
 }
-
-// ─── Provider ────────────────────────────────────────────────────────────────
 
 export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
   const { data: session, status: sessionStatus } = useSession();
@@ -229,6 +90,16 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
     setBiometricState(wrap !== null);
   }, []);
 
+  /** Drops the key and everything it opened. */
+  const disarm = useCallback(() => {
+    setKey(null, false);
+    setBiometric(null);
+    profileIdRef.current = null;
+    generationRef.current = null;
+    setCached([]);
+    setRecords([]);
+  }, [setKey, setBiometric]);
+
   /** Re-derives the rendered list from the encrypted cache. */
   const refresh = useCallback(async (next: OtpCachedRecord[]) => {
     const userId = vaultUserIdRef.current;
@@ -264,13 +135,8 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
       setStranded(target ? all.filter((id) => id !== target) : []);
 
       if (!target) {
-        setKey(null, false);
-        setBiometric(null);
-        profileIdRef.current = null;
-        generationRef.current = null;
+        disarm();
         setVaultUserId(null);
-        setCached([]);
-        setRecords([]);
         setOffset(0);
         setSyncState('signed-out');
         setPhase(sessionUserId ? 'not-enrolled' : 'signed-out');
@@ -286,12 +152,7 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
       // An entry with neither a key nor a wrap cannot produce codes; enrolling
       // again overwrites it.
       if (!vault || (!vault.key && !vault.biometric)) {
-        setKey(null, false);
-        setBiometric(null);
-        profileIdRef.current = null;
-        generationRef.current = null;
-        setCached([]);
-        setRecords([]);
+        disarm();
         setOffset(0);
         setSyncState('idle');
         setPhase(sessionUserId ? 'not-enrolled' : 'signed-out');
@@ -301,37 +162,21 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
       }
 
       const next = await loadRecords(target);
-
-      if (vault.biometric) {
-        if (cancelled) return;
-        // The cache stays as ciphertext until a biometric check produces the
-        // key; `unlock` decrypts it then.
-        setKey(null, true);
-        setBiometric(vault.biometric);
-        profileIdRef.current = vault.profileId;
-        generationRef.current = vault.generation ?? null;
-        setOffset(vault.serverTimeOffsetMs);
-        setCached(next);
-        setRecords([]);
-        setSyncState(sessionStatus === 'authenticated' ? 'idle' : 'signed-out');
-        setPhase('locked');
-        setHydrated(true);
-        setResolvedSessionKey(resolvingSessionKey);
-        return;
-      }
-
-      const decrypted = await decryptAll(vault.key!, next);
+      // Behind biometrics the cache stays as ciphertext until a check produces
+      // the key; `unlock` decrypts it then.
+      const key = vault.biometric ? null : (vault.key ?? null);
+      const decrypted = key ? await decryptAll(key, next) : [];
       if (cancelled) return;
 
-      setKey(vault.key!, true);
-      setBiometric(null);
+      setKey(key, true);
+      setBiometric(vault.biometric ?? null);
       profileIdRef.current = vault.profileId;
       generationRef.current = vault.generation ?? null;
       setOffset(vault.serverTimeOffsetMs);
       setCached(next);
       setRecords(decrypted);
       setSyncState(sessionStatus === 'authenticated' ? 'idle' : 'signed-out');
-      setPhase('ready');
+      setPhase(key ? 'ready' : 'locked');
       setHydrated(true);
       setResolvedSessionKey(resolvingSessionKey);
     })();
@@ -341,26 +186,23 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
     };
     // A memory-only session must survive re-renders; only a real session change
     // re-resolves the vault.
-  }, [sessionStatus, sessionUserId, sessionKey, setKey, setBiometric]);
+  }, [sessionStatus, sessionUserId, sessionKey, setKey, setBiometric, disarm]);
 
   // ── Cross-tab removal ──────────────────────────────────────────────────────
 
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
-    const channel = new BroadcastChannel(CHANNEL);
+    const channel = new BroadcastChannel(OTP_CHANNEL);
     channel.onmessage = (e: MessageEvent<{ type: string; userId?: string }>) => {
       // Deleting the database does not disarm a tab that already holds the key
       // in memory — it has to be told.
       if (e.data?.type === 'vault-removed' && e.data.userId === vaultUserId) {
-        setKey(null, false);
-        setBiometric(null);
-        setRecords([]);
-        setCached([]);
+        disarm();
         setPhase(sessionUserId ? 'not-enrolled' : 'signed-out');
       }
     };
     return () => channel.close();
-  }, [vaultUserId, sessionUserId, setKey, setBiometric]);
+  }, [vaultUserId, sessionUserId, disarm]);
 
   // ── Sync ───────────────────────────────────────────────────────────────────
 
@@ -381,12 +223,8 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
     setSyncState('syncing');
     try {
       const [{ records: wire, serverTime }, profile] = await Promise.all([
-        otpTrpcClient.otp.list.query() as Promise<{ records: WireRecord[]; serverTime: number }>,
-        otpTrpcClient.encryption.profile.query() as Promise<{
-          exists: boolean;
-          profileId?: string;
-          generation?: number;
-        }>,
+        otpTrpcClient.otp.list.query(),
+        otpTrpcClient.encryption.profile.query(),
       ]);
 
       // Two remote kill switches, and they answer different questions. A new
@@ -399,7 +237,7 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
       if (!isCurrent()) return;
 
       const enrolledGeneration = generationRef.current;
-      const reported = profile.generation;
+      const reported = profile.exists ? profile.generation : undefined;
       // An enrollment predating the field is adopted only at generation zero,
       // which was true of every one of them when this shipped. Anything else
       // is an enrollment whose generation cannot be established, and an
@@ -414,14 +252,9 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
         } finally {
           announceVaultRemoval(userId);
           if (isCurrent()) {
-            setKey(null, false);
-            setBiometric(null);
-            profileIdRef.current = null;
-            generationRef.current = null;
-            setCached([]);
             // Codes on screen were generated from a seed this device can no
             // longer read. Clear them before anything renders the new snapshot.
-            setRecords([]);
+            disarm();
             setPhase('not-enrolled');
             setHydrated(true);
             setSyncState('online');
@@ -461,50 +294,14 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
         setSyncState(navigator.onLine ? 'error' : 'offline');
       }
     }
-  }, [vaultUserId, sessionStatus, refresh, setKey, setBiometric]);
-
-  useEffect(() => {
-    if (phase === 'ready' && sessionStatus === 'authenticated') void sync();
-  }, [phase, sessionStatus, sync]);
+  }, [vaultUserId, sessionStatus, refresh, disarm]);
 
   useEffect(() => {
     if (phase === 'ready' && sessionStatus === 'unauthenticated') setSyncState('signed-out');
   }, [phase, sessionStatus]);
 
-  useEffect(() => {
-    if (phase !== 'ready' || sessionStatus !== 'authenticated') return;
-    const refreshWhenVisible = () => {
-      if (document.visibilityState === 'visible') void sync();
-    };
-    const timer = window.setInterval(() => void sync(), SYNC_INTERVAL_MS);
-    window.addEventListener('focus', refreshWhenVisible);
-    document.addEventListener('visibilitychange', refreshWhenVisible);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener('focus', refreshWhenVisible);
-      document.removeEventListener('visibilitychange', refreshWhenVisible);
-    };
-  }, [phase, sessionStatus, sync]);
-
-  /**
-   * Losing the network has to mark sync stale immediately. Waiting for the next
-   * request to fail would leave `syncState` reading 'online' for as long as
-   * nothing happened to be in flight — long enough for the user to open the add
-   * dialog, fill it in and only then discover the write cannot land.
-   */
-  useEffect(() => {
-    const goOffline = () => setSyncState((state) => (state === 'signed-out' ? state : 'offline'));
-    const goOnline = () => {
-      if (phase === 'ready' && sessionStatus === 'authenticated') void sync();
-    };
-    window.addEventListener('offline', goOffline);
-    window.addEventListener('online', goOnline);
-    if (!navigator.onLine) goOffline();
-    return () => {
-      window.removeEventListener('offline', goOffline);
-      window.removeEventListener('online', goOnline);
-    };
-  }, [phase, sessionStatus, sync]);
+  const markOffline = useCallback(() => setSyncState((state) => (state === 'signed-out' ? state : 'offline')), []);
+  useSyncTriggers({ phase, sessionStatus, sync, onOffline: markOffline });
 
   // ── Enrollment ─────────────────────────────────────────────────────────────
 
@@ -513,15 +310,9 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
       if (!sessionUserId) throw new Error('Sign in to set up the authenticator');
 
       const key = await deriveOtpVaultKey(mek);
-      const profile = (await otpTrpcClient.encryption.profile.query()) as {
-        exists: boolean;
-        profileId?: string;
-        generation?: number;
-      };
-      const profileId = profile.profileId ?? '';
       // The key was derived from a MEK the caller had to unlock to obtain, so
       // the generation the server reports now is the one it belongs to.
-      const generation = profile.generation ?? 0;
+      const { profileId, generation } = await currentProfile();
 
       if (trust) {
         try {
@@ -560,13 +351,7 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
       if (!sessionUserId) throw new Error('Sign in to set up the authenticator');
 
       const key = await importOtpVaultKey(keyBits);
-      const profile = (await otpTrpcClient.encryption.profile.query()) as {
-        exists: boolean;
-        profileId?: string;
-        generation?: number;
-      };
-      const profileId = profile.profileId ?? '';
-      const generation = profile.generation ?? 0;
+      const { profileId, generation } = await currentProfile();
       const existing = await loadVault(sessionUserId);
 
       try {
@@ -622,45 +407,9 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
     setPhase('locked');
   }, []);
 
-  // ── Biometric auto-lock ────────────────────────────────────────────────────
-  //
-  // Leaving the Auth section unmounts this provider, which drops the key on its
-  // own. These cover staying on it: the app sent to the background, and codes
-  // left on screen untouched.
+  useBiometricAutoLock(phase === 'ready' && biometric, lock);
 
-  useEffect(() => {
-    if (phase !== 'ready' || !biometric) return;
-
-    let hiddenAt: number | null = document.visibilityState === 'hidden' ? Date.now() : null;
-    let lastActivity = Date.now();
-
-    const onVisibility = () => {
-      if (document.visibilityState === 'hidden') {
-        hiddenAt = Date.now();
-        return;
-      }
-      // Timers do not run reliably in a backgrounded PWA, so the elapsed time
-      // is measured on return rather than counted down while away.
-      if (hiddenAt !== null && Date.now() - hiddenAt >= BIOMETRIC_LOCK_AFTER_HIDDEN_MS) lock();
-      hiddenAt = null;
-      lastActivity = Date.now();
-    };
-    const onActivity = () => {
-      lastActivity = Date.now();
-    };
-    const idleCheck = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && Date.now() - lastActivity >= BIOMETRIC_IDLE_LOCK_MS) lock();
-    }, 5000);
-
-    const activity = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const;
-    document.addEventListener('visibilitychange', onVisibility);
-    for (const type of activity) window.addEventListener(type, onActivity, { passive: true });
-    return () => {
-      window.clearInterval(idleCheck);
-      document.removeEventListener('visibilitychange', onVisibility);
-      for (const type of activity) window.removeEventListener(type, onActivity);
-    };
-  }, [phase, biometric, lock]);
+  // ── Forgetting a device ────────────────────────────────────────────────────
 
   const forgetUser = useCallback(
     async (userId: string) => {
@@ -668,16 +417,11 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
       announceVaultRemoval(userId);
       setStranded((prev) => prev.filter((id) => id !== userId));
       if (userId === vaultUserId) {
-        setKey(null, false);
-        setBiometric(null);
-        profileIdRef.current = null;
-        generationRef.current = null;
-        setCached([]);
-        setRecords([]);
+        disarm();
         setPhase(sessionUserId ? 'not-enrolled' : 'signed-out');
       }
     },
-    [vaultUserId, sessionUserId, setKey, setBiometric],
+    [vaultUserId, sessionUserId, disarm],
   );
 
   const forget = useCallback(async () => {
@@ -686,146 +430,14 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
   }, [vaultUserId, forgetUser]);
 
   useEffect(() => {
-    if (phase === 'ready' && vaultUserId) {
-      // Remembered so an offline visit with no session knows whose vault to open.
-      import('@/lib/otpStore').then((m) => m.setLastActiveUserId(vaultUserId));
-    }
+    // Remembered so an offline visit with no session knows whose vault to open.
+    if (phase === 'ready' && vaultUserId) setLastActiveUserId(vaultUserId);
   }, [phase, vaultUserId]);
 
-  // ── Mutations ──────────────────────────────────────────────────────────────
+  // ── The value ──────────────────────────────────────────────────────────────
 
-  /**
-   * Every write goes to the server first and the local cache second. v1 queues
-   * nothing: offline the authenticator is read-only, so there is no local write
-   * that could later disagree with the server.
-   */
-  const applyRow = useCallback(
-    async (row: WireRecord) => {
-      const userId = vaultUserId;
-      if (!userId) return;
-      const key = keyRef.current;
-      const persist = trustedRef.current;
-      // In place. Filtering the record out and pushing it back on the end
-      // reorders the array, and with a stable sort that moved the card to the
-      // end of any group sharing its position — which is what made recolouring
-      // a card appear to send it to the bottom of the list.
-      const updated = toCached(userId, row);
-      const next = cached.some((r) => r.id === row.id)
-        ? cached.map((r) => (r.id === row.id ? updated : r))
-        : [...cached, updated];
-      if (persist) await replaceRecords(userId, next);
-      if (vaultUserIdRef.current !== userId || keyRef.current !== key) return;
-      await refresh(next);
-    },
-    [cached, vaultUserId, refresh],
-  );
-
-  const create = useCallback(
-    async ({ secrets, color, pattern }: NewAuthInput) => {
-      const key = keyRef.current;
-      if (!key) throw new Error('The authenticator is not unlocked');
-
-      // The id is generated here so the payload can be sealed under it before it
-      // is ever sent, which is what makes the AAD binding possible.
-      const id = uuidv7();
-      const payload = await encryptOtpRecord(key, id, secrets);
-      const position = nextAuthPosition(records);
-
-      const row = (await otpTrpcClient.otp.create.mutate({
-        id,
-        payload,
-        payloadVersion: secrets.v,
-        position,
-        ...(color !== undefined ? { color } : {}),
-        ...(pattern !== undefined ? { pattern } : {}),
-      })) as WireRecord;
-      await applyRow(row);
-    },
-    [records, applyRow],
-  );
-
-  /** Re-reads the row on a conflict so a losing write self-heals instead of
-   *  leaving the card showing something the server does not have. */
-  const mutate = useCallback(
-    async (id: string, patch: Record<string, unknown>) => {
-      const current = cached.find((r) => r.id === id);
-      if (!current) throw new Error('That record is no longer here');
-      try {
-        await applyRow(
-          (await otpTrpcClient.otp.update.mutate({
-            id,
-            expectedRevision: current.revision,
-            ...patch,
-          })) as WireRecord,
-        );
-      } catch (err) {
-        const conflict = conflictRow<WireRecord>(err);
-        if (conflict) await applyRow(conflict);
-        throw err;
-      }
-    },
-    [cached, applyRow],
-  );
-
-  const updateSecrets = useCallback(
-    async (id: string, secrets: OtpSecrets) => {
-      const key = keyRef.current;
-      if (!key) throw new Error('The authenticator is not unlocked');
-      await mutate(id, { payload: await encryptOtpRecord(key, id, secrets) });
-    },
-    [mutate],
-  );
-
-  const setStyle = useCallback(
-    (id: string, patch: { color?: NoteColor | null; pattern?: NotePattern | null }) => mutate(id, patch),
-    [mutate],
-  );
-  const setArchived = useCallback((id: string, archived: boolean) => mutate(id, { archived }), [mutate]);
-  const setPosition = useCallback((id: string, position: number) => mutate(id, { position }), [mutate]);
-
-  /**
-   * Rewrites every position with fresh, evenly spaced values, in the order
-   * given. The escape hatch for a list whose gaps have been bisected away (or
-   * collapsed onto each other by the inverted arithmetic this used to use):
-   * once two neighbours share a position, no midpoint can separate them.
-   */
-  const renumber = useCallback(
-    async (ordered: AuthRecord[]) => {
-      const userId = vaultUserId;
-      if (!userId) return;
-      const key = keyRef.current;
-      const persist = trustedRef.current;
-      const items = renumberPositions(ordered);
-      const { records: wire } = (await otpTrpcClient.otp.reorder.mutate({ items })) as { records: WireRecord[] };
-      const next = wire.map((r) => toCached(userId, r));
-      if (persist) await replaceRecords(userId, next);
-      if (vaultUserIdRef.current !== userId || keyRef.current !== key) return;
-      await refresh(next);
-    },
-    [vaultUserId, refresh],
-  );
-
-  const remove = useCallback(
-    async (id: string) => {
-      const current = cached.find((r) => r.id === id);
-      if (!current) return;
-      const row = (await otpTrpcClient.otp.remove.mutate({
-        id,
-        expectedRevision: current.revision,
-      })) as WireRecord;
-      await applyRow(row);
-    },
-    [cached, applyRow],
-  );
-
-  const clockSuspect = useMemo(() => {
-    const shortestPeriod = records.reduce(
-      (shortest, record) => Math.min(shortest, record.secrets?.period ?? Number.POSITIVE_INFINITY),
-      Number.POSITIVE_INFINITY,
-    );
-    const halfPeriod = (Number.isFinite(shortestPeriod) ? shortestPeriod : 30) * 500;
-    return Math.abs(serverTimeOffsetMs) > halfPeriod;
-  }, [records, serverTimeOffsetMs]);
+  const mutations = useOtpMutations({ vaultUserId, cached, records, keyRef, trustedRef, vaultUserIdRef, refresh });
+  const clockSuspect = useMemo(() => isClockSuspect(records, serverTimeOffsetMs), [records, serverTimeOffsetMs]);
 
   const stateResolved = resolvedSessionKey === sessionKey;
   const visiblePhase: OtpPhase = stateResolved ? phase : 'loading';
@@ -850,13 +462,7 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
       forget,
       forgetUser,
       sync,
-      create,
-      updateSecrets,
-      setStyle,
-      setArchived,
-      setPosition,
-      renumber,
-      remove,
+      ...mutations,
     }),
     [
       visiblePhase,
@@ -876,13 +482,7 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
       forget,
       forgetUser,
       sync,
-      create,
-      updateSecrets,
-      setStyle,
-      setArchived,
-      setPosition,
-      renumber,
-      remove,
+      mutations,
     ],
   );
 

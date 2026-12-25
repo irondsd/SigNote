@@ -2,7 +2,7 @@ import { and, eq } from 'drizzle-orm';
 
 import type { Db } from '@/db/client';
 import { authIdentities, fileAttachments, notes, noteTags, passkeyCredentials, tags, users } from '@/db/schema';
-import { AccountMergeCollisionError, linkIdentity, unlinkIdentity } from '@/controllers/identities';
+import { type AccountMergeCollisionError, linkIdentity, unlinkIdentity } from '@/controllers/identities';
 import { insertPasskey } from '@/controllers/passkeys';
 import { resetTestDb, setupTestDb, teardownTestDb } from '@/test/db';
 
@@ -93,7 +93,9 @@ describe('identities with passkeys', () => {
 
     await linkIdentity('primary', 'google', 'merge-content', {});
 
-    expect(await db.select().from(notes)).toEqual([expect.objectContaining({ id: 'secondary-note', userId: 'primary' })]);
+    expect(await db.select().from(notes)).toEqual([
+      expect.objectContaining({ id: 'secondary-note', userId: 'primary' }),
+    ]);
     expect(await db.select().from(fileAttachments)).toEqual([
       expect.objectContaining({ id: 'secondary-file', userId: 'primary', noteId: 'secondary-note' }),
     ]);
@@ -155,10 +157,7 @@ describe('identities with passkeys', () => {
         .select()
         .from(authIdentities)
         .where(
-          and(
-            eq(authIdentities.userId, 'secondary'),
-            eq(authIdentities.providerSubject, `merge-collision-${kind}`),
-          ),
+          and(eq(authIdentities.userId, 'secondary'), eq(authIdentities.providerSubject, `merge-collision-${kind}`)),
         ),
     ).toHaveLength(1);
   });

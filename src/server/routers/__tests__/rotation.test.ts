@@ -1,8 +1,8 @@
 const USER = 'user-alice';
 
-// `protectedProcedure` authentication is covered by `lib/__tests__/routeAuth*`.
-jest.mock('@/lib/routeAuth', () => {
-  const actual = jest.requireActual('@/lib/routeAuth');
+// `protectedProcedure` authentication is covered by `server/auth/__tests__/routeAuth*`.
+jest.mock('@/server/auth/routeAuth', () => {
+  const actual = jest.requireActual('@/server/auth/routeAuth');
   return { ...actual, authenticateRequest: async () => ({ userId: USER, sid: 'sid-1', provider: 'siwe' }) };
 });
 

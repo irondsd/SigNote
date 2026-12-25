@@ -120,27 +120,12 @@ export async function reconstructPendingMek(backup: RecoveryBackupV2, material: 
   }
 }
 
-/** Preferred object-form API. The checks happen before key reconstruction. */
+/** Every binding is checked before the key is reconstructed. */
 export async function validatePendingRecoveryBackup(
   backup: RecoveryBackup,
   context: PendingRecoveryValidationContext,
-): Promise<CryptoKey>;
-/** Positional form for small worker/client call sites. */
-export async function validatePendingRecoveryBackup(
-  backup: RecoveryBackup,
-  binding: PendingRecoveryBinding,
-  material: RotationMaterial,
-): Promise<CryptoKey>;
-export async function validatePendingRecoveryBackup(
-  backup: RecoveryBackup,
-  contextOrBinding: PendingRecoveryValidationContext | PendingRecoveryBinding,
-  material?: RotationMaterial,
 ): Promise<CryptoKey> {
   assertPendingBackup(backup);
-  const context: PendingRecoveryValidationContext =
-    material === undefined
-      ? (contextOrBinding as PendingRecoveryValidationContext)
-      : { ...(contextOrBinding as PendingRecoveryBinding), material };
   assertBinding(backup, context);
   return reconstructPendingMek(backup, context.material);
 }
@@ -157,7 +142,3 @@ export async function parseAndValidatePendingRecovery(
   const mek = await validatePendingRecoveryBackup(parsed.backup, context);
   return { backup: parsed.backup, mek };
 }
-
-/** Names used by callers that prefer “rotation” terminology. */
-export const validateRotationRecoveryBackup = validatePendingRecoveryBackup;
-export const parseAndValidateRotationRecovery = parseAndValidatePendingRecovery;

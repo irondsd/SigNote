@@ -14,7 +14,8 @@ import {
 } from '@/config/constants';
 import { MAX_ENCRYPTED_FILE_SIZE, MAX_USER_STORAGE } from '@/config/fileConstants';
 import { NOTE_COLORS, NOTE_PATTERNS } from '@/config/noteStyles';
-import { VAULT_EXPORT_CATEGORIES, VAULT_EXPORT_FORMAT_VERSION, VAULT_EXPORT_MIN_READER_VERSION } from './exportTypes';
+import { VAULT_CATEGORIES } from './categories';
+import { VAULT_EXPORT_FORMAT_VERSION, VAULT_EXPORT_MIN_READER_VERSION } from './exportTypes';
 
 /**
  * Attachments are bounded by bytes (MAX_USER_STORAGE), not by count — an
@@ -68,7 +69,7 @@ const base64url32 = z
     return base64(32).safeParse(padded).success;
   });
 
-export const portablePayloadSchema = z
+const portablePayloadSchema = z
   .object({ alg: z.literal('A256GCM'), iv: base64(12), ciphertext: base64().max(MAX_CIPHER) })
   .strict();
 
@@ -110,28 +111,28 @@ const commonTier = {
   tagRefs: z.array(id).max(MAX_TAGS_PER_NOTE),
   attachmentRefs: z.array(id).max(VAULT_IMPORT_LIMITS.maxAttachments),
 };
-export const plainHistorySchema = z
+const plainHistorySchema = z
   .object({ title: z.string().max(MAX_TITLE), content: z.string().max(MAX_CONTENT), createdAt: date })
   .strict();
-export const encryptedHistorySchema = z
+const encryptedHistorySchema = z
   .object({ title: z.string().max(MAX_TITLE), encryptedBody: portablePayloadSchema.nullable(), createdAt: date })
   .strict();
 
-export const portableNoteSchema = z
+const portableNoteSchema = z
   .object({
     ...commonTier,
     content: z.string().max(MAX_CONTENT),
     history: z.array(plainHistorySchema).max(MAX_VERSIONS),
   })
   .strict();
-export const portableSecretSchema = z
+const portableSecretSchema = z
   .object({
     ...commonTier,
     encryptedBody: portablePayloadSchema.nullable(),
     history: z.array(encryptedHistorySchema).max(MAX_VERSIONS),
   })
   .strict();
-export const portableSealSchema = z
+const portableSealSchema = z
   .object({
     ...commonTier,
     encryptedBody: portablePayloadSchema.nullable(),
@@ -139,7 +140,7 @@ export const portableSealSchema = z
     history: z.array(encryptedHistorySchema).max(MAX_VERSIONS),
   })
   .strict();
-export const portableAuthenticatorSchema = z
+const portableAuthenticatorSchema = z
   .object({
     id,
     payload: portablePayloadSchema.refine((value) => value.ciphertext.length <= MAX_OTP_CIPHER).nullable(),
@@ -212,13 +213,7 @@ const manifestBaseSchema = z
         vaultKeyId: base64url32.nullable(),
       })
       .strict(),
-    selection: z
-      .array(
-        z.enum(
-          VAULT_EXPORT_CATEGORIES as [(typeof VAULT_EXPORT_CATEGORIES)[number], ...typeof VAULT_EXPORT_CATEGORIES],
-        ),
-      )
-      .max(4),
+    selection: z.array(z.enum(VAULT_CATEGORIES)).max(4),
     counts: countsSchema,
     categoryBytes: z
       .object({

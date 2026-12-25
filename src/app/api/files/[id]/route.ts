@@ -1,12 +1,12 @@
 import { NextResponse } from 'next/server';
 
 import { deleteFileAttachment, getFileAttachment } from '@/controllers/files';
-import { RouteAuthError, withSession } from '@/lib/routeAuth';
-import { streamFromS3 } from '@/lib/s3';
+import { RouteAuthError, withSession } from '@/server/auth/routeAuth';
+import { streamFromS3 } from '@/server/storage/s3';
 
 export const runtime = 'nodejs';
 
-export const GET = withSession(async (req, { userId, params: { id } }) => {
+export const GET = withSession(async (_req, { userId, params: { id } }) => {
   const doc = await getFileAttachment(id, userId);
   if (!doc) throw new RouteAuthError(404, 'Not found');
 

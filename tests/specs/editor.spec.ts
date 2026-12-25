@@ -18,7 +18,7 @@ test.describe('keyboard formatting', () => {
     const notesPage = new NotesPage(page);
     await notesPage.signInDirectly(account.address);
     await notesPage.openInEditMode(title);
-    await page.keyboard.press('Meta+b');
+    await page.keyboard.press('ControlOrMeta+b');
     await page.keyboard.type('bold text');
 
     const content = await notesPage.saveAndGetContent(note._id.toString());
@@ -33,7 +33,7 @@ test.describe('keyboard formatting', () => {
     const notesPage = new NotesPage(page);
     await notesPage.signInDirectly(account.address);
     await notesPage.openInEditMode(title);
-    await page.keyboard.press('Meta+i');
+    await page.keyboard.press('ControlOrMeta+i');
     await page.keyboard.type('italic text');
 
     const content = await notesPage.saveAndGetContent(note._id.toString());
@@ -48,7 +48,7 @@ test.describe('keyboard formatting', () => {
     const notesPage = new NotesPage(page);
     await notesPage.signInDirectly(account.address);
     await notesPage.openInEditMode(title);
-    await page.keyboard.press('Meta+u');
+    await page.keyboard.press('ControlOrMeta+u');
     await page.keyboard.type('underlined text');
 
     const content = await notesPage.saveAndGetContent(note._id.toString());
@@ -63,7 +63,7 @@ test.describe('keyboard formatting', () => {
     const notesPage = new NotesPage(page);
     await notesPage.signInDirectly(account.address);
     await notesPage.openInEditMode(title);
-    await page.keyboard.press('Meta+Shift+s');
+    await page.keyboard.press('ControlOrMeta+Shift+s');
     await page.keyboard.type('struck text');
 
     const content = await notesPage.saveAndGetContent(note._id.toString());
@@ -526,7 +526,7 @@ test.describe('formatting toolbar', () => {
     const notesPage = new NotesPage(page);
     await notesPage.signInDirectly(account.address);
     await notesPage.openInEditMode(title);
-    await page.keyboard.press('Meta+a');
+    await page.keyboard.press('ControlOrMeta+a');
     await openToolbar(notesPage);
     await page.getByTitle('Clear formatting').click();
 

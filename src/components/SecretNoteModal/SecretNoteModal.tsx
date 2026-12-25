@@ -1,45 +1,32 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { toast } from 'sonner';
-import {
-  useCreateSecret,
-  useDeleteSecret,
-  useUndeleteSecret,
-  useUpdateSecret,
-  type CachedSecretNote,
-} from '@/hooks/useSecretMutations';
-import { useVersions, type EncryptedVersion } from '@/hooks/useVersions';
-import { useDecryptedVersions } from '@/hooks/useDecryptedVersions';
-import { CURRENT_VERSION_ID, type DisplayVersion } from '@/components/VersionHistoryModal/VersionHistoryModal';
-import { useNoteModalMeta } from '@/hooks/useNoteModalMeta';
-import { TiptapEditor } from '@/components/TiptapEditor/TiptapEditor';
-import { FormattingToolbar, FormatToggleButton } from '@/components/TiptapEditor/FormattingToolbar';
-import { useEncryption } from '@/contexts/EncryptionContext';
+import { LazyVersionHistoryModal } from '@/components/VersionHistoryModal/LazyVersionHistoryModal';
 import { NoteContentVeil } from '@/components/NoteContentVeil/NoteContentVeil';
-import { FileEncryptionProvider } from '@/contexts/FileEncryptionContext';
-import { useEncryptionGuard } from '@/hooks/useEncryptionGuard';
-import { useRehydratingEncryptionAction } from '@/hooks/useRehydratingEncryptionAction';
-import { decryptSecretBody, encryptSecretBody } from '@/lib/crypto';
-import type { EncryptedPayload } from '@/types/crypto';
-import { extractFileIds } from '@/lib/fileIds';
 import { SharedNoteModal } from '@/components/SharedNoteModal/SharedNoteModal';
-import { NoteActionsMenu } from '@/components/NoteActionsMenu/NoteActionsMenu';
-import { ConfirmDiscardDialog } from '@/components/ConfirmDiscardDialog/ConfirmDiscardDialog';
+import { TiptapEditor } from '@/components/TiptapEditor/TiptapEditor';
+import { useEncryption } from '@/contexts/EncryptionContext';
+import { FileEncryptionProvider } from '@/contexts/FileEncryptionContext';
+import { useCloseOnLock } from '@/hooks/useCloseOnLock';
+import { useDecryptedVersions } from '@/hooks/useDecryptedVersions';
 import { useDraftRecovery } from '@/hooks/useDraftRecovery';
-import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
-import { getNoteSaveError } from '@/lib/noteSaveValidation';
-import { deleteNoteWithUndo } from '@/lib/deleteNoteWithUndo';
+import { useNoteModalMeta } from '@/hooks/useNoteModalMeta';
 import { usePromoteSecretToSeal } from '@/hooks/usePromotions';
-
-const VersionHistoryModal = dynamic(
-  () => import('@/components/VersionHistoryModal/VersionHistoryModal').then((m) => m.VersionHistoryModal),
-  { ssr: false },
-);
+import { useProtectedAction } from '@/hooks/useProtectedAction';
+import { useCreateSecret, useDeleteSecret, useUndeleteSecret, useUpdateSecret } from '@/hooks/useSecretMutations';
+import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
+import { useVersions, type PlainVersion } from '@/hooks/useVersions';
+import { decryptSecretBody, encryptSecretBody } from '@/lib/crypto';
+import { deleteNoteWithUndo } from '@/lib/deleteNoteWithUndo';
+import { extractFileIds } from '@/lib/fileIds';
+import { getNoteSaveError } from '@/lib/noteSaveValidation';
+import type { CachedSecretNote } from '@/lib/tiers';
+import type { EncryptedPayload } from '@/types/crypto';
 
 const SecretPromotionDialog = dynamic(
-  () => import('@/components/PromotionDialog/PromotionDialog').then((module) => module.SecretPromotionDialog),
+  () => import('@/components/PromotionDialog/SecretPromotionDialog').then((module) => module.SecretPromotionDialog),
   { ssr: false },
 );
 
@@ -49,10 +36,16 @@ type SecretNoteModalProps = {
   onClose: () => void;
 };
 
+/** An empty body is stored as no body at all, not as encrypted nothing. */
+const encryptBody = async (mek: CryptoKey, content: string) =>
+  content.trim() ? encryptSecretBody(mek, content) : null;
+
 export function SecretNoteModal({ note, decryptedContent, onClose }: SecretNoteModalProps) {
-  const guard = useEncryptionGuard();
-  const { mek, phase, lockType, lockSerial, rehydrate: ctxRehydrate } = useEncryption();
+  const { mek, phase } = useEncryption();
   const [content, setContent] = useState(decryptedContent);
+  // The body as last saved. Ticking a checkbox saves without entering edit
+  // mode, so this moves on its own rather than following the `note` prop.
+  const savedContentRef = useRef(decryptedContent);
   const [saving, setSaving] = useState(false);
   const [promotionOpen, setPromotionOpen] = useState(false);
 
@@ -62,79 +55,16 @@ export function SecretNoteModal({ note, decryptedContent, onClose }: SecretNoteM
   const createSecret = useCreateSecret();
   const promoteSecret = usePromoteSecretToSeal();
 
-  const {
-    noteId,
-    editing,
-    setEditing,
-    title,
-    setTitle,
-    savedTitle,
-    setSavedTitle,
-    isArchived,
-    color,
-    pattern,
-    stylePickerOpen,
-    setStylePickerOpen,
-    updatedAt,
-    setUpdatedAt,
-    showFormatBar,
-    setShowFormatBar,
-    editor,
-    setEditor,
-    isUploading,
-    setIsUploading,
-    pinned,
-    expiresAt,
-    burnAfterReading,
-    tags,
-    historyOpen,
-    setHistoryOpen,
-    historyWasOpen,
-    setHistoryWasOpen,
-    menuOpened,
-    setMenuOpened,
-    handleArchiveToggle,
-    handleColorChange,
-    handlePatternChange,
-    handleTagsChange,
-    handleTogglePinned,
-    handleSetExpiry,
-    wasInitiallyBurning,
-    snoozedUntil,
-    returnedFromSnooze,
-    handleSnooze,
-  } = useNoteModalMeta(note, (patch, onError) => {
-    void updateSecret.mutateAsync(patch).catch(() => onError?.());
-  });
-
-  // Tracks the last saved content baseline so checkbox auto-saves don't make isDirty true
-  const savedContentRef = useRef(decryptedContent);
-  const mountLockSerialRef = useRef(lockSerial);
+  const meta = useNoteModalMeta(note, updateSecret.mutateAsync);
+  const { noteId, editing, setEditing, title, setTitle, savedTitle, setSavedTitle, color, pattern, tags } = meta;
 
   const isDirty = editing && (title !== savedTitle || content !== savedContentRef.current);
-  const { showConfirm, confirmClose, onConfirmDiscard, onCancelClose } = useUnsavedChanges(isDirty);
-  const recovery = useDraftRecovery(
-    'secret',
-    { title, content: content ?? '', sourceId: noteId, color, pattern, tags },
-    isDirty,
-    mek,
-  );
-  const handleClose = () => confirmClose(onClose);
+  const recovery = useDraftRecovery('secret', { title, content, sourceId: noteId, color, pattern, tags }, isDirty, mek);
+  const { confirmClose, discardDialog } = useUnsavedChanges({ isDirty, onDiscard: recovery.discard, onClose });
+  useCloseOnLock({ editing, onClose, closeHistory: meta.closeHistory });
 
-  useEffect(() => {
-    if (phase === 'locked') setHistoryOpen(false);
-  }, [phase, setHistoryOpen]);
-
-  // Hard lock event: close modal if not editing.
-  // Uses lockSerial snapshotted at mount — safe to open modals while already locked.
-  useEffect(() => {
-    if (lockSerial > mountLockSerialRef.current && !editing) {
-      onClose();
-    }
-  }, [lockSerial, editing, onClose]);
-
-  const versionsQuery = useVersions<EncryptedVersion>('secrets', noteId, {
-    enabled: (menuOpened || historyOpen) && !promotionOpen,
+  const versionsQuery = useVersions('secrets', noteId, {
+    enabled: (meta.menuOpened || meta.historyOpen) && !promotionOpen,
   });
   const decryptVersionBody = useCallback(
     (payload: EncryptedPayload) =>
@@ -143,81 +73,39 @@ export function SecretNoteModal({ note, decryptedContent, onClose }: SecretNoteM
   );
   const versions = useDecryptedVersions(versionsQuery.data, mek ? decryptVersionBody : null);
 
-  const openHistory = () => {
-    void guard.execute(async () => {
-      setHistoryOpen(true);
-      setHistoryWasOpen(true);
-    });
+  const saveEdit = async (currentMek: CryptoKey) => {
+    const error = getNoteSaveError(title, content);
+    if (error) {
+      toast.error(error);
+      return;
+    }
+    setSaving(true);
+    try {
+      const encryptedBody = await encryptBody(currentMek, content);
+      const fileIds = extractFileIds(content);
+      recovery.save(
+        () => updateSecret.mutateAsync({ id: noteId, title, encryptedBody, fileIds }),
+        () => setEditing(true),
+        () => {
+          setSavedTitle(title);
+          savedContentRef.current = content;
+        },
+      );
+      meta.finishEditing();
+    } catch {
+      toast.error('Failed to prepare secret for saving');
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleRestored = (v: DisplayVersion) => {
-    setTitle(v.title);
-    setSavedTitle(v.title);
-    setContent(v.content);
-    savedContentRef.current = v.content;
-    setUpdatedAt(new Date().toISOString());
-  };
-
-  const handleDuplicate = (v: { title: string; content: string }) => {
-    void guard.execute(async (currentMek) => {
-      const encryptedBody = v.content.trim() ? await encryptSecretBody(currentMek, v.content) : null;
-      createSecret.mutate({ title: v.title, encryptedBody, color, pattern });
-    });
-  };
-
-  const handleDelete = () => {
-    deleteNoteWithUndo(
-      'Secret',
-      () => deleteSecret.mutate(noteId),
-      onClose,
-      () => undeleteSecret.mutate({ id: noteId, note }),
-    );
-  };
-
-  const performSave = useCallback(
-    async (currentMek: CryptoKey) => {
-      const error = getNoteSaveError(title, content);
-      if (error) {
-        toast.error(error);
-        return;
-      }
-      setSaving(true);
-      try {
-        const encryptedBody = content.trim() ? await encryptSecretBody(currentMek, content) : null;
-        const fileIds = extractFileIds(content);
-        recovery.save(
-          () => updateSecret.mutateAsync({ id: noteId, title, encryptedBody, fileIds }),
-          () => setEditing(true),
-          () => {
-            setSavedTitle(title);
-            savedContentRef.current = content;
-          },
-        );
-        setUpdatedAt(new Date().toISOString());
-        setEditing(false);
-        setShowFormatBar(false);
-      } catch {
-        toast.error('Failed to prepare secret for saving');
-      } finally {
-        setSaving(false);
-      }
-    },
-    [setSavedTitle, recovery, noteId, title, content, updateSecret, setEditing, setShowFormatBar, setUpdatedAt],
-  );
-
-  const runProtectedAction = useRehydratingEncryptionAction({
-    mek,
-    lockType,
-    rehydrate: ctxRehydrate,
-    execute: guard.execute,
-    actions: { save: performSave },
-  });
+  const { run, execute, passphraseDialog } = useProtectedAction({ save: saveEdit });
 
   const handleSave = async () => {
     recovery.flush();
     setSaving(true);
     try {
-      await runProtectedAction('save');
+      await run('save');
     } finally {
       setSaving(false);
     }
@@ -230,21 +118,57 @@ export function SecretNoteModal({ note, decryptedContent, onClose }: SecretNoteM
     setEditing(false);
   };
 
-  if (historyOpen && phase === 'unlocked') {
+  /** Outside edit mode the only thing that changes the body is a ticked checkbox, saved as it happens. */
+  const handleContentChange = (html: string) => {
+    setContent(html);
+    if (editing || !mek) return;
+    recovery.save(
+      async () => updateSecret.mutateAsync({ id: noteId, encryptedBody: await encryptBody(mek, html) }),
+      () => setEditing(true),
+      () => {
+        savedContentRef.current = html;
+      },
+      { content: html },
+    );
+  };
+
+  const handleRestored = (version: PlainVersion) => {
+    meta.applyRestoredTitle(version.title);
+    setContent(version.content);
+    savedContentRef.current = version.content;
+  };
+
+  const handleDuplicate = (version: { title: string; content: string }) => {
+    void execute(async (currentMek) => {
+      const encryptedBody = await encryptBody(currentMek, version.content);
+      createSecret.mutate({ title: version.title, encryptedBody, color, pattern });
+    });
+  };
+
+  const handleDelete = () => {
+    deleteNoteWithUndo(
+      'Secret',
+      () => deleteSecret.mutate(noteId),
+      onClose,
+      () => undeleteSecret.mutate({ id: noteId, note }),
+    );
+  };
+
+  if (meta.historyOpen && phase === 'unlocked') {
     return (
       <>
-        <VersionHistoryModal
+        <LazyVersionHistoryModal
           tier="secrets"
           noteId={noteId}
           color={color}
           pattern={pattern}
-          current={{ _id: CURRENT_VERSION_ID, title, content, createdAt: updatedAt }}
+          head={{ title, content, createdAt: meta.updatedAt }}
           versions={versions}
-          onClose={() => setHistoryOpen(false)}
+          onClose={meta.closeHistory}
           onRestored={handleRestored}
           onDuplicate={handleDuplicate}
         />
-        {guard.PassphraseGuard}
+        {passphraseDialog}
       </>
     );
   }
@@ -252,84 +176,28 @@ export function SecretNoteModal({ note, decryptedContent, onClose }: SecretNoteM
   return (
     <>
       <SharedNoteModal
-        animateIn={!historyWasOpen}
-        title={title}
-        editing={editing}
-        onTitleChange={setTitle}
-        color={color}
-        pattern={pattern}
-        onColorChange={handleColorChange}
-        onPatternChange={handlePatternChange}
-        tags={tags}
-        onTagsChange={handleTagsChange}
-        isDirty={isDirty}
-        stylePickerOpen={stylePickerOpen}
-        onStylePickerOpenChange={setStylePickerOpen}
-        onEditToggle={() => setEditing(!editing)}
-        onClose={handleClose}
-        disableClose={editing}
-        updatedAt={updatedAt}
+        meta={meta}
         createdAt={note.createdAt}
+        isDirty={isDirty}
+        saving={saving}
         onSave={handleSave}
         onCancel={handleCancel}
-        saving={saving}
-        isArchived={isArchived}
-        onArchive={handleArchiveToggle}
+        onClose={confirmClose}
         onDelete={handleDelete}
-        disableSave={isUploading}
-        toolbar={<FormattingToolbar editor={editor} isOpen={showFormatBar} showFileUpload />}
-        formatToggle={<FormatToggleButton isActive={showFormatBar} onToggle={() => setShowFormatBar((v) => !v)} />}
-        pinned={pinned}
-        onUnpin={() => handleTogglePinned(false)}
-        expiresAt={expiresAt}
-        burnAfterReading={wasInitiallyBurning && burnAfterReading}
-        snoozedUntil={snoozedUntil}
-        returnedFromSnooze={returnedFromSnooze}
-        moreActions={
-          <NoteActionsMenu
-            pinned={pinned}
-            onTogglePinned={handleTogglePinned}
-            expiresAt={expiresAt}
-            burnAfterReading={burnAfterReading}
-            onSetExpiry={handleSetExpiry}
-            snoozedUntil={snoozedUntil}
-            onSnooze={noteId.startsWith('temp-') ? undefined : handleSnooze}
-            onVersionHistory={openHistory}
-            onOpenChange={(open) => open && setMenuOpened(true)}
-            promotion={{
-              label: 'Promote to Seals',
-              disabled: Boolean(burnAfterReading && expiresAt),
-              onSelect: () => setPromotionOpen(true),
-            }}
-          />
-        }
+        onOpenHistory={() => void execute(async () => meta.openHistory())}
+        promotion={{ label: 'Promote to Seals', onSelect: () => setPromotionOpen(true) }}
       >
         <NoteContentVeil ciphertext={note.encryptedBody?.ciphertext}>
           <FileEncryptionProvider mek={mek}>
             <TiptapEditor
               key={editing ? 'editing' : 'viewing'}
               content={content}
-              onChange={async (html) => {
-                setContent(html);
-                if (!editing && guard.isMekAvailable) {
-                  recovery.save(
-                    async () => {
-                      const encryptedBody = html.trim() ? await encryptSecretBody(mek!, html) : null;
-                      return updateSecret.mutateAsync({ id: noteId, encryptedBody });
-                    },
-                    () => setEditing(true),
-                    () => {
-                      savedContentRef.current = html;
-                    },
-                    { content: html },
-                  );
-                }
-              }}
+              onChange={handleContentChange}
               editable={editing}
               placeholder="Write your secret…"
-              onEditorReady={setEditor}
+              onEditorReady={meta.setEditor}
               allowFileUpload
-              onUploadingChange={setIsUploading}
+              onUploadingChange={meta.setIsUploading}
               fileEncryptionCtx={mek ? { mek } : undefined}
               requiresEncryption
             />
@@ -348,17 +216,8 @@ export function SecretNoteModal({ note, decryptedContent, onClose }: SecretNoteM
         />
       )}
 
-      {guard.PassphraseGuard}
-
-      {showConfirm && (
-        <ConfirmDiscardDialog
-          onDiscard={() => {
-            recovery.discard();
-            onConfirmDiscard();
-          }}
-          onCancel={onCancelClose}
-        />
-      )}
+      {passphraseDialog}
+      {discardDialog}
     </>
   );
 }

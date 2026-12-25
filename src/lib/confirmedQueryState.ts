@@ -1,5 +1,8 @@
 import { hashKey, type QueryClient, type DehydratedState, type InfiniteData } from '@tanstack/react-query';
 import { rollbackListItem, sortTierList, type Snapshot, type WithId } from '@/lib/queryCache';
+import { readTierQueryKey } from '@/lib/tierQueryKey';
+import { isTempId } from '@/lib/tempId';
+import { isTier } from '@/lib/tiers';
 
 type List = InfiniteData<WithId[]>;
 type PendingEdit = {
@@ -9,9 +12,7 @@ type PendingEdit = {
   patch?: Partial<WithId>;
 };
 
-const isTier = (root: unknown) => root === 'notes' || root === 'secrets' || root === 'seals';
-
-const temporary = (note: WithId) => note._id.startsWith('temp-');
+const temporary = (note: WithId) => isTempId(note._id);
 
 // Older snapshots can contain abandoned optimistic creates. Reuse clean pages.
 function withoutTemporaryRows(data: List): List {
@@ -42,7 +43,10 @@ export function confirmedQueryState(client: QueryClient, state: DehydratedState)
       const current = lists.get(hash);
       if (!current) continue;
       const restored = rollbackListItem(current, before, id, context.patch, context.reordered);
-      const resort = !key[3] && context.patch && ('pinned' in context.patch || 'snoozedUntil' in context.patch);
+      const resort =
+        !readTierQueryKey(key).isSearch &&
+        context.patch &&
+        ('pinned' in context.patch || 'snoozedUntil' in context.patch);
       lists.set(hash, resort ? sortTierList(restored) : restored);
     }
   }

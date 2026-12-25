@@ -1,4 +1,4 @@
-import { QueryClient, InfiniteData } from '@tanstack/react-query';
+import { QueryClient, type InfiniteData } from '@tanstack/react-query';
 import {
   insertAtTop,
   filterOut,

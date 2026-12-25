@@ -1,5 +1,5 @@
 import { attachmentAggregate, authenticatorAggregate, canonicalJson, tierAggregate } from './aggregate';
-import type { VaultExportCategory } from './exportTypes';
+import type { VaultCategory } from './categories';
 import type {
   PortableAttachment,
   PortableAuthenticator,
@@ -30,7 +30,7 @@ export type ImportDecision = 'keep' | 'replace' | 'copy';
  */
 export type AttachmentBlock = 'attachment-in-use' | 'attachment-recently-deleted';
 
-type TierCategory = Exclude<VaultExportCategory, 'authenticators'>;
+type TierCategory = Exclude<VaultCategory, 'authenticators'>;
 type ArchiveRecord = PortableTierRecord | PortableAuthenticator;
 type ArchiveAttachment = VaultImportAnalysis['attachments'][number];
 
@@ -46,7 +46,7 @@ export type ImportRecordSummary = {
 };
 
 export type ImportConflict = {
-  category: VaultExportCategory;
+  category: VaultCategory;
   id: string;
   /** The destination digest reviewed; commit refuses if it has changed. */
   expected: string;
@@ -60,14 +60,14 @@ export type ImportConflict = {
 /** A new record that cannot be inserted: one of its attachment ids is taken
  * here by a different file, and bodies name attachments by id. */
 export type ImportBlocked = {
-  category: VaultExportCategory;
+  category: VaultCategory;
   id: string;
   archive: ImportRecordSummary;
   reason: AttachmentBlock;
 };
 
 export type ImportComparison = {
-  counts: Record<VaultExportCategory, { new: number; identical: number; conflict: number; blocked: number }>;
+  counts: Record<VaultCategory, { new: number; identical: number; conflict: number; blocked: number }>;
   conflicts: ImportConflict[];
   blocked: ImportBlocked[];
 };
@@ -83,7 +83,7 @@ export type ImportComparisonState = {
   comparison: ImportComparison;
 };
 
-const key = (category: VaultExportCategory, id: string) => `${category}:${id}`;
+const key = (category: VaultCategory, id: string) => `${category}:${id}`;
 
 function summarize(record: ArchiveRecord): ImportRecordSummary {
   const tier = 'title' in record;
@@ -106,7 +106,7 @@ function summarizeExisting(row: VaultImportLookupRecord): ImportRecordSummary {
 
 /** The archived record's aggregate digest, comparable with the server's. */
 export function archiveDigest(
-  category: VaultExportCategory,
+  category: VaultCategory,
   record: ArchiveRecord,
   tagNames: Map<string, string>,
   attachments: Map<string, ArchiveAttachment>,
@@ -132,8 +132,8 @@ const attachmentDigest = (attachment: PortableAttachment, hash: (text: string) =
 
 export function compareArchive(
   analysis: VaultImportAnalysis,
-  records: Record<VaultExportCategory, ArchiveRecord[]>,
-  existing: Record<VaultExportCategory, Map<string, VaultImportLookupRecord>>,
+  records: Record<VaultCategory, ArchiveRecord[]>,
+  existing: Record<VaultCategory, Map<string, VaultImportLookupRecord>>,
   existingFiles: Map<string, VaultImportLookupAttachment>,
   hash: (text: string) => string,
 ): ImportComparisonState {
@@ -151,7 +151,7 @@ export function compareArchive(
     blocked: [],
   };
 
-  for (const category of Object.keys(records) as VaultExportCategory[]) {
+  for (const category of Object.keys(records) as VaultCategory[]) {
     for (const record of records[category]) {
       const refs = 'attachmentRefs' in record ? record.attachmentRefs : [];
       // Attachment ids this account already holds, split by whether the row
@@ -212,7 +212,7 @@ export function compareArchive(
 
 export type ImportPlanResult = {
   plan: VaultImportPlan;
-  staged: Record<VaultExportCategory, VaultImportStagedRecord[]>;
+  staged: Record<VaultCategory, VaultImportStagedRecord[]>;
   /** Archived attachment ids to upload. */
   uploads: Set<string>;
 };
@@ -221,7 +221,7 @@ export type ImportPlanResult = {
  * kept as it is; a decision the comparison ruled out is refused. */
 export function buildImportPlan(
   analysis: VaultImportAnalysis,
-  records: Record<VaultExportCategory, ArchiveRecord[]>,
+  records: Record<VaultCategory, ArchiveRecord[]>,
   state: ImportComparisonState,
   decisions: Map<string, ImportDecision>,
   tagPolicy: VaultImportTagPolicy,
@@ -233,7 +233,7 @@ export function buildImportPlan(
   const staged: ImportPlanResult['staged'] = { notes: [], secrets: [], seals: [], authenticators: [] };
   const uploads = new Set<string>();
 
-  for (const category of Object.keys(records) as VaultExportCategory[]) {
+  for (const category of Object.keys(records) as VaultCategory[]) {
     for (const record of records[category]) {
       const status = state.statuses.get(key(category, record.id));
       if (!status || status.kind === 'identical' || status.kind === 'blocked') continue;

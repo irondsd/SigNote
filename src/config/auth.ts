@@ -5,17 +5,16 @@ import type { NextAuthOptions } from 'next-auth';
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server';
 import { v7 as uuidv7 } from 'uuid';
 
-import { revokeSessionBySid } from '@/controllers/authSessions';
+import { revokeSessionBySid, captureSessionEpoch } from '@/controllers/authSessions';
 import { getDisplayName, upsertEmailUser, upsertSiweUser, upsertGoogleUser } from '@/controllers/users';
 import { consumeSignInCode } from '@/controllers/emailSignInCodes';
 import { consumeChallenge } from '@/controllers/passkeyChallenges';
 import { createPasskeyUser, findPasskeyByCredentialId, recordPasskeyUse } from '@/controllers/passkeys';
-import { sendWelcomeEmail } from '@/lib/notificationEmails';
-import { readWebAuthnChallenge, verifyPasskeyAuthentication, verifyPasskeyRegistration } from '@/lib/passkeys';
-import { validateSiweCredentials } from '@/lib/siwe';
-import { resolveSignInClient } from '@/lib/authClient';
+import { sendWelcomeEmail } from '@/server/mail/notificationEmails';
+import { readWebAuthnChallenge, verifyPasskeyAuthentication, verifyPasskeyRegistration } from '@/server/auth/passkeys';
+import { validateSiweCredentials } from '@/server/auth/siwe';
+import { resolveSignInClient } from '@/server/auth/authClient';
 import { AUTH_SESSION_MAX_AGE_SECONDS, AUTH_SESSION_UPDATE_AGE_SECONDS } from '@/config/authConstants';
-import { captureSessionEpoch } from '@/controllers/authSessions';
 import { VaultConflictError } from '@/db/encryptionState';
 
 export const authOptions: NextAuthOptions = {

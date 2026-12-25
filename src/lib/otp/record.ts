@@ -16,10 +16,10 @@ import type { EncryptedPayload } from '@/types/crypto';
 import { decodeBase32, normalizeBase32 } from './base32';
 import { OTP_ALGORITHMS, totp, type OtpAlgorithm, type OtpDigits } from './totp';
 
-export const MAX_ISSUER_LENGTH = 128;
-export const MAX_ACCOUNT_LENGTH = 256;
-export const MAX_NOTE_LENGTH = 512;
-export const MAX_SECRET_LENGTH = 512;
+const MAX_ISSUER_LENGTH = 128;
+const MAX_ACCOUNT_LENGTH = 256;
+const MAX_NOTE_LENGTH = 512;
+const MAX_SECRET_LENGTH = 512;
 
 /** The decrypted body. `v` is the payload format, bumped only by a shape change. */
 export const otpSecretsSchema = z.object({

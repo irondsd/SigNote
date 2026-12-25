@@ -36,7 +36,3 @@ export async function rotationDigest(value: unknown): Promise<string> {
   const json = JSON.stringify(canonical(value));
   return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(json)));
 }
-
-/** The canonical serialization itself, for byte budgeting before a request. */
-export const rotationSerializedBytes = (value: unknown): number =>
-  new TextEncoder().encode(JSON.stringify(value)).length;

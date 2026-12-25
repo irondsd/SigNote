@@ -1,18 +1,20 @@
 'use client';
 
+import type { Tier } from '@/lib/tiers';
 import { cn } from '@/utils/cn';
 import s from './TierToggle.module.scss';
 import { InlineSvg } from '@irondsd/inline-svg';
 
-export type TierKey = 'notes' | 'secrets' | 'seals';
-export type TierSet = Set<TierKey>;
-export type TierCounts = Partial<Record<TierKey, { count: number; more: boolean }>>;
+export type TierSet = Set<Tier>;
+/** `more` marks the count as a lower bound: the API reports no total. */
+export type TierCount = { count: number; more: boolean };
+export type TierCounts = Partial<Record<Tier, TierCount>>;
 
-const TIERS = [
-  { key: 'notes' as const, label: 'Notes', icon: 'notes.svg' },
-  { key: 'secrets' as const, label: 'Secrets', icon: 'secrets.svg' },
-  { key: 'seals' as const, label: 'Seals', icon: 'seals.svg' },
-] as const;
+const SEGMENTS = [
+  { key: 'notes', label: 'Notes', icon: 'notes.svg' },
+  { key: 'secrets', label: 'Secrets', icon: 'secrets.svg' },
+  { key: 'seals', label: 'Seals', icon: 'seals.svg' },
+] as const satisfies { key: Tier; label: string; icon: string }[];
 
 type TierToggleProps = {
   active: TierSet;
@@ -22,7 +24,7 @@ type TierToggleProps = {
 };
 
 export function TierToggle({ active, onChange, counts, showCounts }: TierToggleProps) {
-  const toggle = (key: 'notes' | 'secrets' | 'seals') => {
+  const toggle = (key: Tier) => {
     const next = new Set(active);
     if (next.has(key)) {
       if (next.size > 1) next.delete(key);
@@ -34,7 +36,7 @@ export function TierToggle({ active, onChange, counts, showCounts }: TierToggleP
 
   return (
     <div className={s.segmented} role="group" aria-label="Filter by tier">
-      {TIERS.map(({ key, label, icon }) => {
+      {SEGMENTS.map(({ key, label, icon }) => {
         const isActive = active.has(key);
         const c = counts?.[key];
         return (

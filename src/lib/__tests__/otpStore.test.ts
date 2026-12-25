@@ -9,7 +9,6 @@ import {
   listVaultUserIds,
   loadRecords,
   loadVault,
-  putRecord,
   removeAllVaults,
   removeVault,
   replaceRecords,
@@ -135,15 +134,6 @@ describe('record cache', () => {
     const [stored] = await loadRecords(ALICE);
     expect(stored.payload).toBeNull();
     expect(stored.deletedAt).not.toBeNull();
-  });
-
-  it('upserts a single record in place', async () => {
-    await replaceRecords(ALICE, [record('a', { revision: 1 })]);
-    await putRecord(record('a', { revision: 2, archived: true }));
-
-    const rows = await loadRecords(ALICE);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ revision: 2, archived: true });
   });
 
   it('carries the presentation columns through', async () => {

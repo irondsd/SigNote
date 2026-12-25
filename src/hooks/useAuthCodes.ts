@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { codeForRecord } from '@/lib/otp/record';
 import { msUntilNextStep, secondsRemaining, totpCounter } from '@/lib/otp/totp';
-import type { AuthRecord } from '@/contexts/OtpVaultContext';
+import type { AuthRecord } from '@/contexts/otpVault/types';
 
 const TICK_MS = 250;
 

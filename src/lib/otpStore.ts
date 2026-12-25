@@ -12,9 +12,12 @@
  * device removal and a profile-generation mismatch.
  */
 
+import type { NoteColor, NotePattern } from '@/config/noteStyles';
 import type { BiometricWrap } from '@/lib/otpBiometric';
 
 const DB_NAME = 'signote-otp';
+/** Tells every tab about a vault this browser no longer holds. */
+export const OTP_CHANNEL = 'signote-otp';
 const DB_VERSION = 1;
 const VAULTS = 'vaults';
 const RECORDS = 'records';
@@ -66,8 +69,8 @@ export type OtpCachedRecord = {
   position: number;
   revision: number;
   archived: boolean;
-  color: string | null;
-  pattern: string | null;
+  color: NoteColor | null;
+  pattern: NotePattern | null;
   updatedAt: string;
   deletedAt: string | null;
 };
@@ -196,10 +199,6 @@ export async function replaceRecords(userId: string, records: OtpCachedRecord[])
   });
 }
 
-export async function putRecord(record: OtpCachedRecord): Promise<void> {
-  await run(RECORDS, 'readwrite', (s) => s.put(record));
-}
-
 // ─── Removal ─────────────────────────────────────────────────────────────────
 
 /** Explicit device removal, or a profile-generation mismatch. Nothing else. */
@@ -253,7 +252,7 @@ export async function removeAllVaults(): Promise<void> {
 /** Disarms tabs that may already hold the removed key in memory. */
 export function announceVaultRemoval(userId: string): void {
   if (typeof BroadcastChannel === 'undefined') return;
-  const channel = new BroadcastChannel('signote-otp');
+  const channel = new BroadcastChannel(OTP_CHANNEL);
   channel.postMessage({ type: 'vault-removed', userId });
   channel.close();
 }

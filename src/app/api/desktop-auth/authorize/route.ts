@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { authorizeDesktopAuthAttempt } from '@/controllers/desktopAuth';
-import { acceptsJson, isSameOriginMutation } from '@/lib/requestSecurity';
-import { RouteAuthError, withSession } from '@/lib/routeAuth';
+import { acceptsJson, isSameOriginMutation } from '@/server/auth/requestSecurity';
+import { RouteAuthError, withSession } from '@/server/auth/routeAuth';
 import { authorizeDesktopAttemptSchema } from '@/server/schemas/desktopAuth';
 
 export const runtime = 'nodejs';

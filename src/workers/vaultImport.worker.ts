@@ -2,7 +2,7 @@
 
 import sodium from 'libsodium-wrappers-sumo';
 
-import type { VaultExportCategory } from '@/lib/vaultBackup/exportTypes';
+import { VAULT_CATEGORIES, type VaultCategory } from '@/lib/vaultBackup/categories';
 import {
   parseVaultImportArchive,
   visitVaultImportAttachments,
@@ -42,7 +42,6 @@ type Output =
   | { type: 'staged' }
   | { type: 'error'; code: string };
 
-const CATEGORIES: VaultExportCategory[] = ['notes', 'secrets', 'seals', 'authenticators'];
 const LOOKUP_BATCH = 200;
 
 const scope = self as DedicatedWorkerGlobalScope;
@@ -121,8 +120,8 @@ async function compare(operationId: string, generation: number) {
   if (!parsed || abort) throw new Error('IMPORT_NOT_ANALYZED');
   abort = new AbortController();
   await sodium.ready;
-  const existing = {} as Record<VaultExportCategory, Map<string, VaultImportLookupRecord>>;
-  for (const category of CATEGORIES) {
+  const existing = {} as Record<VaultCategory, Map<string, VaultImportLookupRecord>>;
+  for (const category of VAULT_CATEGORIES) {
     const ids = parsed.records[category].map((record) => record.id);
     const rows = ids.length ? await lookup<VaultImportLookupRecord>(operationId, generation, category, ids) : [];
     existing[category] = new Map(rows.map((row) => [row.id, row]));
@@ -154,17 +153,17 @@ async function stage(operationId: string, generation: number) {
   if (!parsed || !source || !planned || abort) throw new Error('IMPORT_NOT_PLANNED');
   abort = new AbortController();
   const { staged, uploads, plan: expected } = planned;
-  const totalRecords = CATEGORIES.reduce((total, category) => total + staged[category].length, 0);
+  const totalRecords = VAULT_CATEGORIES.reduce((total, category) => total + staged[category].length, 0);
   const totalItems = totalRecords + uploads.size;
   let itemsProcessed = 0;
   let bytesProcessed = 0;
   const encoder = new TextEncoder();
-  const recordBytes = CATEGORIES.reduce(
+  const recordBytes = VAULT_CATEGORIES.reduce(
     (total, category) => total + encoder.encode(JSON.stringify(staged[category])).byteLength,
     0,
   );
   const byteCount = recordBytes + expected.expectedAttachmentBytes;
-  for (const category of CATEGORIES) {
+  for (const category of VAULT_CATEGORIES) {
     for (const request of planStagingRequests(staged[category])) {
       const body = JSON.stringify(
         request.kind === 'records' ? request.records : { id: request.id, versions: request.versions },

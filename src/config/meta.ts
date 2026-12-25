@@ -7,7 +7,7 @@ export const SITE_NAME = 'SigNote';
 /** What the product is, in one line. Also the OG image's subtitle. */
 export const SITE_TAGLINE = 'End-to-end encrypted notes';
 
-export const SITE_TITLE = `${SITE_NAME} — ${SITE_TAGLINE}`;
+const SITE_TITLE = `${SITE_NAME} — ${SITE_TAGLINE}`;
 
 /**
  * Kept at roughly a search snippet's length, and deliberately not tied to any
@@ -74,7 +74,7 @@ export function getSiteUrl() {
   );
 }
 
-export const siteUrl = getSiteUrl();
+const siteUrl = getSiteUrl();
 
 export const viewport: Viewport = {
   colorScheme: 'light dark',

@@ -32,7 +32,7 @@ export const sessionsRouter = router({
     return { revoked: true as const, wasCurrent: input.id === ctx.sid };
   }),
 
-  // Revoke every other session (old DELETE /api/sessions).
+  // Revoke every other session.
   revokeOthers: protectedProcedure.mutation(async ({ ctx }) => {
     const revoked = await revokeAllOtherSessions(ctx.userId, ctx.sid);
     return { revoked };

@@ -1,14 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
 import { toast } from 'sonner';
+import type { RouterOutputs } from '@/lib/routerOutputs';
 import { trpcClient } from '@/lib/trpcClient';
 
-export type NotificationSettings = {
-  /** Null when the account has no address yet — a wallet-only sign-in. */
-  email: string | null;
-  productNews: boolean;
-  signInAlerts: boolean;
-};
+/** `email` is null while the account has no address — a wallet-only sign-in. */
+export type NotificationSettings = RouterOutputs['notifications']['get'];
 
 export type NotificationPatch = Partial<Omit<NotificationSettings, 'email'>>;
 
@@ -18,7 +15,7 @@ export const useNotificationSettings = () => {
 
   return useQuery({
     queryKey: ['notification-settings', userId],
-    queryFn: async () => (await trpcClient.notifications.get.query()) as unknown as NotificationSettings,
+    queryFn: () => trpcClient.notifications.get.query(),
     enabled: userId !== undefined,
   });
 };

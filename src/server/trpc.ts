@@ -2,7 +2,7 @@ import { startTiming } from '@/server/notesTiming';
 import { initTRPC, TRPCError } from '@trpc/server';
 
 import { withRequestGeneration, VaultConflictError } from '@/db/encryptionState';
-import { RouteAuthError, authenticateRequest } from '@/lib/routeAuth';
+import { RouteAuthError, authenticateRequest } from '@/server/auth/routeAuth';
 import type { Context } from './context';
 
 /**

@@ -111,5 +111,4 @@ export {
   observeDraftFreeze,
   resetDraftFreeze,
   thawDraftWriting,
-  type FreezeMessage,
 } from '@/lib/draftFreeze';

@@ -1,12 +1,11 @@
-import type { VaultExportCategory, VaultExportCounts, VaultExportSelection } from '@/db/schema';
+import type { VaultExportCounts, VaultExportSelection } from '@/db/schema';
+import type { VaultCategory } from './categories';
 
 export const VAULT_EXPORT_MIME = 'application/vnd.signote.vault';
 export const VAULT_EXPORT_FORMAT_VERSION = 1 as const;
 export const VAULT_EXPORT_MIN_READER_VERSION = 1 as const;
 
-export const VAULT_EXPORT_CATEGORIES: VaultExportCategory[] = ['notes', 'secrets', 'seals', 'authenticators'];
-
-export type { VaultExportCategory, VaultExportCounts, VaultExportSelection };
+export type { VaultExportCounts, VaultExportSelection };
 
 export type VaultExportSummaryCategory = {
   count: number;
@@ -19,7 +18,7 @@ export type VaultExportSummary = {
   profileExists: boolean;
   vaultKeyId: string | null;
   rotationInProgress: boolean;
-  categories: Record<VaultExportCategory, VaultExportSummaryCategory>;
+  categories: Record<VaultCategory, VaultExportSummaryCategory>;
 };
 
 export type VaultExportAvailability = Pick<
@@ -31,7 +30,7 @@ export type VaultExportEntryPlan = {
   path: string;
   size: number;
   url: string;
-  category: VaultExportCategory | 'profile' | 'tags' | 'attachments';
+  category: VaultCategory | 'profile' | 'tags' | 'attachments';
   itemCount: number;
 };
 
@@ -47,9 +46,9 @@ export type VaultExportManifestBase = {
     encryptionGeneration: number;
     vaultKeyId: string | null;
   };
-  selection: VaultExportCategory[];
+  selection: VaultCategory[];
   counts: VaultExportCounts;
-  categoryBytes: Record<VaultExportCategory, number>;
+  categoryBytes: Record<VaultCategory, number>;
   includesRetainedDeletedRecords: true;
 };
 

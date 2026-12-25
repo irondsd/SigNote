@@ -8,7 +8,7 @@ import {
   eraseSeals,
   eraseSecrets,
 } from '@/controllers/erase';
-import { ERASE_ALL_SCOPE, ERASE_ENCRYPTION_SCOPE, assertEraseToken, issueEraseToken } from '@/lib/eraseAuth';
+import { ERASE_ALL_SCOPE, ERASE_ENCRYPTION_SCOPE, assertEraseToken, issueEraseToken } from '@/server/auth/eraseAuth';
 import { protectedProcedure, router } from '@/server/trpc';
 
 const tokenInput = z.object({ token: z.string() });

@@ -1,12 +1,8 @@
-import type {
-  VaultExportCategory,
-  VaultExportCounts,
-  VaultImportAction,
-  VaultImportMode,
-  VaultImportTagPolicy,
-} from '@/db/schema';
+import type { VaultExportCounts, VaultImportAction, VaultImportMode, VaultImportTagPolicy } from '@/db/schema';
 import type { NoteColor, NotePattern } from '@/config/noteStyles';
+import type { Tier } from '@/lib/tiers';
 import type { EncryptedPayload } from '@/types/crypto';
+import type { VaultCategory } from './categories';
 import type { VaultExportManifest } from './manifest';
 
 export type PortableEncryptionProfile = {
@@ -67,7 +63,7 @@ export type PortableTag = { sourceId: string; normalizedName: string };
 
 export type PortableAttachment = {
   id: string;
-  owner: { category: 'notes' | 'secrets' | 'seals'; recordId: string };
+  owner: { category: Tier; recordId: string };
   filename: string;
   size: number;
   mimeType: string;
@@ -85,6 +81,9 @@ export type VaultImportAnalysis = {
   attachments: Array<PortableAttachment & { checksum: string; ordinal: number }>;
 };
 
+/** What one staged item holds, according to its kind. */
+export type VaultImportItemPayload = PortableTag | PortableAttachment | PortableTierRecord | PortableAuthenticator;
+
 export type { VaultImportAction, VaultImportMode, VaultImportTagPolicy };
 
 export type VaultImportReview = {
@@ -93,7 +92,7 @@ export type VaultImportReview = {
   createdAt: string;
   expiresAt: string;
   archiveCreatedAt: string;
-  selection: VaultExportCategory[];
+  selection: VaultCategory[];
   counts: VaultExportCounts;
   tagCount: number;
   /** Archive tags whose normalized name already exists in the destination. */
@@ -128,17 +127,17 @@ export type VaultImportLookupAttachment = {
   id: string;
   /** Null for a row that still holds the id but is deleted: unusable and unreplaceable. */
   digest: string | null;
-  owner: { category: 'notes' | 'secrets' | 'seals'; recordId: string } | null;
+  owner: { category: Tier; recordId: string } | null;
 };
 
-export type VaultImportLookupCategory = VaultExportCategory | 'attachments';
+export type VaultImportLookupCategory = VaultCategory | 'attachments';
 
 /** One record as the Worker stages it. */
-export type VaultImportStagedRecord = {
+export type VaultImportStagedRecord<T = PortableTierRecord | PortableAuthenticator> = {
   action: VaultImportAction;
   /** `replace`: the destination digest the user reviewed. Otherwise null. */
   expected: string | null;
-  record: PortableTierRecord | PortableAuthenticator;
+  record: T;
   /** Only when the record is split across requests: its full history length. */
   historyTotal?: number;
 };

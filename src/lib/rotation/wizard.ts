@@ -154,7 +154,7 @@ export class RotationWizardError extends Error {
 }
 
 /** Plain-language reason, for a wizard that must never show a raw error code. */
-export function describeRotationError(error: unknown): string {
+function describeRotationError(error: unknown): string {
   if (error instanceof RotationWizardError) return error.message;
   const rotation = error instanceof RotationTransportError ? error : asRotationError(error);
   if (rotation.reason === 'SESSION_PREREQUISITE')

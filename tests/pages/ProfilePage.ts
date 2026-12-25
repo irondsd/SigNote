@@ -2,7 +2,7 @@ import { type Locator } from '@playwright/test';
 import { BasePage } from './BasePage';
 
 export class ProfilePage extends BasePage {
-  protected defaultUrl = '/profile';
+  protected override defaultUrl = '/profile';
 
   /** Active (non-archived) count for a stats tile. */
   statCount(tier: 'notes' | 'secrets' | 'seals' | 'auth'): Locator {

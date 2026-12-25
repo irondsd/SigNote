@@ -4,7 +4,7 @@
  * date; once the date passes it lists among the active notes again while still
  * `archived` in storage, until it is opened. So `archived` alone no longer says
  * which list a note belongs to — `isInArchive` does, and it must stay in step
- * with the `list` filter in `src/db/tier.ts`.
+ * with `buildListQuery` in `src/db/tierSearch.ts`.
  */
 export type Snoozable = { archived: boolean; snoozedUntil?: string | Date | null };
 

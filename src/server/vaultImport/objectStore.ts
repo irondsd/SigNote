@@ -4,7 +4,7 @@ import {
   GetObjectCommand,
   HeadObjectCommand,
   PutObjectCommand,
-  S3Client,
+  type S3Client,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
@@ -15,7 +15,7 @@ const normalizeEtag = (etag: string | undefined) => (etag ?? '').trim().replace(
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const keyPattern = new RegExp(`^vault-import/${uuid}/${uuid}$`);
 
-export class VaultImportStorageError extends Error {
+class VaultImportStorageError extends Error {
   constructor(readonly code: 'INVALID_OBJECT' | 'OBJECT_MISMATCH') {
     super(code);
     this.name = 'VaultImportStorageError';

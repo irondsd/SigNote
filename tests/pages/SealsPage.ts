@@ -10,7 +10,7 @@ import { createTestSession } from '../utils/createTestSession';
 import { injectSession } from '../utils/injectSession';
 
 export class SealsPage extends BasePage {
-  protected defaultUrl = '/seals';
+  protected override defaultUrl = '/seals';
   static readonly PASSPHRASE = 'correct-horse-battery-staple-42';
 
   constructor(page: Page) {
@@ -21,7 +21,7 @@ export class SealsPage extends BasePage {
    * No-arg: creates fresh account + seeds encryption profile + signs in.
    * Returns { privateKey, account, mekBytes }.
    */
-  async signInWithWallet(): Promise<{
+  override async signInWithWallet(): Promise<{
     privateKey: `0x${string}`;
     account: ReturnType<typeof makeAccount>['account'];
     mekBytes: Uint8Array;
@@ -31,11 +31,11 @@ export class SealsPage extends BasePage {
    * With privateKey: assumes profile already seeded externally, just does UI sign-in.
    * Returns { privateKey }.
    */
-  async signInWithWallet(privateKey: `0x${string}`): Promise<{
+  override async signInWithWallet(privateKey: `0x${string}`): Promise<{
     privateKey: `0x${string}`;
   }>;
 
-  async signInWithWallet(privateKey?: `0x${string}`): Promise<unknown> {
+  override async signInWithWallet(privateKey?: `0x${string}`): Promise<unknown> {
     if (privateKey) {
       await mockProvider(this.page);
       await this.goto();
@@ -60,9 +60,9 @@ export class SealsPage extends BasePage {
    * - No arg: creates fresh account + seeds encryption profile.
    * - With address: assumes profile already seeded externally.
    */
-  async signInDirectly(): Promise<{ address: Address; mekBytes: Uint8Array }>;
-  async signInDirectly(address: Address): Promise<{ address: Address }>;
-  async signInDirectly(address?: Address): Promise<unknown> {
+  override async signInDirectly(): Promise<{ address: Address; mekBytes: Uint8Array }>;
+  override async signInDirectly(address: Address): Promise<{ address: Address }>;
+  override async signInDirectly(address?: Address): Promise<unknown> {
     if (address) {
       const token = await createTestSession(address);
       await injectSession(this.page, token);

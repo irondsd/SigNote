@@ -1,53 +1,21 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import type { CachedNote } from '@/hooks/useNoteMutations';
+import { useState } from 'react';
 import { NoteCard } from '@/components/NoteCard/NoteCard';
 import { NoteModal } from '@/components/NoteModal/NoteModal';
-import { StripShell } from './StripShell';
+import type { CachedNote } from '@/lib/tiers';
+import { StripShell, type TierStripProps } from './StripShell';
 
-type NotesStripProps = {
-  notes: CachedNote[];
-  totalCount: number;
-  cap?: number;
-  query: string;
-  showSeeAll?: boolean;
-  onLoadMore?: () => void;
-  hasMore?: boolean;
-  isLoadingMore?: boolean;
-  onItemClick?: () => void;
-};
-
-export function NotesStrip({
-  notes,
-  totalCount,
-  cap,
-  query,
-  showSeeAll,
-  onLoadMore,
-  hasMore,
-  isLoadingMore,
-  onItemClick,
-}: NotesStripProps) {
+export function NotesStrip({ onItemClick, ...strip }: TierStripProps<CachedNote>) {
   const [selected, setSelected] = useState<CachedNote | null>(null);
   const [cardRect, setCardRect] = useState<DOMRect | null>(null);
-  const visible = useMemo(() => (cap ? notes.slice(0, cap) : notes), [notes, cap]);
 
   return (
     <>
-      <StripShell
-        tier="notes"
-        title="Notes"
-        totalCount={totalCount}
-        showSeeAll={showSeeAll}
-        seeAllHref={`/search?q=${encodeURIComponent(query)}&tiers=notes`}
-        onLoadMore={onLoadMore}
-        hasMore={hasMore}
-        isLoadingMore={isLoadingMore}
-      >
-        {visible.map((note) => (
+      <StripShell {...strip} tier="notes">
+        {strip.notes.slice(0, strip.cap).map((note) => (
           <NoteCard
-            key={note._id.toString()}
+            key={note._id}
             note={note}
             showArchivedBadge={note.archived}
             onClick={(rect) => {

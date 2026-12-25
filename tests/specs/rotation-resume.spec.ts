@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { eq } from 'drizzle-orm';
 
 import { RotationPage } from '../pages/RotationPage';
@@ -26,7 +26,7 @@ import { decryptSealHead, decryptSealVersion, decryptSecretHead, mekFromPassphra
 test.describe.configure({ mode: 'serial' });
 test.setTimeout(300_000);
 
-async function startedRotation(page: import('@playwright/test').Page) {
+async function startedRotation(page: Page) {
   const rotationPage = new RotationPage(page);
   const { address, mekBytes } = await rotationPage.signInWithProfile({ navigate: false });
   const userId = await getOrCreateUserId(address);

@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
@@ -17,7 +17,7 @@ test.describe.configure({ mode: 'parallel' });
 
 type WireRecord = { id: string; payload: unknown; archived: boolean; deletedAt: string | null };
 
-const listRecords = async (page: import('@playwright/test').Page): Promise<WireRecord[]> => {
+const listRecords = async (page: Page): Promise<WireRecord[]> => {
   const res = await trpcGet(page.request, 'otp.list');
   return ((await res.json()) as { records: WireRecord[] }).records;
 };

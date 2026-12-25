@@ -4,10 +4,10 @@ Transactional email templates, built with [react-email](https://react.email).
 
 This directory is the rendering half. The sending half lives in `src/`:
 
-| File                             | Does                                                       |
-| -------------------------------- | ---------------------------------------------------------- |
-| `src/lib/mailer.ts`              | The Resend transport, and the console fallback             |
-| `src/lib/notificationEmails.tsx` | Resolves the recipient, checks the opt-out, renders, sends |
+| File                                     | Does                                                       |
+| ---------------------------------------- | ---------------------------------------------------------- |
+| `src/server/mail/mailer.ts`              | The Resend transport, and the console fallback             |
+| `src/server/mail/notificationEmails.tsx` | Resolves the recipient, checks the opt-out, renders, sends |
 
 Templates are rendered at request time, not built: `renderEmail()` turns one
 into `{ html, text }`. There is no export step. `render()` needs

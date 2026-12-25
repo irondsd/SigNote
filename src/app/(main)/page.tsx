@@ -4,6 +4,7 @@ import { Suspense, useState, useEffect } from 'react';
 import { useSession } from 'next-auth/react';
 import { SquarePlus, Archive } from 'lucide-react';
 import { useNotes } from '@/hooks/useNotes';
+import { gridProps } from '@/components/BaseGrid/gridProps';
 import { NotesGrid } from '@/components/NotesGrid/NotesGrid';
 import { NewNoteModal, warmNoteEditors } from '@/components/NoteModal/LazyNoteModals';
 import { UnauthenticatedState } from '@/components/UnauthenticatedState/UnauthenticatedState';
@@ -17,9 +18,8 @@ import { PageLoading, PageShell } from '@/components/PageShell/PageShell';
 
 function NotesPage() {
   const { data: session, status } = useSession();
-  const { data, isLoading, isFetchingNextPage, hasNextPage, fetchNextPage } = useNotes({
-    archived: false,
-  });
+  const query = useNotes({ archived: false });
+  const grid = gridProps(query);
   const [showNewNote, setShowNewNote] = useState(false);
   const { draftRestore, setDraftRestore } = useDraftRestore();
 
@@ -30,13 +30,12 @@ function NotesPage() {
   const modalOpen = showNewNote || !!initialContent;
 
   const isAuthenticated = !!session?.user?.id;
-  const notes = data?.pages.flatMap((page) => page) ?? [];
-  const ready = isAuthenticated && !!data;
+  const ready = isAuthenticated && !!query.data;
   useEffect(() => {
     if (ready) return warmNoteEditors();
   }, [ready]);
 
-  const showLoadingState = isLoading || status === 'loading';
+  const showLoadingState = query.isLoading || status === 'loading';
 
   return (
     <PageShell>
@@ -62,19 +61,12 @@ function NotesPage() {
 
       {showLoadingState ? (
         <PageLoading />
-      ) : isAuthenticated ? (
-        notes.length === 0 ? (
-          <EmptyState onNewNote={() => setShowNewNote(true)} />
-        ) : (
-          <NotesGrid
-            notes={notes}
-            onLoadMore={() => fetchNextPage()}
-            hasMore={hasNextPage ?? false}
-            isLoadingMore={isFetchingNextPage}
-          />
-        )
-      ) : (
+      ) : !isAuthenticated ? (
         <UnauthenticatedState />
+      ) : grid.notes.length === 0 ? (
+        <EmptyState onNewNote={() => setShowNewNote(true)} />
+      ) : (
+        <NotesGrid {...grid} />
       )}
 
       {modalOpen && (

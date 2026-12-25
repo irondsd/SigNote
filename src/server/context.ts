@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import type { authenticateRequest } from '@/lib/routeAuth';
+import type { authenticateRequest } from '@/server/auth/routeAuth';
 
 /**
  * Per-request tRPC context. We intentionally do NOT authenticate here — the

@@ -1,8 +1,8 @@
 import { type NextRequest, NextResponse } from 'next/server';
 import { SessionEpochError } from '@/controllers/authSessions';
 import { consumeDesktopAuthAttempt } from '@/controllers/desktopAuth';
-import { createDesktopSession, type DesktopSessionCookie } from '@/lib/desktopSession';
-import { acceptsJson, isSameOriginMutation } from '@/lib/requestSecurity';
+import { createDesktopSession, type DesktopSessionCookie } from '@/server/auth/desktopSession';
+import { acceptsJson, isSameOriginMutation } from '@/server/auth/requestSecurity';
 import { exchangeDesktopAttemptSchema } from '@/server/schemas/desktopAuth';
 
 export const runtime = 'nodejs';

@@ -1,7 +1,6 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import DOMPurify from 'dompurify';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
 import { Check, Copy, CopyPlus, History, Info, RotateCcw, Trash2, X } from 'lucide-react';
@@ -11,53 +10,50 @@ import { Button } from '@/components/ui/button';
 import { Backdrop } from '@/components/Backdrop/Backdrop';
 import { Modal } from '@/components/Modal/Modal';
 import { getRelativeTime } from '@/utils/getRelativeTime';
-import { useDeleteVersion, useRestoreVersion, versionsKey, type VersionTier } from '@/hooks/useVersions';
+import { sanitizeNoteHtml } from '@/lib/sanitizeNoteHtml';
+import type { Tier } from '@/lib/tiers';
+import { useDeleteVersion, useRestoreVersion, versionsKey, type PlainVersion } from '@/hooks/useVersions';
 import { MAX_VERSIONS } from '@/config/constants';
 import editorStyles from '@/components/TiptapEditor/TiptapEditor.module.scss';
 import s from './VersionHistoryModal.module.scss';
 
-// Same allowances as NoteCard: keep Tiptap's attachment markup intact.
-const PURIFY_CONFIG = {
-  ADD_TAGS: ['div'],
-  ADD_ATTR: ['data-type', 'data-file-id', 'data-filename', 'data-size', 'data-mime-type'],
-};
-
-export const CURRENT_VERSION_ID = 'current';
-
-// A version ready for display: bodies are plaintext HTML (tier modals decrypt
-// before handing them over). The head travels as one of these too, with
-// _id = CURRENT_VERSION_ID.
-export type DisplayVersion = {
-  _id: string;
-  title: string;
-  content: string;
-  createdAt: string | Date;
-};
+/** Stands in for a version id on the note itself, which heads the list. */
+const CURRENT_VERSION_ID = 'current';
 
 type VersionHistoryModalProps = {
-  tier: VersionTier;
+  tier: Tier;
   noteId: string;
   color: string | null;
   pattern: string | null;
-  current: DisplayVersion;
+  /** The note as it is now. Bodies are plaintext HTML: tier modals decrypt first. */
+  head: Omit<PlainVersion, '_id'>;
   /** Past versions, newest first. undefined = still loading. */
-  versions: DisplayVersion[] | undefined;
+  versions: PlainVersion[] | undefined;
   /** Back to the regular note modal. */
   onClose: () => void;
   /** The head changed (restore/undo) — parent syncs its local title/content. */
-  onRestored: (v: DisplayVersion) => void;
+  onRestored: (v: PlainVersion) => void;
   /** Tier-specific "save as new note" (re-encrypts where needed). */
   onDuplicate: (v: { title: string; content: string }) => void;
 };
 
-function formatAbsolute(date: string | Date): string {
+function formatAbsolute(date: string): string {
   return new Date(date).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 function htmlToPlainText(html: string): string {
   const el = document.createElement('div');
-  el.innerHTML = DOMPurify.sanitize(html, PURIFY_CONFIG);
+  el.innerHTML = sanitizeNoteHtml(html);
   return el.textContent?.trim() ?? '';
+}
+
+function VersionBody({ html }: { html: string }) {
+  const safeHtml = useMemo(() => sanitizeNoteHtml(html), [html]);
+  return (
+    <div className={editorStyles.editor}>
+      <div className="ProseMirror" dangerouslySetInnerHTML={{ __html: safeHtml }} />
+    </div>
+  );
 }
 
 export function VersionHistoryModal({
@@ -65,7 +61,7 @@ export function VersionHistoryModal({
   noteId,
   color,
   pattern,
-  current,
+  head,
   versions,
   onClose,
   onRestored,
@@ -81,13 +77,12 @@ export function VersionHistoryModal({
   // Hover previews only make sense with a real pointer; on touch, tap selects.
   const [canHover] = useState(() => typeof window !== 'undefined' && window.matchMedia('(hover: hover)').matches);
 
-  const entries = useMemo(() => [current, ...(versions ?? [])], [current, versions]);
+  const current: PlainVersion = { ...head, _id: CURRENT_VERSION_ID };
+  const entries = [current, ...(versions ?? [])];
   const shown = entries.find((v) => v._id === (previewId ?? selectedId)) ?? current;
   const shownIsCurrent = shown._id === CURRENT_VERSION_ID;
 
-  const bodyHtml = useMemo(() => DOMPurify.sanitize(shown.content, PURIFY_CONFIG), [shown.content]);
-
-  const handleRestore = (v: DisplayVersion) => {
+  const handleRestore = (v: PlainVersion) => {
     const previousHead = current;
     onRestored(v);
     setSelectedId(CURRENT_VERSION_ID);
@@ -123,18 +118,18 @@ export function VersionHistoryModal({
     );
   };
 
-  const handleDelete = (v: DisplayVersion) => {
+  const handleDelete = (v: PlainVersion) => {
     if (selectedId === v._id) setSelectedId(CURRENT_VERSION_ID);
     setPreviewId(null);
     deleteVersion.mutate({ id: noteId, versionId: v._id }, { onError: () => toast.error('Failed to delete version') });
   };
 
-  const handleCopy = async (v: DisplayVersion) => {
+  const handleCopy = async (v: PlainVersion) => {
     await navigator.clipboard.writeText(htmlToPlainText(v.content));
     toast.success('Copied to clipboard');
   };
 
-  const handleDuplicate = (v: DisplayVersion) => {
+  const handleDuplicate = (v: PlainVersion) => {
     onDuplicate({ title: v.title, content: v.content });
     toast.success('Saved as new note');
   };
@@ -155,9 +150,7 @@ export function VersionHistoryModal({
 
           <div className={s.bodyWrap} data-pattern={pattern || undefined}>
             <div data-testid="version-content" className={cn(s.body, !shownIsCurrent && s.past)}>
-              <div className={editorStyles.editor}>
-                <div className="ProseMirror" dangerouslySetInnerHTML={{ __html: bodyHtml }} />
-              </div>
+              <VersionBody html={shown.content} />
             </div>
           </div>
 

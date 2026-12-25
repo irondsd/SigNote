@@ -1,26 +1,9 @@
+import { tierQueryKey, type TierFilters } from '@/lib/tierQueryKey';
+import type { Tier, TierNotes } from '@/lib/tiers';
 import { trpcClient } from '@/lib/trpcClient';
-
-export type TierKey = 'notes' | 'seals' | 'secrets';
-
-export interface TierConfig {
-  readonly key: TierKey;
-}
-
-export type TierFilters = {
-  archived?: boolean;
-  search?: string;
-  tags?: string[];
-  tagMode?: 'or' | 'and';
-};
-
-export type TierView = 'active' | 'archived' | 'all';
 
 export const INITIAL_PAGE_SIZE = 30;
 export const PAGE_SIZE = 10;
-
-export function viewLabel(archived?: boolean): TierView {
-  return archived === undefined ? 'all' : archived ? 'archived' : 'active';
-}
 
 export function getNextPageParam<T>(lastPage: T[], allPages: T[][]): number | undefined {
   if (allPages.length === 0) return undefined;
@@ -30,39 +13,34 @@ export function getNextPageParam<T>(lastPage: T[], allPages: T[][]): number | un
   return allPages.length;
 }
 
-export async function fetchTierPage<T>(tier: TierKey, params: TierFilters & { pageParam: number }): Promise<T[]> {
+export async function fetchTierPage<T extends Tier>(
+  tier: T,
+  params: TierFilters & { pageParam: number },
+): Promise<TierNotes[T][]> {
   const { archived, search = '', tags, tagMode = 'or', pageParam } = params;
-  const normalizedSearch = search.trim();
   const isFirstPage = pageParam === 0;
-  const limit = isFirstPage ? INITIAL_PAGE_SIZE : PAGE_SIZE;
-  const offset = isFirstPage ? 0 : INITIAL_PAGE_SIZE + (pageParam - 1) * PAGE_SIZE;
 
-  const input = {
+  const rows: unknown = await trpcClient[tier].list.query({
     archived,
-    search: normalizedSearch || undefined,
+    search: search.trim() || undefined,
     tags: tags && tags.length > 0 ? tags : undefined,
     tagMode,
-    limit,
-    offset,
-  };
-
-  const rows = await trpcClient[tier].list.query(input);
-  return rows as unknown as T[];
+    limit: isFirstPage ? INITIAL_PAGE_SIZE : PAGE_SIZE,
+    offset: isFirstPage ? 0 : INITIAL_PAGE_SIZE + (pageParam - 1) * PAGE_SIZE,
+  });
+  // TypeScript can't tie the router picked by `tier` to that router's rows.
+  return rows as TierNotes[T][];
 }
 
-export function tierQueryOptions<T>(config: TierConfig, userId: string | undefined, filters: TierFilters) {
-  const { archived, search = '', tags, tagMode = 'or' } = filters;
-  const baseKey = [config.key, userId, viewLabel(archived), search.trim()];
-  // Keep the original four-part key for unfiltered views and persisted lists.
-  const queryKey = tags?.length ? [...baseKey, `${tagMode}:${[...tags].sort().join(',')}`] : baseKey;
+export function tierQueryOptions<T extends Tier>(tier: T, userId: string | undefined, filters: TierFilters) {
   return {
-    queryKey,
-    queryFn: ({ pageParam }: { pageParam: number }) => fetchTierPage<T>(config.key, { ...filters, pageParam }),
+    queryKey: tierQueryKey(tier, userId, filters),
+    queryFn: ({ pageParam }: { pageParam: number }) => fetchTierPage(tier, { ...filters, pageParam }),
     initialPageParam: 0,
     getNextPageParam,
   };
 }
 
-export function buildTierPrefetchOptions<T>(config: TierConfig, userId: string) {
-  return { ...tierQueryOptions<T>(config, userId, { archived: false }), pages: 1 };
+export function tierPrefetchOptions<T extends Tier>(tier: T, userId: string) {
+  return { ...tierQueryOptions(tier, userId, { archived: false }), pages: 1 };
 }

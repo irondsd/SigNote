@@ -1,54 +1,71 @@
 'use client';
 
 import { useState } from 'react';
+import type { Editor } from '@tiptap/core';
 import { toast } from 'sonner';
-import { useNewNoteState } from '@/hooks/useNewNoteState';
-import { useTagCountBump } from '@/hooks/useTagMutations';
-import type { DraftContent } from '@/lib/draft';
 import { useDraftRecovery } from '@/hooks/useDraftRecovery';
+import { useTagCountBump } from '@/hooks/useTagMutations';
+import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
+import type { DraftContent, DraftData } from '@/lib/draft';
 import { getNoteSaveError } from '@/lib/noteSaveValidation';
 
-type Tier = 'note' | 'secret' | 'seal';
-type InitialContent = DraftContent;
+export type PreparedNote = { title: string; content: string };
 
-export function useNewNoteForm(
-  tier: Tier,
-  onClose: () => void,
-  initialContent?: InitialContent,
-  mek?: CryptoKey | null,
+type Options = {
+  type: DraftData['type'];
+  onClose: () => void;
+  initialContent?: DraftContent;
+  /** Encrypts the draft of a Secret or Seal. */
+  mek?: CryptoKey | null;
   /** A new Seal's minted id and wrapped key, kept with the draft. */
-  sealKey?: InitialContent['sealKey'],
-) {
-  const state = useNewNoteState(tier, onClose, initialContent);
-  const [isUploading, setIsUploading] = useState(false);
+  sealKey?: DraftContent['sealKey'];
+};
+
+const hasAttachment = (html: string) => /data-type="(file|image)-attachment"/.test(html);
+const hasText = (html: string) => html.replace(/<[^>]*>/g, '').trim() !== '';
+
+/** State of the "New note / secret / seal" editor. Encrypting is the tier's own business. */
+export function useNewNoteForm({ type, onClose, initialContent, mek, sealKey }: Options) {
+  const [title, setTitle] = useState(initialContent?.title ?? '');
+  const [content, setContent] = useState(initialContent?.content ?? '');
+  const [color, setColor] = useState<string | null>(initialContent?.color ?? null);
+  const [pattern, setPattern] = useState<string | null>(initialContent?.pattern ?? null);
   const [tags, setTags] = useState<string[]>(initialContent?.tags ?? []);
+  const [showFormatBar, setShowFormatBar] = useState(false);
+  const [editor, setEditor] = useState<Editor | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
   const bumpTagCounts = useTagCountBump();
 
-  const prepare = (): InitialContent | null => {
-    const error = getNoteSaveError(state.title, state.content);
-    if (error) {
-      toast.error(error);
-      return null;
-    }
-    if (state.isTitleEmpty && state.isContentEmpty) return null;
-    return { title: state.title.trim(), content: state.content.trim() };
-  };
+  const isEmpty = !title.trim() && !hasAttachment(content) && !hasText(content);
+  const isDirty = !isEmpty;
 
   const recovery = useDraftRecovery(
-    tier,
+    type,
     {
-      title: state.title,
-      content: state.content,
-      color: state.color,
-      pattern: state.pattern,
+      title,
+      content,
+      color,
+      pattern,
       tags,
       draftId: initialContent?.draftId,
       sourceId: initialContent?.sourceId,
       sealKey,
     },
-    state.isDirty,
+    isDirty,
     mek,
   );
+  const { confirmClose, discardDialog } = useUnsavedChanges({ isDirty, onDiscard: recovery.discard, onClose });
+
+  /** What to save, or null when there is nothing to — or a reason not to, which it reports. */
+  const prepare = (): PreparedNote | null => {
+    const error = getNoteSaveError(title, content);
+    if (error) {
+      toast.error(error);
+      return null;
+    }
+    if (isEmpty) return null;
+    return { title: title.trim(), content: content.trim() };
+  };
 
   /**
    * `showProgress` raises a loading toast for the whole request. The modal has
@@ -58,8 +75,8 @@ export function useNewNoteForm(
    */
   const save = (request: () => Promise<unknown>, { showProgress = false }: { showProgress?: boolean } = {}) => {
     bumpTagCounts(tags, []);
-    const name = tier[0].toUpperCase() + tier.slice(1);
-    const toastId = showProgress ? toast.loading(`Saving ${tier}…`) : undefined;
+    const name = type[0].toUpperCase() + type.slice(1);
+    const toastId = showProgress ? toast.loading(`Saving ${type}…`) : undefined;
     recovery.save(async () => {
       try {
         const result = await request();
@@ -75,19 +92,30 @@ export function useNewNoteForm(
   };
 
   return {
-    ...state,
-    isUploading,
-    setIsUploading,
+    type,
+    title,
+    setTitle,
+    content,
+    setContent,
+    color,
+    setColor,
+    pattern,
+    setPattern,
     tags,
     setTags,
-    bumpTagCounts,
+    showFormatBar,
+    setShowFormatBar,
+    editor,
+    setEditor,
+    isUploading,
+    setIsUploading,
+    isEmpty,
+    isDirty,
     prepare,
-    recovery,
     save,
-    handleConfirmDiscard: () => {
-      recovery.discard();
-      state.handleConfirmDiscard();
-    },
+    recovery,
+    confirmClose,
+    discardDialog,
   };
 }
 

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { ENC_PBKDF2_ITERATIONS, ENC_VERSION } from '@/config/constants';
+import { MAX_FILE_SIZE } from '@/config/fileConstants';
 
 const canonical64 = (size?: number) =>
   z.string().refine((value) => {
@@ -37,7 +38,7 @@ export const materialSchema = z
       }),
   })
   .strict();
-export const kindSchema = z.enum([
+const kindSchema = z.enum([
   'secret',
   'secret-version',
   'seal',
@@ -119,7 +120,7 @@ export const ROTATION_LIMITS = {
   maxStagedBytes: 48 * 1024 * 1024,
   maxFileBytes: 100 * 1024 * 1024,
   maxTemporaryFileBytes: 200 * 1024 * 1024,
-  maxFileSize: 5 * 1024 * 1024,
+  maxFileSize: MAX_FILE_SIZE,
   maxRequestBytes: 3_000_000,
   maxResponseBytes: 3_000_000,
   retentionMs: 7 * 24 * 60 * 60 * 1000,

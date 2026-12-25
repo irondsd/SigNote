@@ -1,20 +1,10 @@
-import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, type SQL } from 'drizzle-orm';
 
 import { POSITION_STEP } from '@/config/constants';
-import { getDb } from '@/db/client';
+import { getDb, type Db } from '@/db/client';
 import { currentRequestGeneration, withVaultRead, withVaultWrite } from '@/db/encryptionState';
-import {
-  fileAttachments,
-  notes,
-  noteTags,
-  noteVersions,
-  sealNotes,
-  sealNoteTags,
-  sealNoteVersions,
-  secretNotes,
-  secretNoteTags,
-  secretNoteVersions,
-} from '@/db/schema';
+import { fileAttachments, notes, noteVersions, secretNotes, secretNoteVersions, type NoteTier } from '@/db/schema';
+import { TIER_TABLES } from '@/db/tierTables';
 import type { EncryptedPayload } from '@/types/crypto';
 
 export type PromotionErrorCode = 'NOT_FOUND' | 'CONFLICT' | 'BURN_ARMED' | 'INVALID_FILES';
@@ -29,7 +19,48 @@ export class PromotionError extends Error {
 type EncryptedVersion = { id: string; encryptedBody: EncryptedPayload | null };
 type FileReplacement = { sourceId: string; encryptedId: string };
 
-const sameInstant = (value: Date, expected: string) => value.getTime() === new Date(expected).getTime();
+/** What the browser sends back once it has re-encrypted everything `prepare…` gave it. */
+type PromotionInput = {
+  id: string;
+  /** The `updatedAt` it encrypted from; anything newer would be lost. */
+  expectedUpdatedAt: string;
+  encryptedBody: EncryptedPayload | null;
+  versions: EncryptedVersion[];
+  fileReplacements: FileReplacement[];
+};
+
+const liveNote = (tier: NoteTier, userId: string, id: string) => {
+  const { heads } = TIER_TABLES[tier];
+  return and(eq(heads.id, id), eq(heads.userId, userId), isNull(heads.deletedAt));
+};
+const versionsOf = (tier: NoteTier, userId: string, id: string) => {
+  const { versions } = TIER_TABLES[tier];
+  return and(eq(versions.userId, userId), eq(versions.noteId, id));
+};
+const filesOf = (tier: NoteTier, userId: string, id: string) =>
+  and(
+    eq(fileAttachments.userId, userId),
+    eq(fileAttachments.noteId, id),
+    eq(fileAttachments.noteTier, tier),
+    isNull(fileAttachments.deletedAt),
+  );
+const filesById = (userId: string, ids: string[]) =>
+  and(eq(fileAttachments.userId, userId), inArray(fileAttachments.id, ids));
+/** Uploaded, but not part of any note yet. */
+const unlinkedFiles = (userId: string, ids: string[]) =>
+  and(
+    filesById(userId, ids),
+    isNull(fileAttachments.noteId),
+    isNull(fileAttachments.noteTier),
+    isNull(fileAttachments.deletedAt),
+  );
+
+function assertPromotable<Head extends { burnAfterReading: boolean; expiresAt: Date | null }>(
+  head: Head | undefined,
+): asserts head is Head {
+  if (!head) throw new PromotionError('NOT_FOUND');
+  if (head.burnAfterReading && head.expiresAt) throw new PromotionError('BURN_ARMED');
+}
 
 /** Exactly one distinct replacement for every source file, and nothing else. */
 const assertReplacementSet = (sourceIds: string[], replacements: FileReplacement[]): string[] => {
@@ -57,54 +88,41 @@ const assertVersionSet = (storedIds: string[], supplied: EncryptedVersion[]): vo
   }
 };
 
+const attachmentsToPromote = (db: Db, tier: NoteTier, userId: string, id: string) =>
+  db
+    .select({
+      _id: fileAttachments.id,
+      filename: fileAttachments.filename,
+      size: fileAttachments.size,
+      mimeType: fileAttachments.mimeType,
+      encrypted: fileAttachments.encrypted,
+    })
+    .from(fileAttachments)
+    .where(filesOf(tier, userId, id));
+
 export async function prepareNotePromotion(userId: string, id: string) {
   return withVaultRead(userId, async ({ generation }) => {
     const db = getDb();
     const [note] = await db
       .select()
       .from(notes)
-      .where(and(eq(notes.id, id), eq(notes.userId, userId), isNull(notes.deletedAt)))
+      .where(liveNote('note', userId, id))
       .limit(1);
-    if (!note) throw new PromotionError('NOT_FOUND');
-    if (note.burnAfterReading && note.expiresAt) throw new PromotionError('BURN_ARMED');
+    assertPromotable(note);
 
     const [versions, attachments] = await Promise.all([
       db
-        .select()
+        .select({ _id: noteVersions.id, content: noteVersions.content, createdAt: noteVersions.createdAt })
         .from(noteVersions)
-        .where(and(eq(noteVersions.userId, userId), eq(noteVersions.noteId, id)))
+        .where(versionsOf('note', userId, id))
         .orderBy(asc(noteVersions.seq)),
-      db
-        .select({
-          id: fileAttachments.id,
-          filename: fileAttachments.filename,
-          size: fileAttachments.size,
-          mimeType: fileAttachments.mimeType,
-          encrypted: fileAttachments.encrypted,
-        })
-        .from(fileAttachments)
-        .where(
-          and(
-            eq(fileAttachments.userId, userId),
-            eq(fileAttachments.noteId, id),
-            eq(fileAttachments.noteTier, 'note'),
-            isNull(fileAttachments.deletedAt),
-          ),
-        ),
+      attachmentsToPromote(db, 'note', userId, id),
     ]);
 
     return {
       note: { _id: note.id, content: note.content, updatedAt: note.updatedAt, generation },
-      versions: versions.map((version) => ({
-        _id: version.id,
-        content: version.content,
-        createdAt: version.createdAt,
-        generation,
-      })),
-      attachments: attachments.map(({ id: attachmentId, ...attachment }) => ({
-        _id: attachmentId,
-        ...attachment,
-      })),
+      versions: versions.map((version) => ({ ...version, generation })),
+      attachments,
     };
   });
 }
@@ -115,54 +133,28 @@ export async function prepareSecretPromotion(userId: string, id: string) {
     const [secret] = await db
       .select()
       .from(secretNotes)
-      .where(and(eq(secretNotes.id, id), eq(secretNotes.userId, userId), isNull(secretNotes.deletedAt)))
+      .where(liveNote('secret', userId, id))
       .limit(1);
-    if (!secret) throw new PromotionError('NOT_FOUND');
-    if (secret.burnAfterReading && secret.expiresAt) throw new PromotionError('BURN_ARMED');
+    assertPromotable(secret);
 
     const [versions, attachments] = await Promise.all([
       db
-        .select()
-        .from(secretNoteVersions)
-        .where(and(eq(secretNoteVersions.userId, userId), eq(secretNoteVersions.noteId, id)))
-        .orderBy(asc(secretNoteVersions.seq)),
-      db
         .select({
-          id: fileAttachments.id,
-          filename: fileAttachments.filename,
-          size: fileAttachments.size,
-          mimeType: fileAttachments.mimeType,
-          encrypted: fileAttachments.encrypted,
+          _id: secretNoteVersions.id,
+          encryptedBody: secretNoteVersions.encryptedBody,
+          createdAt: secretNoteVersions.createdAt,
         })
-        .from(fileAttachments)
-        .where(
-          and(
-            eq(fileAttachments.userId, userId),
-            eq(fileAttachments.noteId, id),
-            eq(fileAttachments.noteTier, 'secret'),
-            isNull(fileAttachments.deletedAt),
-          ),
-        ),
+        .from(secretNoteVersions)
+        .where(versionsOf('secret', userId, id))
+        .orderBy(asc(secretNoteVersions.seq)),
+      // Every one is re-encrypted under the new Seal's own key before the move.
+      attachmentsToPromote(db, 'secret', userId, id),
     ]);
 
     return {
-      secret: {
-        _id: secret.id,
-        encryptedBody: secret.encryptedBody,
-        updatedAt: secret.updatedAt,
-        generation,
-      },
-      versions: versions.map((version) => ({
-        _id: version.id,
-        encryptedBody: version.encryptedBody,
-        createdAt: version.createdAt,
-        generation,
-      })),
-      // Every one is re-encrypted under the new Seal's own key before the move.
-      attachments: attachments.map(({ id: attachmentId, ...attachment }) => ({
-        _id: attachmentId,
-        ...attachment,
-      })),
+      secret: { _id: secret.id, encryptedBody: secret.encryptedBody, updatedAt: secret.updatedAt, generation },
+      versions: versions.map((version) => ({ ...version, generation })),
+      attachments,
     };
   });
 }
@@ -173,295 +165,156 @@ export async function prepareSecretPromotion(userId: string, id: string) {
 export async function cleanupPromotionUploads(userId: string, ids: string[]): Promise<void> {
   if (ids.length === 0) return;
   await withVaultWrite(userId, async () => {
-    await getDb()
-      .update(fileAttachments)
-      .set({ deletedAt: new Date() })
-      .where(
-        and(
-          eq(fileAttachments.userId, userId),
-          inArray(fileAttachments.id, ids),
-          isNull(fileAttachments.noteId),
-          isNull(fileAttachments.noteTier),
-          isNull(fileAttachments.deletedAt),
-        ),
-      );
+    await getDb().update(fileAttachments).set({ deletedAt: new Date() }).where(unlinkedFiles(userId, ids));
   });
 }
 
-export async function promoteNoteToSecret(
-  userId: string,
-  input: {
-    id: string;
-    expectedUpdatedAt: string;
-    encryptedBody: EncryptedPayload | null;
-    versions: EncryptedVersion[];
-    fileReplacements: FileReplacement[];
-  },
-) {
+type Move = {
+  from: 'note' | 'secret';
+  to: 'secret' | 'seal';
+  /** The new head's content columns. */
+  content: { encryptedBody: EncryptedPayload | null; wrappedNoteKey?: EncryptedPayload | null };
+  /** Files the destination tier can't open as they are. The rest just change tier. */
+  needsReplacement: (file: { encrypted: boolean }) => boolean;
+  /** Which key a replacement has to be under for the destination to open it. */
+  replacementKey: SQL | undefined;
+};
+
+/**
+ * Moves a note up one tier: the same note, under the same id, with its history,
+ * tags and attachments. The server never sees both sides of the encryption, so
+ * all it can check is that everything it handed out came back, once each.
+ */
+async function promote(userId: string, input: PromotionInput, move: Move) {
   return withVaultWrite(userId, async () => {
     const db = getDb();
-    const [note] = await db
-      .select()
-      .from(notes)
-      .where(and(eq(notes.id, input.id), eq(notes.userId, userId), isNull(notes.deletedAt)))
-      .limit(1);
-    if (!note) throw new PromotionError('NOT_FOUND');
-    if (note.burnAfterReading && note.expiresAt) throw new PromotionError('BURN_ARMED');
-    if (!sameInstant(note.updatedAt, input.expectedUpdatedAt)) throw new PromotionError('CONFLICT');
+    const { id } = input;
+    const source = TIER_TABLES[move.from];
+    const target = TIER_TABLES[move.to];
 
-    const [existingDestination] = await db
-      .select({ id: secretNotes.id })
-      .from(secretNotes)
-      .where(and(eq(secretNotes.userId, userId), eq(secretNotes.id, input.id)));
-    if (existingDestination) throw new PromotionError('CONFLICT');
+    const [head] = await db
+      .select()
+      .from(source.heads)
+      .where(liveNote(move.from, userId, id))
+      .limit(1);
+    assertPromotable(head);
+    if (head.updatedAt.getTime() !== new Date(input.expectedUpdatedAt).getTime()) throw new PromotionError('CONFLICT');
+
+    const [taken] = await db
+      .select({ id: target.heads.id })
+      .from(target.heads)
+      .where(and(eq(target.heads.userId, userId), eq(target.heads.id, id)));
+    if (taken) throw new PromotionError('CONFLICT');
 
     const versions = await db
       .select()
-      .from(noteVersions)
-      .where(and(eq(noteVersions.userId, userId), eq(noteVersions.noteId, input.id)))
-      .orderBy(asc(noteVersions.seq));
+      .from(source.versions)
+      .where(versionsOf(move.from, userId, id))
+      .orderBy(asc(source.versions.seq));
     assertVersionSet(
       versions.map((version) => version.id),
       input.versions,
     );
 
-    const sourceFiles = await db
+    const files = await db
       .select()
       .from(fileAttachments)
-      .where(
-        and(
-          eq(fileAttachments.userId, userId),
-          eq(fileAttachments.noteId, input.id),
-          eq(fileAttachments.noteTier, 'note'),
-          isNull(fileAttachments.deletedAt),
-        ),
-      );
-    const plaintextIds = sourceFiles.filter((file) => !file.encrypted).map((file) => file.id);
-    const encryptedIds = assertReplacementSet(plaintextIds, input.fileReplacements);
-
-    if (encryptedIds.length > 0) {
-      const replacements = await db
+      .where(filesOf(move.from, userId, id));
+    const replacedIds = files.filter(move.needsReplacement).map((file) => file.id);
+    const keptIds = files.filter((file) => !move.needsReplacement(file)).map((file) => file.id);
+    const replacementIds = assertReplacementSet(replacedIds, input.fileReplacements);
+    if (replacementIds.length > 0) {
+      // A Seal's files open only with its own key, so it has to be stored too.
+      if (move.to === 'seal' && !move.content.wrappedNoteKey) throw new PromotionError('INVALID_FILES');
+      const usable = await db
         .select({ id: fileAttachments.id })
         .from(fileAttachments)
-        .where(
-          and(
-            eq(fileAttachments.userId, userId),
-            inArray(fileAttachments.id, encryptedIds),
-            isNull(fileAttachments.noteId),
-            isNull(fileAttachments.noteTier),
-            isNull(fileAttachments.deletedAt),
-            eq(fileAttachments.encrypted, true),
-            // A Secret decrypts with the vault file key; a Seal-keyed upload
-            // would link fine and then never open.
-            eq(fileAttachments.keyScope, 'vault'),
-          ),
-        );
-      if (replacements.length !== encryptedIds.length) throw new PromotionError('INVALID_FILES');
+        .where(and(unlinkedFiles(userId, replacementIds), eq(fileAttachments.encrypted, true), move.replacementKey));
+      if (usable.length !== replacementIds.length) throw new PromotionError('INVALID_FILES');
     }
 
     const [top] = await db
-      .select({ position: secretNotes.position })
-      .from(secretNotes)
-      .where(and(eq(secretNotes.userId, userId), isNull(secretNotes.deletedAt)))
-      .orderBy(desc(secretNotes.position))
+      .select({ position: target.heads.position })
+      .from(target.heads)
+      .where(and(eq(target.heads.userId, userId), isNull(target.heads.deletedAt)))
+      .orderBy(desc(target.heads.position))
       .limit(1);
 
-    await db.insert(secretNotes).values({
-      id: note.id,
+    const promoted = {
+      id,
       userId,
-      title: note.title,
-      encryptedBody: input.encryptedBody,
+      title: head.title,
+      ...move.content,
       position: (top?.position ?? 0) + POSITION_STEP,
-      createdAt: note.createdAt,
-      updatedAt: note.updatedAt,
-      archived: note.archived,
-      snoozedUntil: note.snoozedUntil,
-      color: note.color,
-      pattern: note.pattern,
-      pinned: note.pinned,
-      expiresAt: note.expiresAt,
-      burnAfterReading: note.burnAfterReading,
-    });
+      createdAt: head.createdAt,
+      updatedAt: head.updatedAt,
+      archived: head.archived,
+      snoozedUntil: head.snoozedUntil,
+      color: head.color,
+      pattern: head.pattern,
+      pinned: head.pinned,
+      expiresAt: head.expiresAt,
+      burnAfterReading: head.burnAfterReading,
+    };
+    await db.insert(target.heads).values(promoted);
 
     if (versions.length > 0) {
       const encryptedById = new Map(input.versions.map((version) => [version.id, version.encryptedBody]));
-      await db.insert(secretNoteVersions).values(
-        versions.map((version) => ({
-          id: version.id,
-          userId,
-          noteId: input.id,
-          title: version.title,
-          encryptedBody: encryptedById.get(version.id) ?? null,
-          createdAt: version.createdAt,
-        })),
-      );
+      const history = versions.map((version) => ({
+        id: version.id,
+        userId,
+        noteId: id,
+        title: version.title,
+        encryptedBody: encryptedById.get(version.id) ?? null,
+        createdAt: version.createdAt,
+      }));
+      await db.insert(target.versions).values(history);
     }
 
     const tags = await db
       .select()
-      .from(noteTags)
-      .where(and(eq(noteTags.userId, userId), eq(noteTags.noteId, input.id)));
-    if (tags.length > 0) await db.insert(secretNoteTags).values(tags);
+      .from(source.tags)
+      .where(and(eq(source.tags.userId, userId), eq(source.tags.noteId, id)));
+    if (tags.length > 0) await db.insert(target.tags).values(tags);
 
-    if (encryptedIds.length > 0) {
-      await db
-        .update(fileAttachments)
-        .set({ noteId: input.id, noteTier: 'secret' })
-        .where(and(eq(fileAttachments.userId, userId), inArray(fileAttachments.id, encryptedIds)));
+    if (replacementIds.length > 0) {
+      await db.update(fileAttachments).set({ noteId: id, noteTier: move.to }).where(filesById(userId, replacementIds));
     }
-    const alreadyEncryptedIds = sourceFiles.filter((file) => file.encrypted).map((file) => file.id);
-    if (alreadyEncryptedIds.length > 0) {
-      await db
-        .update(fileAttachments)
-        .set({ noteTier: 'secret' })
-        .where(and(eq(fileAttachments.userId, userId), inArray(fileAttachments.id, alreadyEncryptedIds)));
+    if (keptIds.length > 0) {
+      await db.update(fileAttachments).set({ noteTier: move.to }).where(filesById(userId, keptIds));
     }
-    if (plaintextIds.length > 0) {
-      await db
-        .update(fileAttachments)
-        .set({ deletedAt: new Date() })
-        .where(and(eq(fileAttachments.userId, userId), inArray(fileAttachments.id, plaintextIds)));
+    if (replacedIds.length > 0) {
+      await db.update(fileAttachments).set({ deletedAt: new Date() }).where(filesById(userId, replacedIds));
     }
 
-    await db.delete(notes).where(and(eq(notes.id, input.id), eq(notes.userId, userId)));
-    return { id: input.id, archived: note.archived, generation: currentRequestGeneration() };
+    await db.delete(source.heads).where(and(eq(source.heads.id, id), eq(source.heads.userId, userId)));
+    return { id, archived: head.archived, generation: currentRequestGeneration() };
   });
 }
+
+export const promoteNoteToSecret = (userId: string, input: PromotionInput) =>
+  promote(userId, input, {
+    from: 'note',
+    to: 'secret',
+    content: { encryptedBody: input.encryptedBody },
+    needsReplacement: (file) => !file.encrypted,
+    // A Secret decrypts with the vault file key; a Seal-keyed upload would link
+    // fine and then never open.
+    replacementKey: eq(fileAttachments.keyScope, 'vault'),
+  });
 
 export async function promoteSecretToSeal(
   userId: string,
-  input: {
-    id: string;
-    expectedUpdatedAt: string;
-    encryptedBody: EncryptedPayload | null;
-    wrappedNoteKey: EncryptedPayload | null;
-    versions: EncryptedVersion[];
-    fileReplacements: FileReplacement[];
-  },
+  input: PromotionInput & { wrappedNoteKey: EncryptedPayload | null },
 ) {
-  return withVaultWrite(userId, async () => {
-    const db = getDb();
-    const [secret] = await db
-      .select()
-      .from(secretNotes)
-      .where(and(eq(secretNotes.id, input.id), eq(secretNotes.userId, userId), isNull(secretNotes.deletedAt)))
-      .limit(1);
-    if (!secret) throw new PromotionError('NOT_FOUND');
-    if (secret.burnAfterReading && secret.expiresAt) throw new PromotionError('BURN_ARMED');
-    if (!sameInstant(secret.updatedAt, input.expectedUpdatedAt)) throw new PromotionError('CONFLICT');
-
-    const [existingDestination] = await db
-      .select({ id: sealNotes.id })
-      .from(sealNotes)
-      .where(and(eq(sealNotes.userId, userId), eq(sealNotes.id, input.id)));
-    if (existingDestination) throw new PromotionError('CONFLICT');
-
-    const versions = await db
-      .select()
-      .from(secretNoteVersions)
-      .where(and(eq(secretNoteVersions.userId, userId), eq(secretNoteVersions.noteId, input.id)))
-      .orderBy(asc(secretNoteVersions.seq));
-    assertVersionSet(
-      versions.map((version) => version.id),
-      input.versions,
-    );
-
+  return promote(userId, input, {
+    from: 'secret',
+    to: 'seal',
+    content: { encryptedBody: input.encryptedBody, wrappedNoteKey: input.wrappedNoteKey },
     // A Seal's attachments are under its own note key, not the vault's: every
     // Secret file needs a replacement uploaded under that key, bound to this
-    // Seal, and the key itself has to be stored with the Seal.
-    const sourceIds = (
-      await db
-        .select({ id: fileAttachments.id })
-        .from(fileAttachments)
-        .where(
-          and(
-            eq(fileAttachments.userId, userId),
-            eq(fileAttachments.noteId, input.id),
-            eq(fileAttachments.noteTier, 'secret'),
-            isNull(fileAttachments.deletedAt),
-          ),
-        )
-    ).map((file) => file.id);
-    const encryptedIds = assertReplacementSet(sourceIds, input.fileReplacements);
-    if (encryptedIds.length > 0) {
-      if (!input.wrappedNoteKey) throw new PromotionError('INVALID_FILES');
-      const replacements = await db
-        .select({ id: fileAttachments.id })
-        .from(fileAttachments)
-        .where(
-          and(
-            eq(fileAttachments.userId, userId),
-            inArray(fileAttachments.id, encryptedIds),
-            isNull(fileAttachments.noteId),
-            isNull(fileAttachments.noteTier),
-            isNull(fileAttachments.deletedAt),
-            eq(fileAttachments.encrypted, true),
-            eq(fileAttachments.keyScope, 'seal'),
-            eq(fileAttachments.keyNoteId, input.id),
-          ),
-        );
-      if (replacements.length !== encryptedIds.length) throw new PromotionError('INVALID_FILES');
-    }
-
-    const [top] = await db
-      .select({ position: sealNotes.position })
-      .from(sealNotes)
-      .where(and(eq(sealNotes.userId, userId), isNull(sealNotes.deletedAt)))
-      .orderBy(desc(sealNotes.position))
-      .limit(1);
-
-    await db.insert(sealNotes).values({
-      id: secret.id,
-      userId,
-      title: secret.title,
-      encryptedBody: input.encryptedBody,
-      wrappedNoteKey: input.wrappedNoteKey,
-      position: (top?.position ?? 0) + POSITION_STEP,
-      createdAt: secret.createdAt,
-      updatedAt: secret.updatedAt,
-      archived: secret.archived,
-      snoozedUntil: secret.snoozedUntil,
-      color: secret.color,
-      pattern: secret.pattern,
-      pinned: secret.pinned,
-      expiresAt: secret.expiresAt,
-      burnAfterReading: secret.burnAfterReading,
-    });
-
-    if (versions.length > 0) {
-      const encryptedById = new Map(input.versions.map((version) => [version.id, version.encryptedBody]));
-      await db.insert(sealNoteVersions).values(
-        versions.map((version) => ({
-          id: version.id,
-          userId,
-          noteId: input.id,
-          title: version.title,
-          encryptedBody: encryptedById.get(version.id) ?? null,
-          createdAt: version.createdAt,
-        })),
-      );
-    }
-
-    const tags = await db
-      .select()
-      .from(secretNoteTags)
-      .where(and(eq(secretNoteTags.userId, userId), eq(secretNoteTags.noteId, input.id)));
-    if (tags.length > 0) await db.insert(sealNoteTags).values(tags);
-
-    if (encryptedIds.length > 0) {
-      await db
-        .update(fileAttachments)
-        .set({ noteId: input.id, noteTier: 'seal' })
-        .where(and(eq(fileAttachments.userId, userId), inArray(fileAttachments.id, encryptedIds)));
-    }
-    if (sourceIds.length > 0) {
-      await db
-        .update(fileAttachments)
-        .set({ deletedAt: new Date() })
-        .where(and(eq(fileAttachments.userId, userId), inArray(fileAttachments.id, sourceIds)));
-    }
-
-    await db.delete(secretNotes).where(and(eq(secretNotes.id, input.id), eq(secretNotes.userId, userId)));
-    return { id: input.id, archived: secret.archived, generation: currentRequestGeneration() };
+    // Seal.
+    needsReplacement: () => true,
+    replacementKey: and(eq(fileAttachments.keyScope, 'seal'), eq(fileAttachments.keyNoteId, input.id)),
   });
 }
