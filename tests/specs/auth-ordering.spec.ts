@@ -3,7 +3,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { AuthenticatorPage } from '../pages/AuthenticatorPage';
 import { seedOtpRecords } from '../fixtures/seedOtpRecords';
 import { trpcGet, trpcMutationOf } from '../utils/trpc';
-import { waitForCardsAtRest, waitForDropTarget } from '../utils/drag';
+import { cancelDragOverCard, waitForCardsAtRest, waitForDropTarget } from '../utils/drag';
 
 test.describe.configure({ mode: 'parallel' });
 
@@ -295,6 +295,27 @@ test.describe('authenticator ordering', () => {
 
     await drag(page, authPage, 'Delta', 'Alpha');
     await expect.poll(() => authPage.order()).toEqual(['Delta', 'Alpha', 'Charlie', 'Bravo']);
+  });
+
+  test('releasing over the card after Escape does not copy its code', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const authPage = new AuthenticatorPage(page);
+    const { address, mekBytes } = await authPage.signInDirectly();
+    await seedOtpRecords(address, mekBytes, [{ issuer: 'Alpha' }, { issuer: 'Bravo' }]);
+    await page.reload();
+    await authPage.enroll();
+    await expect(authPage.card('Alpha').getByTestId('auth-code')).toHaveText(/\d{3}\s*\d{3}/);
+    await page.evaluate(() => navigator.clipboard.writeText('untouched'));
+
+    await cancelDragOverCard(page, authPage.card('Alpha'));
+
+    // Give a copy that should not happen the time to do so.
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('untouched');
+
+    // Only that release is ignored: the next click copies as usual.
+    await authPage.card('Alpha').click();
+    await expect(page.getByText('Copied to clipboard')).toBeVisible();
   });
 
   /** A new credential belongs at the top, as a new note does. */

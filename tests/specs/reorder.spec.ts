@@ -6,7 +6,7 @@ import { seedNotes } from '../fixtures/seedNotes';
 import { NotesPage } from '../pages/NotesPage';
 import { clearSession } from '../utils/clearSession';
 import { trpcMutationOf, trpcGet } from '../utils/trpc';
-import { waitForCardsAtRest, waitForDropTarget } from '../utils/drag';
+import { cancelDrag, cancelDragOverCard, waitForCardsAtRest, waitForDropTarget } from '../utils/drag';
 
 test.describe.configure({ mode: 'parallel' });
 
@@ -42,8 +42,8 @@ const dragCard = async (page: Page, sourceTitle: string, targetTitle: string) =>
 };
 
 const expectPreviewGridGeometry = async (page: Page) => {
-  // Let the 200ms transform/height transition reach its final geometry.
-  await page.waitForTimeout(250);
+  // Measure the final geometry, not the transform/height transition towards it.
+  await waitForCardsAtRest(page);
   const rows = await page.getByTestId('card-grid').evaluate((grid) => {
     const boxes = Array.from(grid.children)
       .map((item) => {
@@ -263,6 +263,27 @@ test.describe('desktop reorder', () => {
       `${tag} Note 6`,
     ]);
   });
+
+  test('releasing over the card after Escape does not open the note', async ({ page }) => {
+    const notesPage = new NotesPage(page);
+    const { address } = await notesPage.signInDirectly();
+    const tag = `esc${Date.now()}`;
+    await seedNotes(address, [{ title: `${tag} Note 2` }, { title: `${tag} Note 1` }]);
+    await clearSession(page);
+    await page.reload();
+
+    const card = notesPage.noteCard(`${tag} Note 1`);
+    await expect(card).toBeVisible({ timeout: 10000 });
+    await cancelDragOverCard(page, card);
+
+    // Give a modal that should not open the time to do so.
+    await page.waitForTimeout(500);
+    await expect(page.getByTestId('edit-btn')).toHaveCount(0);
+
+    // Only that release is ignored: the next click opens the note as usual.
+    await card.click();
+    await expect(page.getByTestId('edit-btn')).toBeVisible();
+  });
 });
 
 test.describe('responsive drag preview geometry', () => {
@@ -296,15 +317,13 @@ test.describe('responsive drag preview geometry', () => {
       // A short singleton from the last row must grow to match the tall first row.
       await startDrag(page, `${tag} Note 9`, `${tag} Note 1`);
       await expectPreviewGridGeometry(page);
-      await page.keyboard.press('Escape');
-      await page.mouse.up();
+      await cancelDrag(page);
 
       // When the only tall card leaves, its old row must shrink around the
       // remaining short cards instead of retaining phantom stretched heights.
       await startDrag(page, `${tag} Note 1`, `${tag} Note 9`);
       await expectPreviewGridGeometry(page);
-      await page.keyboard.press('Escape');
-      await page.mouse.up();
+      await cancelDrag(page);
     }
   });
 });
