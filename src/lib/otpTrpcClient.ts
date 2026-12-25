@@ -10,9 +10,9 @@ import { batchGenerationHeaders, generationLink } from './trpcLinks';
  * deliberately without `unauthorizedLink`.
  *
  * That link exists so a 401 anywhere else signs the user out: it toasts,
- * broadcasts a logout to every tab and navigates to `/`. On the authenticator
- * Keeping this separate lets the vault finish its own error handling before a
- * rejected session starts the shared sign-out and local-data cleanup flow.
+ * broadcasts a logout to every tab and navigates to `/`. Keeping this client
+ * separate lets the vault finish its own error handling before a rejected
+ * session starts the shared sign-out and local-data cleanup flow.
  */
 export const otpTrpcClient = createTRPCClient<AppRouter>({
   links: [
@@ -25,7 +25,7 @@ export const otpTrpcClient = createTRPCClient<AppRouter>({
 });
 
 /** True when a thrown tRPC error means "the session is gone", not "this failed". */
-export function isUnauthorized(err: unknown): boolean {
+function isUnauthorized(err: unknown): boolean {
   const data = (err as { data?: { code?: string } } | undefined)?.data;
   return data?.code === 'UNAUTHORIZED';
 }

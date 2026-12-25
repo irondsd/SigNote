@@ -32,7 +32,8 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { useEncryption } from '@/contexts/EncryptionContext';
-import { useOtpVault, type AuthRecord } from '@/contexts/OtpVaultContext';
+import { useOtpVault } from '@/contexts/OtpVaultContext';
+import type { AuthRecord } from '@/contexts/otpVault/types';
 import { useEncryptionGuard } from '@/hooks/useEncryptionGuard';
 import { useBiometricSupport } from '@/hooks/useBiometricSupport';
 import { deriveOtpVaultKeyBits } from '@/lib/crypto';

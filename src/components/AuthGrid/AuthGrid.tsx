@@ -17,7 +17,8 @@ import { toast } from 'sonner';
 
 import { SortableWrapper } from '@/components/SortableWrapper/SortableWrapper';
 import { AuthCard } from '@/components/AuthCard/AuthCard';
-import { useOtpVault, type AuthRecord } from '@/contexts/OtpVaultContext';
+import { useOtpVault } from '@/contexts/OtpVaultContext';
+import type { AuthRecord } from '@/contexts/otpVault/types';
 import { useAuthCodes } from '@/hooks/useAuthCodes';
 import { useSecurityPreferences } from '@/hooks/useSecurityPreferences';
 import { isDegeneratePosition } from '@/lib/otp/order';

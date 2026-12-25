@@ -4,7 +4,8 @@ import '@/test/idb';
 import { useState } from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 
-import { BIOMETRIC_LOCK_AFTER_HIDDEN_MS, OtpVaultProvider, useOtpVault } from '@/contexts/OtpVaultContext';
+import { OtpVaultProvider, useOtpVault } from '@/contexts/OtpVaultContext';
+import { BIOMETRIC_LOCK_AFTER_HIDDEN_MS } from '@/contexts/otpVault/useBiometricAutoLock';
 import { encryptOtpRecord, type OtpSecrets } from '@/lib/otp/record';
 import { replaceRecords, saveVault } from '@/lib/otpStore';
 import type { BiometricWrap } from '@/lib/otpBiometric';
