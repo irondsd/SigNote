@@ -156,6 +156,25 @@ test.describe('view secret', () => {
     await expect(page.getByTestId('tiptap-editor')).toContainText(contentText);
   });
 
+  test('a card that cannot be decrypted shows an error instead of opening', async ({ page }) => {
+    const { account } = makeAccount();
+    await seedEncryptionProfile(account.address, SecretsPage.PASSPHRASE);
+    const title = `Undecryptable ${Date.now()}`;
+    // Encrypted under a key this vault never had.
+    const foreignMek = crypto.getRandomValues(new Uint8Array(32));
+    await seedSecrets(account.address, foreignMek, [{ title, content: 'Unreadable content' }]);
+
+    const secretsPage = new SecretsPage(page);
+    await secretsPage.signInDirectly(account.address);
+    await secretsPage.unlock();
+
+    await secretsPage.secretCard(title).click();
+
+    await expect(page.getByText('Could not decrypt this Secret.')).toBeVisible();
+    await expect(page.getByTestId('tiptap-editor')).toHaveCount(0);
+    await expect(page).toHaveURL(/\/secrets$/);
+  });
+
   test('clicking card when locked opens passphrase modal then secret modal', async ({ page }) => {
     const { account } = makeAccount();
     const { mekBytes } = await seedEncryptionProfile(account.address, SecretsPage.PASSPHRASE);
