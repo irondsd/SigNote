@@ -1,8 +1,8 @@
 import { TRPCError, type TRPC_ERROR_CODE_KEY } from '@trpc/server';
 import { z } from 'zod';
 
+import { releaseFiles } from '@/controllers/files';
 import {
-  cleanupPromotionUploads,
   prepareNotePromotion,
   prepareSecretPromotion,
   promoteNoteToSecret,
@@ -11,10 +11,14 @@ import {
   type PromotionErrorCode,
 } from '@/controllers/promotions';
 import { MAX_VERSIONS } from '@/config/constants';
-import { encryptedPayload, objectId } from '@/server/schemas/common';
+import { encryptedPayload, fileIdList, objectId } from '@/server/schemas/common';
 import { protectedProcedure, router } from '@/server/trpc';
 
-const version = z.object({ id: objectId, encryptedBody: encryptedPayload.nullable() });
+const version = z.object({
+  id: objectId,
+  encryptedBody: encryptedPayload.nullable(),
+  fileIds: fileIdList.optional(),
+});
 const fileReplacements = z.array(z.object({ sourceId: objectId, encryptedId: objectId })).max(100);
 
 const ERRORS: Record<PromotionErrorCode, { code: TRPC_ERROR_CODE_KEY; message: string }> = {
@@ -37,14 +41,16 @@ const promotion = z.object({
   id: objectId,
   expectedUpdatedAt: z.string().datetime(),
   encryptedBody: encryptedPayload.nullable(),
+  fileIds: fileIdList.optional(),
   versions: z.array(version).max(MAX_VERSIONS),
   fileReplacements,
 });
 
 export const promotionsRouter = router({
+  /** `files.release`, under the name that already installed clients call. */
   cleanupUploads: protectedProcedure
     .input(z.object({ ids: z.array(objectId).max(100) }))
-    .mutation(({ ctx, input }) => cleanupPromotionUploads(ctx.userId, input.ids)),
+    .mutation(({ ctx, input }) => releaseFiles(ctx.userId, input.ids)),
 
   prepareNote: protectedProcedure
     .input(z.object({ id: objectId }))

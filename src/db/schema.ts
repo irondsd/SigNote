@@ -85,6 +85,17 @@ const tsvector = customType<{ data: string; driverData: string }>({
 // restore.
 const versionSeq = () => bigint('seq', { mode: 'number' }).generatedAlwaysAsIdentity();
 
+/**
+ * The attachments a body mentions, recorded beside it — on the note itself and
+ * on each of its versions — because the server can only read this out of a Note.
+ * For a Secret or Seal the browser reports it along with the ciphertext.
+ *
+ * NULL is not "none": it means nobody has said yet (a row older than the column,
+ * or one written by a client that predates it), and `reconcileFiles` then keeps
+ * whatever is filed under the note.
+ */
+const fileIds = () => text('file_ids').array();
+
 // Shared metadata columns of the three note tiers.
 const tierColumns = () => ({
   id: ownedId(),
@@ -106,6 +117,7 @@ const tierColumns = () => ({
   // or timer is involved. Opening the note then clears both. Never non-null on
   // a row that is not archived.
   snoozedUntil: ts('snoozed_until'),
+  fileIds: fileIds(),
 });
 
 /**
@@ -179,6 +191,7 @@ export const noteVersions = pgTable(
     title: text('title').notNull().default(''),
     content: text('content').notNull().default(''),
     createdAt: createdAt(),
+    fileIds: fileIds(),
   },
   (t) => [
     parentKey('note_versions_parent_fk', t, notes),
@@ -219,6 +232,7 @@ export const secretNoteVersions = pgTable(
     title: text('title').notNull().default(''),
     encryptedBody: jsonb('encrypted_body').$type<EncryptedPayload | null>(),
     createdAt: createdAt(),
+    fileIds: fileIds(),
   },
   (t) => [
     parentKey('secret_note_versions_parent_fk', t, secretNotes),
@@ -259,6 +273,7 @@ export const sealNoteVersions = pgTable(
     title: text('title').notNull().default(''),
     encryptedBody: jsonb('encrypted_body').$type<EncryptedPayload | null>(),
     createdAt: createdAt(),
+    fileIds: fileIds(),
   },
   (t) => [
     parentKey('seal_note_versions_parent_fk', t, sealNotes),
@@ -632,12 +647,22 @@ export type NoteTier = 'note' | 'secret' | 'seal';
  */
 export type FileKeyScope = 'vault' | 'seal';
 
+/**
+ * An uploaded file, from before its bytes are sent until after they are deleted.
+ *
+ * It lives for as long as a note mentions it (see `fileIds` and
+ * `controllers/fileMentions.ts`), or while it waits to be mentioned for the first
+ * time. Otherwise it is in the deletion queue, which it leaves again if a note
+ * mentions it before the bytes are gone.
+ */
 export const fileAttachments = pgTable(
   'file_attachments',
   {
     // Per account: note bodies embed attachment ids (`data-file-id`).
     id: ownedId(),
     userId: text('user_id').notNull(),
+    // The one note the file is filed under, out of those that mention it. Null
+    // until the first one does.
     noteId: text('note_id'),
     noteTier: text('note_tier').$type<NoteTier>(),
     s3Key: text('s3_key').notNull(),
@@ -649,9 +674,18 @@ export const fileAttachments = pgTable(
     keyScope: text('key_scope').$type<FileKeyScope>().notNull().default('vault'),
     keyNoteId: text('key_note_id'),
     createdAt: createdAt(),
+    // The row is written before the object, so that no object can exist without
+    // one; this is true until the upload is confirmed.
+    uploading: boolean('uploading').notNull().default(false),
+    // How long the file is kept with no note mentioning it yet. Cleared by the
+    // first mention.
+    pendingUntil: ts('pending_until'),
+    // When the file entered the deletion queue; null while it is in use.
     deletedAt: ts('deleted_at'),
     storageDeletedAt: ts('storage_deleted_at'),
     deleteAttempts: integer('delete_attempts').notNull().default(0),
+    // Not before this, after a failed attempt.
+    nextDeleteAt: ts('next_delete_at'),
     lastDeleteError: text('last_delete_error'),
   },
   (t) => [

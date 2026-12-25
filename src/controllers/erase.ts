@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 
 import { getDb } from '@/db/client';
 import { withVaultWrite } from '@/db/encryptionState';
@@ -18,19 +18,21 @@ import {
   securityPreferences,
   users,
 } from '@/db/schema';
-import { deleteFilesByUserId } from './files';
+import { reconcileFiles } from './fileMentions';
 import { revokeAllOtherSessions } from './authSessions';
 
-// Version and tag-join rows go with their parents via ON DELETE CASCADE.
+// Version and tag-join rows go with their parents via ON DELETE CASCADE, and the
+// files only they mentioned are queued for deletion.
 
-export const eraseSeals = (userId: string) =>
-  withVaultWrite(userId, async () => getDb().delete(sealNotes).where(eq(sealNotes.userId, userId)));
+const eraseTier = (userId: string, table: typeof notes | typeof secretNotes | typeof sealNotes) =>
+  withVaultWrite(userId, async () => {
+    await getDb().delete(table).where(eq(table.userId, userId));
+    await reconcileFiles(userId);
+  });
 
-export const eraseSecrets = (userId: string) =>
-  withVaultWrite(userId, async () => getDb().delete(secretNotes).where(eq(secretNotes.userId, userId)));
-
-export const eraseNotes = (userId: string) =>
-  withVaultWrite(userId, async () => getDb().delete(notes).where(eq(notes.userId, userId)));
+export const eraseSeals = (userId: string) => eraseTier(userId, sealNotes);
+export const eraseSecrets = (userId: string) => eraseTier(userId, secretNotes);
+export const eraseNotes = (userId: string) => eraseTier(userId, notes);
 
 /** Authenticator rows are keyed only by `userId`; nothing cascades from `users`
  *  today, so without this step a wipe would leave orphaned ciphertext behind. */
@@ -38,9 +40,22 @@ export const eraseOtp = (userId: string) =>
   withVaultWrite(userId, async () => getDb().delete(otpRecords).where(eq(otpRecords.userId, userId)));
 
 export const eraseEncryptionProfile = (userId: string) =>
-  withVaultWrite(userId, async () => getDb().delete(encryptionProfiles).where(eq(encryptionProfiles.userId, userId)));
-
-export const eraseFiles = (userId: string) => withVaultWrite(userId, () => deleteFilesByUserId(userId));
+  withVaultWrite(userId, async () => {
+    const db = getDb();
+    await db.delete(encryptionProfiles).where(eq(encryptionProfiles.userId, userId));
+    // Encrypted uploads still waiting for their note have lost their key with the profile.
+    await db
+      .update(fileAttachments)
+      .set({ deletedAt: new Date() })
+      .where(
+        and(
+          eq(fileAttachments.userId, userId),
+          eq(fileAttachments.encrypted, true),
+          isNull(fileAttachments.noteId),
+          isNull(fileAttachments.deletedAt),
+        ),
+      );
+  });
 
 /**
  * Rotation staging outlives its operation. A committed rotation keeps its
@@ -79,7 +94,10 @@ export const eraseAccount = async (userId: string) => {
     // Keep the database side of account erasure in one fenced transaction.
     // File rows remain as soft-deleted storage work until the object-store
     // cleanup pass can remove their objects safely.
-    await db.update(fileAttachments).set({ deletedAt: new Date() }).where(eq(fileAttachments.userId, userId));
+    await db
+      .update(fileAttachments)
+      .set({ deletedAt: new Date() })
+      .where(and(eq(fileAttachments.userId, userId), isNull(fileAttachments.deletedAt)));
     await db.delete(sealNotes).where(eq(sealNotes.userId, userId));
     await db.delete(secretNotes).where(eq(secretNotes.userId, userId));
     await db.delete(notes).where(eq(notes.userId, userId));

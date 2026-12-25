@@ -14,8 +14,10 @@ import {
   importSealKey,
   wrapSealKey,
 } from '@/lib/crypto';
+import { extractFileIds } from '@/lib/fileIds';
 import { encryptAttachmentsForSeal, encryptPromotionAttachments, type FileReplacement } from '@/lib/promotionFiles';
 import { filterOut, snapshotLists, type WithId } from '@/lib/queryCache';
+import { releaseUploads } from '@/lib/releaseUploads';
 import { queueTierWrite } from '@/lib/tierWriteQueue';
 import { trpcClient } from '@/lib/trpcClient';
 import { versionsKey } from '@/hooks/useVersions';
@@ -100,16 +102,18 @@ export function usePromoteNoteToSecret() {
             id,
             expectedUpdatedAt: new Date(prepared.note.updatedAt).toISOString(),
             encryptedBody: bodies[0],
+            fileIds: extractFileIds(secured.contents[0]),
             versions: prepared.versions.map((version, index) => ({
               id: version._id,
               encryptedBody: bodies[index + 1],
+              fileIds: extractFileIds(secured.contents[index + 1]),
             })),
             fileReplacements: secured.replacements,
           });
         } catch (error) {
-          // Safe even when the commit response was lost: the server only
-          // removes still-unlinked uploads, never files attached by a commit.
-          await trpcClient.promotions.cleanupUploads.mutate({ ids: uploadedIds }).catch(() => undefined);
+          // Safe even when the commit response was lost: the server keeps the
+          // files that a commit put into a note.
+          await releaseUploads(uploadedIds);
           throw error;
         }
       }),
@@ -174,16 +178,18 @@ export function usePromoteSecretToSeal() {
             expectedUpdatedAt: new Date(prepared.secret.updatedAt).toISOString(),
             encryptedBody: bodies[0],
             wrappedNoteKey,
+            fileIds: extractFileIds(contents[0]),
             versions: prepared.versions.map((version, index) => ({
               id: version._id,
               encryptedBody: bodies[index + 1],
+              fileIds: extractFileIds(contents[index + 1]),
             })),
             fileReplacements: replacements,
           });
         } catch (error) {
-          // Safe even when the commit response was lost: the server only
-          // removes still-unlinked uploads, never files attached by a commit.
-          await trpcClient.promotions.cleanupUploads.mutate({ ids: uploadedIds }).catch(() => undefined);
+          // Safe even when the commit response was lost: the server keeps the
+          // files that a commit put into a note.
+          await releaseUploads(uploadedIds);
           throw error;
         }
       }),

@@ -33,7 +33,16 @@ type VersionRow<V> = TierVersionTable['$inferSelect'] & V;
  */
 export type TierNote<C> = Omit<HeadRow<C>, 'id'> & { _id: string; tags: string[]; generation: number };
 /** A past version as the API returns it. */
-export type TierVersion<V> = { _id: string; title: string; createdAt: Date; generation: number } & V;
+export type TierVersion<V> = {
+  _id: string;
+  title: string;
+  createdAt: Date;
+  fileIds: string[] | null;
+  generation: number;
+} & V;
+
+/** The attachments the browser says a body mentions, for content only it can read. */
+type ReportedFiles = { fileIds?: string[] };
 
 export type NewTierNote<C> = {
   /** Minted by the client when content is bound to it; otherwise assigned here. */
@@ -42,7 +51,8 @@ export type NewTierNote<C> = {
   color?: string | null;
   pattern?: string | null;
   tags?: string[];
-} & C;
+} & ReportedFiles &
+  C;
 
 export type MetaPatch = { pinned?: boolean; expiresAt?: Date | null; burnAfterReading?: boolean };
 
@@ -59,6 +69,10 @@ export type TierConfig<C> = {
   versionTable: AnyVersionTable;
   tagTable: AnyTagTable;
   classifyEdit: (head: { title: string } & C, next: { title: string } & C) => EditOutcome;
+  /** The attachments a body mentions, or null when it is ciphertext and only the browser can tell. */
+  mentionedFiles: (content: C) => string[] | null;
+  /** Whether both have the same body, so that what is known about one's attachments holds for the other. */
+  sameBody: (a: C, b: C) => boolean;
 };
 
 // One-hour grace on top of expiry: while the row still physically exists (the
@@ -89,8 +103,9 @@ export function makeTierRepo<C extends object, V extends Partial<C>>(config: Tie
   // never ride along on a head read into the API response.
   const { searchTsv: _searchTsv, ...headColumns } = getTableColumns(table);
 
-  // Everything a version holds besides its own bookkeeping: the title and the
-  // tier's versioned content. Snapshots and restores copy exactly these.
+  // Everything a version holds besides its own bookkeeping: the title, the
+  // tier's versioned content and the attachments it mentions. Snapshots and
+  // restores copy exactly these.
   const {
     id: _id,
     seq: _seq,
@@ -102,6 +117,7 @@ export function makeTierRepo<C extends object, V extends Partial<C>>(config: Tie
   const pickVersioned = (row: Head | VersionRow<V>) =>
     Object.fromEntries(Object.keys(versioned).map((key) => [key, row[key as keyof typeof row]])) as {
       title: string;
+      fileIds: string[] | null;
     } & V;
 
   // Ids are unique per account, not globally (see `ownedId` in schema.ts), so
@@ -213,13 +229,14 @@ export function makeTierRepo<C extends object, V extends Partial<C>>(config: Tie
     withVaultWrite(userId, () => updateHead(getDb(), userId, id, values));
 
   return {
-    create(userId: string, { color, pattern, tags = [], ...content }: NewTierNote<C>): Promise<Note> {
+    create(userId: string, { color, pattern, tags = [], fileIds, ...content }: NewTierNote<C>): Promise<Note> {
       return writeTransaction(userId, async (tx) => {
         const now = new Date();
         const [head] = await tx
           .insert(table)
           .values({
             ...content,
+            fileIds: config.mentionedFiles(content as unknown as C) ?? fileIds ?? null,
             userId,
             position: await getNextPosition(tx, userId),
             color,
@@ -288,20 +305,55 @@ export function makeTierRepo<C extends object, V extends Partial<C>>(config: Tie
     /**
      * Edit the title and/or content; omitted fields keep their value. What the
      * edit does to `updatedAt` and to history is the tier's `classifyEdit`.
+     *
+     * A new ciphertext that comes without `fileIds` leaves the attachments it
+     * mentions unknown. The displaced body's must not be taken for its own.
      */
-    update(userId: string, id: string, patch: Partial<{ title: string } & C>): Promise<Note | null> {
+    update(
+      userId: string,
+      id: string,
+      { fileIds: reported, ...patch }: Partial<{ title: string } & C> & ReportedFiles,
+    ): Promise<Note | null> {
       return writeTransaction(userId, async (tx) => {
         const head = await findHead(tx, headById(userId, id));
         if (!head) return null;
 
         const provided = Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined));
-        const outcome = config.classifyEdit(head, { ...head, ...provided });
-        if (outcome === 'skip') return withTags(tx, head);
+        const next = { ...head, ...provided };
+        const fileIds = config.mentionedFiles(next) ?? reported ?? (config.sameBody(head, next) ? head.fileIds : null);
+        const outcome = config.classifyEdit(head, next);
+        if (outcome === 'skip') return updateHead(tx, userId, id, { fileIds });
         if (outcome === 'record' && shouldRecordVersion(await hasVersions(tx, userId, id), head.updatedAt)) {
           await recordVersion(tx, head);
         }
 
-        return updateHead(tx, userId, id, { ...provided, updatedAt: new Date() });
+        return updateHead(tx, userId, id, { ...provided, fileIds, updatedAt: new Date() });
+      });
+    },
+
+    /**
+     * Fills in the attachments a note and its versions mention, where that was
+     * never recorded. What is recorded already stays: it came with the content.
+     * `updatedAt` names the content the browser read, in case it has changed.
+     */
+    reportFiles(
+      userId: string,
+      id: string,
+      report: { updatedAt: Date; fileIds?: string[]; versions: { id: string; fileIds: string[] }[] },
+    ): Promise<void> {
+      return writeTransaction(userId, async (tx) => {
+        if (report.fileIds) {
+          await tx
+            .update(table)
+            .set({ fileIds: report.fileIds })
+            .where(and(headById(userId, id), eq(table.updatedAt, report.updatedAt), isNull(table.fileIds)));
+        }
+        for (const version of report.versions) {
+          await tx
+            .update(versions)
+            .set({ fileIds: version.fileIds })
+            .where(and(versionsOf(userId, id), eq(versions.id, version.id), isNull(versions.fileIds)));
+        }
       });
     },
 

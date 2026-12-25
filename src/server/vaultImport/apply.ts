@@ -6,6 +6,8 @@ import type { Db } from '@/db/client';
 import { encryptionProfiles, fileAttachments, otpRecords, tags, type VaultImportTagPolicy } from '@/db/schema';
 import { TIER_TABLES } from '@/db/tierTables';
 import { TIERS, type Tier } from '@/lib/tiers';
+import { reconcileFiles } from '@/controllers/fileMentions';
+import { extractFileIds, replaceFileIds } from '@/lib/fileIds';
 import { attachmentAggregate } from '@/lib/vaultBackup/aggregate';
 import { CATEGORY_KIND } from '@/lib/vaultBackup/categories';
 import type { PortableTag, PortableTierRecord, VaultImportStagedRecord } from '@/lib/vaultBackup/importTypes';
@@ -48,6 +50,9 @@ export async function applyPlan(db: Db, userId: string, operation: ImportOperati
   for (const category of TIERS) await applyTier(db, userId, category, plan, tagIds, copies);
   await applyAuthenticators(db, userId, plan);
   await insertAttachments(db, userId, plan, copies);
+  // The archive says which record each attachment came with. Which notes use it
+  // is up to their text, as everywhere else.
+  await reconcileFiles(userId);
 }
 
 async function applyTier(
@@ -121,10 +126,7 @@ function copyOf(category: Tier, record: PortableTierRecord, plan: Plan, copies: 
     files.set(attachmentId, category === 'notes' ? uuidv7() : attachmentId);
   }
   copies.set(`${category}:${record.id}`, { id, files });
-  const rewrite = (html = '') =>
-    html.replace(/data-file-id="([^"]+)"/g, (match, fileId: string) =>
-      files.has(fileId) ? `data-file-id="${files.get(fileId)}"` : match,
-    );
+  const rewrite = (html = '') => replaceFileIds(html, files);
   const now = new Date().toISOString();
   return {
     ...record,
@@ -198,8 +200,12 @@ async function insertTier(
   const tables = TIER_TABLES[CATEGORY_KIND[category]];
   // The shared table views leave the content columns out of the types, not out
   // of the tables: given here, they are written.
+  // For ciphertext the attachments mentioned stay unknown until the browser
+  // reports them; until then a record keeps the ones it came with.
   const body = (row: Pick<PortableTierRecord, 'content' | 'encryptedBody'>) =>
-    category === 'notes' ? { content: row.content } : { encryptedBody: row.encryptedBody };
+    category === 'notes'
+      ? { content: row.content, fileIds: extractFileIds(row.content ?? '') }
+      : { encryptedBody: row.encryptedBody, fileIds: row.encryptedBody ? null : [] };
 
   const heads = records.map((row) => ({
     id: row.id,

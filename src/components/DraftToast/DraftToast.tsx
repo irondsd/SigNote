@@ -12,7 +12,15 @@ import {
   DRAFT_RECOVERY_EVENT,
   type StoredDraft,
 } from '@/lib/draft';
+import { extractFileIds } from '@/lib/fileIds';
+import { releaseUploads } from '@/lib/releaseUploads';
 import { useDraftRestore } from '@/contexts/DraftRestoreContext';
+
+/** What an encrypted draft had uploaded can't be read here; the server drops it by itself in time. */
+function dismiss(draft: StoredDraft) {
+  clearDraft(draft);
+  if (draft.content) void releaseUploads(extractFileIds(draft.content));
+}
 
 export function DraftToast() {
   const router = useRouter();
@@ -46,7 +54,7 @@ export function DraftToast() {
             if (pathname !== targetPath) router.push(targetPath);
           },
         },
-        cancel: { label: 'Dismiss', onClick: () => clearDraft(draft) },
+        cancel: { label: 'Dismiss', onClick: () => dismiss(draft) },
       });
     };
     const recover = () => {

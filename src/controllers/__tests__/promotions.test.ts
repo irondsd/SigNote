@@ -69,7 +69,7 @@ describe('tier promotions', () => {
         userId: 'user-1',
         noteId: 'note-1',
         title: 'Second',
-        content: '<p data-file-id="plain-file">second</p>',
+        content: '<p data-file-id="plain-file">second</p><p data-file-id="already-encrypted"></p>',
         createdAt: updatedAt,
       },
     ]);

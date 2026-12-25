@@ -22,5 +22,5 @@ export async function uploadFileToEditor(editor: Editor, file: File, encryptionC
     [UPLOAD_COUNTER_KEY]: 0,
   }) as Record<string, unknown>;
 
-  await uploadAndUpdateNode(editor.view, file, nodeType, attrs, storage, encryptionCtx);
+  await uploadAndUpdateNode(editor.view, file, attrs, storage, encryptionCtx);
 }

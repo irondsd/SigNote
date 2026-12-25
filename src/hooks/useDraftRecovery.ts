@@ -11,6 +11,8 @@ import {
   type DraftData,
   type StoredDraft,
 } from '@/lib/draft';
+import { extractFileIds } from '@/lib/fileIds';
+import { releaseUploads } from '@/lib/releaseUploads';
 import type { EncryptedPayload } from '@/types/crypto';
 import { activeAccountScope } from '@/lib/accountScope';
 
@@ -163,6 +165,7 @@ export function useDraftRecovery(
 
   const discard = useCallback(() => {
     stopTimer();
+    if (latest.current.dirty) void releaseUploads(extractFileIds(latest.current.content.content));
     generation.current += 1;
     clearDraft(draftId);
     latest.current = { ...latest.current, dirty: false };

@@ -1,15 +1,18 @@
 import fs from 'fs';
 import path from 'path';
 import { test, expect, type Page } from '@playwright/test';
+import { seedEncryptedFile } from '../fixtures/seedEncryptedFile';
+import { seedEncryptionProfile } from '../fixtures/seedEncryptionProfile';
+import { seedSecrets } from '../fixtures/seedSecrets';
 import { makeAccount } from '../utils/makeAccount';
 import { NotesPage } from '../pages/NotesPage';
 import { SecretsPage } from '../pages/SecretsPage';
 import { SealsPage } from '../pages/SealsPage';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
-import { fileAttachments, sealNotes } from '../../src/db/schema';
+import { fileAttachments, sealNotes, secretNotes, secretNoteVersions } from '../../src/db/schema';
 import { testDb } from '../fixtures/db';
-import { trpcMutationOf } from '../utils/trpc';
+import { trpcMutate, trpcMutationOf } from '../utils/trpc';
 import { clickModalButton, settleModal } from '../utils/settleModal';
 
 const pdfPath = path.resolve(__dirname, '../fixtures/files/sample.pdf');
@@ -364,5 +367,97 @@ test.describe('encrypted file uploads', () => {
     await secretsPage.secretCard(title).click();
     await expect(page.getByTestId('tiptap-editor')).toContainText('Some text', { timeout: 10000 });
     await expect(page.getByText('Drop file here or click to browse')).not.toBeVisible();
+  });
+});
+
+// ─── Files follow the text ────────────────────────────────────────────────
+
+test.describe('an attachment lasts as long as a note mentions it', () => {
+  const fileRow = async (id: string) =>
+    (await testDb().select().from(fileAttachments).where(eq(fileAttachments.id, id)))[0];
+  const secretRow = async (title: string) =>
+    (await testDb().select().from(secretNotes).where(eq(secretNotes.title, title)))[0];
+  const versionRows = (noteId: string) =>
+    testDb().select().from(secretNoteVersions).where(eq(secretNoteVersions.noteId, noteId));
+
+  /** A saved Secret with one image in it. */
+  async function saveSecretWithImage(page: Page) {
+    await openNewSecret(page);
+    const title = await page.getByTestId('note-title-input').inputValue();
+    const fileId = await uploadViaDropZone(page, pngPath);
+    await expect(page.locator('img[src^="blob:"]')).toBeVisible({ timeout: 10000 });
+    const saved = page.waitForResponse(trpcMutationOf('secrets.create'));
+    await page.getByTestId('save-secret-btn').click();
+    await saved;
+    await expect.poll(async () => (await secretRow(title))?.fileIds).toEqual([fileId]);
+    return { title, fileId };
+  }
+
+  test('secret: taking it out of the text lets go of it once no version has it', async ({ page }) => {
+    const { title, fileId } = await saveSecretWithImage(page);
+    const { id } = await secretRow(title);
+    expect(await fileRow(fileId)).toMatchObject({ noteId: id, noteTier: 'secret', pendingUntil: null });
+
+    await new SecretsPage(page).secretCard(title).click();
+    await expect(page.locator('img[src^="blob:"]')).toBeVisible({ timeout: 10000 });
+    await clickModalButton(page, 'edit-btn');
+    await settleModal(page);
+    await page.locator('img[src^="blob:"]').hover();
+    await page.getByTitle('Delete image').click();
+    const saved = page.waitForResponse(trpcMutationOf('secrets.update'));
+    await clickModalButton(page, 'save-btn');
+    await saved;
+
+    await expect.poll(async () => (await secretRow(title)).fileIds).toEqual([]);
+    const versions = await versionRows(id);
+    expect(versions.map((version) => version.fileIds)).toEqual([[fileId]]);
+    expect((await fileRow(fileId)).deletedAt).toBeNull();
+
+    const res = await trpcMutate(page.request, 'secrets.versions.delete', { id, versionId: versions[0].id });
+    expect(res.status()).toBe(200);
+    expect((await fileRow(fileId)).deletedAt).not.toBeNull();
+  });
+
+  test('secret: one saved before attachments were recorded reports them when opened', async ({ page }) => {
+    const { account } = makeAccount();
+    const { mekBytes } = await seedEncryptionProfile(account.address, SecretsPage.PASSPHRASE);
+    const secretsPage = new SecretsPage(page);
+    await new NotesPage(page).signInDirectly(account.address, { navigate: false });
+    const [used, unused] = [
+      await seedEncryptedFile(page.request, mekBytes, { filename: 'used.pdf' }),
+      await seedEncryptedFile(page.request, mekBytes, { filename: 'unused.pdf' }),
+    ].map((file) => file.fileId);
+    const title = `From before ${Date.now()}`;
+    const [{ id }] = await seedSecrets(account.address, mekBytes, [
+      { title, content: `<p>body</p><div data-type="file-attachment" data-file-id="${used}"></div>` },
+    ]);
+    await testDb()
+      .update(fileAttachments)
+      .set({ noteId: id, noteTier: 'secret', pendingUntil: null })
+      .where(inArray(fileAttachments.id, [used, unused]));
+    expect((await secretRow(title)).fileIds).toBeNull();
+
+    await secretsPage.goto();
+    await secretsPage.unlock();
+    await secretsPage.secretCard(title).click();
+    await expect(page.getByTestId('tiptap-editor')).toContainText('body');
+
+    await expect.poll(async () => (await secretRow(title)).fileIds).toEqual([used]);
+    expect((await fileRow(used)).deletedAt).toBeNull();
+    expect((await fileRow(unused)).deletedAt).not.toBeNull();
+  });
+
+  test('discarding a new note lets go of what was uploaded for it', async ({ page }) => {
+    const notesPage = new NotesPage(page);
+    await notesPage.signInDirectly();
+    await page.getByRole('button', { name: 'New Note' }).click();
+    await page.getByTestId('note-title-input').fill('Never saved');
+    const fileId = await uploadViaDropZone(page, pngPath);
+    await expect(page.locator('img[src^="blob:"]')).toBeVisible({ timeout: 10000 });
+    expect(await fileRow(fileId)).toMatchObject({ uploading: false, deletedAt: null, noteId: null });
+
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('button', { name: 'Discard', exact: true }).click();
+    await expect.poll(async () => (await fileRow(fileId)).deletedAt).not.toBeNull();
   });
 });

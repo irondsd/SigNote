@@ -7,6 +7,8 @@ export type AttachmentAttrs = {
   size: number;
   mimeType: string;
   uploadStatus: 'uploading' | 'complete' | 'error';
+  /** Names the upload while it runs; never saved. */
+  uploadId: string | null;
   /** The Seal whose note key the attachment is under; null for vault or plaintext files. */
   keyNoteId: string | null;
 };
@@ -27,11 +29,17 @@ export function createAttachmentNode({ name, htmlType, view }: AttachmentNodeOpt
 
     addAttributes() {
       return {
-        fileId: { default: null },
+        // `data-file-id` is the one everything else goes by. Bodies exist where
+        // the `fileid` beside it, which the editor writes too, names another file.
+        fileId: {
+          default: null,
+          parseHTML: (element: HTMLElement) => element.getAttribute('data-file-id') || element.getAttribute('fileid'),
+        },
         filename: { default: '' },
         size: { default: 0 },
         mimeType: { default: '' },
         uploadStatus: { default: 'uploading' },
+        uploadId: { default: null, rendered: false },
         keyNoteId: { default: null, parseHTML: (element: HTMLElement) => element.getAttribute('data-key-note-id') },
       };
     },

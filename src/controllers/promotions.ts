@@ -5,7 +5,9 @@ import { getDb, type Db } from '@/db/client';
 import { currentRequestGeneration, withVaultRead, withVaultWrite } from '@/db/encryptionState';
 import { fileAttachments, notes, noteVersions, secretNotes, secretNoteVersions, type NoteTier } from '@/db/schema';
 import { TIER_TABLES } from '@/db/tierTables';
+import { extractFileIds } from '@/lib/fileIds';
 import type { EncryptedPayload } from '@/types/crypto';
+import { filesUsedBy, reconcileFiles } from './fileMentions';
 
 export type PromotionErrorCode = 'NOT_FOUND' | 'CONFLICT' | 'BURN_ARMED' | 'INVALID_FILES';
 
@@ -16,7 +18,8 @@ export class PromotionError extends Error {
   }
 }
 
-type EncryptedVersion = { id: string; encryptedBody: EncryptedPayload | null };
+/** `fileIds`: the attachments the body mentions, after replacement. Older clients leave them out. */
+type EncryptedVersion = { id: string; encryptedBody: EncryptedPayload | null; fileIds?: string[] };
 type FileReplacement = { sourceId: string; encryptedId: string };
 
 /** What the browser sends back once it has re-encrypted everything `prepare…` gave it. */
@@ -25,6 +28,7 @@ type PromotionInput = {
   /** The `updatedAt` it encrypted from; anything newer would be lost. */
   expectedUpdatedAt: string;
   encryptedBody: EncryptedPayload | null;
+  fileIds?: string[];
   versions: EncryptedVersion[];
   fileReplacements: FileReplacement[];
 };
@@ -37,13 +41,6 @@ const versionsOf = (tier: NoteTier, userId: string, id: string) => {
   const { versions } = TIER_TABLES[tier];
   return and(eq(versions.userId, userId), eq(versions.noteId, id));
 };
-const filesOf = (tier: NoteTier, userId: string, id: string) =>
-  and(
-    eq(fileAttachments.userId, userId),
-    eq(fileAttachments.noteId, id),
-    eq(fileAttachments.noteTier, tier),
-    isNull(fileAttachments.deletedAt),
-  );
 const filesById = (userId: string, ids: string[]) =>
   and(eq(fileAttachments.userId, userId), inArray(fileAttachments.id, ids));
 /** Uploaded, but not part of any note yet. */
@@ -53,6 +50,7 @@ const unlinkedFiles = (userId: string, ids: string[]) =>
     isNull(fileAttachments.noteId),
     isNull(fileAttachments.noteTier),
     isNull(fileAttachments.deletedAt),
+    eq(fileAttachments.uploading, false),
   );
 
 function assertPromotable<Head extends { burnAfterReading: boolean; expiresAt: Date | null }>(
@@ -88,17 +86,14 @@ const assertVersionSet = (storedIds: string[], supplied: EncryptedVersion[]): vo
   }
 };
 
-const attachmentsToPromote = (db: Db, tier: NoteTier, userId: string, id: string) =>
-  db
-    .select({
-      _id: fileAttachments.id,
-      filename: fileAttachments.filename,
-      size: fileAttachments.size,
-      mimeType: fileAttachments.mimeType,
-      encrypted: fileAttachments.encrypted,
-    })
-    .from(fileAttachments)
-    .where(filesOf(tier, userId, id));
+const attachmentsToPromote = async (db: Db, tier: NoteTier, userId: string, id: string) =>
+  (await filesUsedBy(db, userId, { tier, id })).map(({ id: _id, filename, size, mimeType, encrypted }) => ({
+    _id,
+    filename,
+    size,
+    mimeType,
+    encrypted,
+  }));
 
 export async function prepareNotePromotion(userId: string, id: string) {
   return withVaultRead(userId, async ({ generation }) => {
@@ -159,16 +154,6 @@ export async function prepareSecretPromotion(userId: string, id: string) {
   });
 }
 
-/** Best-effort cleanup for encrypted replacements prepared in the browser.
- * Linked files are deliberately ignored, so this is safe after an ambiguous
- * network failure where the promotion may actually have committed. */
-export async function cleanupPromotionUploads(userId: string, ids: string[]): Promise<void> {
-  if (ids.length === 0) return;
-  await withVaultWrite(userId, async () => {
-    await getDb().update(fileAttachments).set({ deletedAt: new Date() }).where(unlinkedFiles(userId, ids));
-  });
-}
-
 type Move = {
   from: 'note' | 'secret';
   to: 'secret' | 'seal';
@@ -216,12 +201,8 @@ async function promote(userId: string, input: PromotionInput, move: Move) {
       input.versions,
     );
 
-    const files = await db
-      .select()
-      .from(fileAttachments)
-      .where(filesOf(move.from, userId, id));
+    const files = await filesUsedBy(db, userId, { tier: move.from, id });
     const replacedIds = files.filter(move.needsReplacement).map((file) => file.id);
-    const keptIds = files.filter((file) => !move.needsReplacement(file)).map((file) => file.id);
     const replacementIds = assertReplacementSet(replacedIds, input.fileReplacements);
     if (replacementIds.length > 0) {
       // A Seal's files open only with its own key, so it has to be stored too.
@@ -232,6 +213,14 @@ async function promote(userId: string, input: PromotionInput, move: Move) {
         .where(and(unlinkedFiles(userId, replacementIds), eq(fileAttachments.encrypted, true), move.replacementKey));
       if (usable.length !== replacementIds.length) throw new PromotionError('INVALID_FILES');
     }
+
+    // Where the browser did not say, what the old body mentioned with its
+    // attachments replaced. A Note that never recorded it is read now.
+    const replacement = new Map(input.fileReplacements.map((item) => [item.sourceId, item.encryptedId]));
+    const mentions = (reported: string[] | undefined, body: { fileIds: string[] | null; content?: unknown }) => {
+      const before = body.fileIds ?? (typeof body.content === 'string' ? extractFileIds(body.content) : null);
+      return reported ?? before?.map((fileId) => replacement.get(fileId) ?? fileId) ?? null;
+    };
 
     const [top] = await db
       .select({ position: target.heads.position })
@@ -245,6 +234,7 @@ async function promote(userId: string, input: PromotionInput, move: Move) {
       userId,
       title: head.title,
       ...move.content,
+      fileIds: mentions(input.fileIds, head),
       position: (top?.position ?? 0) + POSITION_STEP,
       createdAt: head.createdAt,
       updatedAt: head.updatedAt,
@@ -259,13 +249,14 @@ async function promote(userId: string, input: PromotionInput, move: Move) {
     await db.insert(target.heads).values(promoted);
 
     if (versions.length > 0) {
-      const encryptedById = new Map(input.versions.map((version) => [version.id, version.encryptedBody]));
+      const encryptedById = new Map(input.versions.map((version) => [version.id, version]));
       const history = versions.map((version) => ({
         id: version.id,
         userId,
         noteId: id,
         title: version.title,
-        encryptedBody: encryptedById.get(version.id) ?? null,
+        encryptedBody: encryptedById.get(version.id)?.encryptedBody ?? null,
+        fileIds: mentions(encryptedById.get(version.id)?.fileIds, version),
         createdAt: version.createdAt,
       }));
       await db.insert(target.versions).values(history);
@@ -277,17 +268,14 @@ async function promote(userId: string, input: PromotionInput, move: Move) {
       .where(and(eq(source.tags.userId, userId), eq(source.tags.noteId, id)));
     if (tags.length > 0) await db.insert(target.tags).values(tags);
 
+    // Filed here explicitly for the bodies whose mentions are unknown. The
+    // originals are left to the notes that still mention them, if any.
     if (replacementIds.length > 0) {
       await db.update(fileAttachments).set({ noteId: id, noteTier: move.to }).where(filesById(userId, replacementIds));
     }
-    if (keptIds.length > 0) {
-      await db.update(fileAttachments).set({ noteTier: move.to }).where(filesById(userId, keptIds));
-    }
-    if (replacedIds.length > 0) {
-      await db.update(fileAttachments).set({ deletedAt: new Date() }).where(filesById(userId, replacedIds));
-    }
 
     await db.delete(source.heads).where(and(eq(source.heads.id, id), eq(source.heads.userId, userId)));
+    await reconcileFiles(userId);
     return { id, archived: head.archived, generation: currentRequestGeneration() };
   });
 }

@@ -253,6 +253,7 @@ async function seedFixture(db: Db): Promise<Fixture> {
     title: 'Secret title',
     position: 12,
     encryptedBody: secretBody,
+    fileIds: [ENCRYPTED_FILE_ID],
     archived: true,
     pinned: true,
     color: 'blue',
@@ -266,6 +267,7 @@ async function seedFixture(db: Db): Promise<Fixture> {
     noteId: SECRET_ID,
     title: 'Secret old title',
     encryptedBody: secretVersion,
+    fileIds: [],
     createdAt: new Date('2026-09-08T12:00:00.000Z'),
   });
 
@@ -277,6 +279,7 @@ async function seedFixture(db: Db): Promise<Fixture> {
     title: 'Seal title',
     position: 25,
     encryptedBody: sealHead.encryptedBody,
+    fileIds: [SEAL_FILE_ID, LEGACY_SEAL_FILE_ID],
     wrappedNoteKey: sealHead.wrappedNoteKey,
     archived: false,
     pinned: true,
@@ -291,6 +294,7 @@ async function seedFixture(db: Db): Promise<Fixture> {
     noteId: SEAL_ID,
     title: 'Seal old title',
     encryptedBody: sealVersion.encryptedBody,
+    fileIds: [],
     createdAt: new Date('2026-09-07T12:00:00.000Z'),
   });
 

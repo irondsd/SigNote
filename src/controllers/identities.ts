@@ -1,4 +1,4 @@
-import { and, count, eq, isNull } from 'drizzle-orm';
+import { and, count, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 
 import { getDb } from '@/db/client';
@@ -26,6 +26,8 @@ import {
   users,
   type IdentityProvider,
 } from '@/db/schema';
+import { revokeAllOtherSessions } from './authSessions';
+import { reconcileFiles } from './fileMentions';
 import { countSignInMethods, lockSignInMethods } from './signInMethods';
 
 export { countSignInMethods } from './signInMethods';
@@ -149,8 +151,10 @@ export const linkIdentity = async (
         if (current.userId === primaryUserId) return;
 
         if (current.userId !== secondaryUserId) throw new AlreadyLinkedError();
-        // Every retained encrypted resource must block a merge, including
-        // trash, authenticator tombstones and unlinked attachments.
+        // Every retained encrypted resource must block a merge, including trash
+        // and authenticator tombstones. An attachment does while a note may still
+        // need it — not an upload nobody saved, nor one queued for deletion.
+        await reconcileFiles(secondaryUserId);
         const [secretsCount, sealsCount, authCount, fileCount] = await Promise.all([
           db.select({ n: count() }).from(secretNotes).where(eq(secretNotes.userId, secondaryUserId)),
           db.select({ n: count() }).from(sealNotes).where(eq(sealNotes.userId, secondaryUserId)),
@@ -162,7 +166,8 @@ export const linkIdentity = async (
               and(
                 eq(fileAttachments.userId, secondaryUserId),
                 eq(fileAttachments.encrypted, true),
-                isNull(fileAttachments.storageDeletedAt),
+                isNotNull(fileAttachments.noteId),
+                isNull(fileAttachments.deletedAt),
               ),
             ),
         ]);
@@ -250,9 +255,17 @@ export const linkIdentity = async (
           }
         }
 
-        // Move Notes and their unencrypted or already-retired attachments. A
-        // storage key may retain the old user-id prefix: access is authorized
-        // through this row, and cleanup follows the row's new owner.
+        // The encrypted files left are under a key that goes with the secondary
+        // profile. They move only to be deleted, filed under no note, so that a
+        // rotation of the primary vault does not try to re-encrypt them.
+        await db
+          .update(fileAttachments)
+          .set({ deletedAt: sql`coalesce(${fileAttachments.deletedAt}, now())`, noteId: null, noteTier: null })
+          .where(and(eq(fileAttachments.userId, secondaryUserId), eq(fileAttachments.encrypted, true)));
+
+        // Move Notes and their attachments. A storage key may retain the old
+        // user-id prefix: access is authorized through this row, and cleanup
+        // follows the row's new owner.
         await db.update(notes).set({ userId: primaryUserId }).where(eq(notes.userId, secondaryUserId));
         await db
           .update(fileAttachments)
@@ -275,6 +288,10 @@ export const linkIdentity = async (
           .update(passkeyCredentials)
           .set({ userId: primaryUserId })
           .where(eq(passkeyCredentials.userId, secondaryUserId));
+
+        // Its sessions name an account that is about to be gone. Left alive, they
+        // could go on writing notes and files that nobody would ever see again.
+        await revokeAllOtherSessions(secondaryUserId, '');
 
         // Delete secondary user record
         await db.delete(users).where(eq(users.id, secondaryUserId));

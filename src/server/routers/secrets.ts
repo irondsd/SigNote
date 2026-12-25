@@ -2,18 +2,16 @@ import { z } from 'zod';
 
 import { MAX_TITLE } from '@/config/constants';
 import { secretTier } from '@/db/tiers';
-import { encryptedPayload, noteColor, notePattern, objectId, tagIdList } from '@/server/schemas/common';
+import { encryptedPayload, fileIdList, noteColor, notePattern, objectId, tagIdList } from '@/server/schemas/common';
 import { protectedProcedure, router } from '@/server/trpc';
-import { makeTierRouterParts } from './_tier';
+import { makeTierRouterParts, reportFilesProcedure } from './_tier';
 
-const { procedures, onOwned, linkFiles, createNote } = makeTierRouterParts({
-  repo: secretTier,
-  noteTier: 'secret',
-  filesInRestored: (_note, reported) => reported,
-});
+const { procedures, onOwned, createNote, updateContent } = makeTierRouterParts(secretTier);
 
 export const secretsRouter = router({
   ...procedures,
+
+  reportFiles: reportFilesProcedure(secretTier),
 
   create: protectedProcedure
     .input(
@@ -22,12 +20,12 @@ export const secretsRouter = router({
         encryptedBody: encryptedPayload.nullish(),
         color: noteColor.optional(),
         pattern: notePattern.optional(),
-        fileIds: z.array(objectId).default([]),
+        fileIds: fileIdList.optional(),
         tags: tagIdList.optional(),
       }),
     )
-    .mutation(({ ctx, input: { fileIds, encryptedBody = null, ...secret } }) =>
-      createNote(ctx.userId, { ...secret, encryptedBody }, fileIds),
+    .mutation(({ ctx, input: { encryptedBody = null, ...secret } }) =>
+      createNote(ctx.userId, { ...secret, encryptedBody }),
     ),
 
   update: protectedProcedure
@@ -36,14 +34,8 @@ export const secretsRouter = router({
         id: objectId,
         title: z.string().max(MAX_TITLE).optional(),
         encryptedBody: encryptedPayload.nullish(),
-        fileIds: z.array(objectId).default([]),
+        fileIds: fileIdList.optional(),
       }),
     )
-    .mutation(
-      onOwned(async (userId, { id, title, encryptedBody, fileIds }) => {
-        const updated = await secretTier.update(userId, id, { title, encryptedBody });
-        await linkFiles(userId, id, fileIds);
-        return updated;
-      }),
-    ),
+    .mutation(onOwned((userId, { id, ...patch }) => updateContent(userId, id, patch))),
 });

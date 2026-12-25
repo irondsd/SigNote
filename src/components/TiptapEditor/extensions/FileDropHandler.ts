@@ -123,5 +123,5 @@ async function insertAndUploadFile(
   const insertPos = Math.min(pos, view.state.doc.content.size);
   view.dispatch(view.state.tr.insert(insertPos, node));
 
-  await uploadAndUpdateNode(view, file, nodeType, attrs, storage, encryptionCtx);
+  await uploadAndUpdateNode(view, file, attrs, storage, encryptionCtx);
 }

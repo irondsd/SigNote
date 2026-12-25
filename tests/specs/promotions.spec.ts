@@ -71,7 +71,7 @@ test.describe('tier promotion', () => {
     ]);
     await testDb()
       .update(fileAttachments)
-      .set({ noteId: note.id, noteTier: 'note' })
+      .set({ noteId: note.id, noteTier: 'note', pendingUntil: null })
       .where(eq(fileAttachments.id, fileId));
 
     await notesPage.goto();
@@ -122,7 +122,7 @@ test.describe('tier promotion', () => {
     await seedSecretVersions(secret.id, mekBytes, [{ title: 'Earlier secret', content: 'earlier shared-key content' }]);
     await testDb()
       .update(fileAttachments)
-      .set({ noteId: secret.id, noteTier: 'secret' })
+      .set({ noteId: secret.id, noteTier: 'secret', pendingUntil: null })
       .where(eq(fileAttachments.id, file.fileId));
 
     await secretsPage.goto();

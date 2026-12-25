@@ -5,7 +5,7 @@ import { vaultImportItems, vaultImports } from '@/db/schema';
 import type { VaultImportObjectStore } from './objectStore';
 import { itemIs, UNFINISHED } from './operation';
 
-const SWEEP_LIMIT = 100;
+const SWEEP_LIMIT = 500;
 
 /** Aborts expired imports, deletes the objects nothing owns, then forgets the imports that are done. */
 export async function cleanupVaultImports(storage: VaultImportObjectStore) {
@@ -38,6 +38,8 @@ export async function cleanupVaultImports(storage: VaultImportObjectStore) {
         ),
       ),
     )
+    // Random, so that objects that keep failing cannot take up every sweep.
+    .orderBy(sql`random()`)
     .limit(SWEEP_LIMIT);
   let removed = 0;
   for (const { importId, resourceId, stageKey, bytes, checksum } of unowned) {

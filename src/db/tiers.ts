@@ -1,3 +1,4 @@
+import { extractFileIds } from '@/lib/fileIds';
 import type { EncryptedPayload } from '@/types/crypto';
 import {
   noteTags,
@@ -22,12 +23,20 @@ const samePayload = (a: EncryptedPayload | null, b: EncryptedPayload | null): bo
 const sameEncrypted = (a: { title: string } & EncryptedContent, b: { title: string } & EncryptedContent): boolean =>
   a.title === b.title && samePayload(a.encryptedBody, b.encryptedBody);
 
+/** What the Secret and Seal bodies have in common: opaque here, unless there is none. */
+const encryptedBody = {
+  mentionedFiles: (content: EncryptedContent) => (content.encryptedBody ? null : []),
+  sameBody: (a: EncryptedContent, b: EncryptedContent) => samePayload(a.encryptedBody, b.encryptedBody),
+};
+
 /** Tier 1: plaintext content, searchable along with the title. */
 export const noteTier = makeTierRepo<{ content: string }, { content: string }>({
   table: notes,
   versionTable: noteVersions,
   tagTable: noteTags,
   classifyEdit: (head, next) => (head.title === next.title && head.content === next.content ? 'skip' : 'record'),
+  mentionedFiles: ({ content }) => extractFileIds(content),
+  sameBody: (a, b) => a.content === b.content,
 });
 
 /** Tier 2: the body is ciphertext under the session's shared key. */
@@ -38,6 +47,7 @@ export const secretTier = makeTierRepo<EncryptedContent, EncryptedContent>({
   // Re-encryption changes the IV, so this only skips a genuinely identical
   // payload, not a re-save of the same plaintext.
   classifyEdit: (head, next) => (sameEncrypted(head, next) ? 'skip' : 'record'),
+  ...encryptedBody,
 });
 
 /**
@@ -51,4 +61,5 @@ export const sealTier = makeTierRepo<EncryptedContent & { wrappedNoteKey: Encryp
   tagTable: sealNoteTags,
   // A change to the wrapped key alone is written through without a version.
   classifyEdit: (head, next) => (sameEncrypted(head, next) ? 'save' : 'record'),
+  ...encryptedBody,
 });
