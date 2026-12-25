@@ -49,7 +49,7 @@ beforeEach(async () => {
 const note = {
   id: 'note-with-file',
   title: 'Has a file',
-  content: '<p>x</p>',
+  content: '<p>x</p><div data-type="file-attachment" data-file-id="file-one"></div>',
   position: 1,
   createdAt: NOW,
   updatedAt: NOW,

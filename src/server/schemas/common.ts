@@ -42,6 +42,10 @@ export const notePattern = z.enum(NOTE_PATTERNS).nullable();
  *  server-side by `getOwnedTagIds`. */
 export const tagIdList = z.array(z.string()).max(MAX_TAGS_PER_NOTE);
 
+/** The attachments a Secret or Seal body mentions, read out of it by the browser
+ *  before it encrypts. Leaving the list out means "not known", never "none". */
+export const fileIdList = z.array(objectId);
+
 /** AES-GCM payload as stored on secrets/seals. Mirrors `EncryptedPayload`.
  *  Ciphertext is capped at MAX_CIPHER. */
 export const encryptedPayload = z.object({

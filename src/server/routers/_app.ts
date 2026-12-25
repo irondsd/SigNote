@@ -2,6 +2,7 @@ import { protectedProcedure, publicProcedure, router } from '../trpc';
 import { emailAuthRouter } from './emailAuth';
 import { encryptionRouter } from './encryption';
 import { eraseRouter } from './erase';
+import { filesRouter } from './files';
 import { identitiesRouter } from './identities';
 import { notesRouter } from './notes';
 import { notificationsRouter } from './notifications';
@@ -29,6 +30,7 @@ export const appRouter = router({
   sessions: sessionsRouter,
   profile: profileRouter,
   promotions: promotionsRouter,
+  files: filesRouter,
   notifications: notificationsRouter,
   security: securityRouter,
   emailAuth: emailAuthRouter,

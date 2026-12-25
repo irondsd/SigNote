@@ -16,6 +16,7 @@ import { useDecryptedVersions } from '@/hooks/useDecryptedVersions';
 import { useDraftRecovery } from '@/hooks/useDraftRecovery';
 import { useNoteModalMeta } from '@/hooks/useNoteModalMeta';
 import { useProtectedAction } from '@/hooks/useProtectedAction';
+import { filesUnreported, useReportFiles } from '@/hooks/useReportFiles';
 import { useSealKeys } from '@/hooks/useSealKeys';
 import { useCreateSeal, useDeleteSeal, useUndeleteSeal, useUpdateSeal } from '@/hooks/useSealMutations';
 import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
@@ -41,6 +42,8 @@ export function SealNoteModal({ note, onClose }: SealNoteModalProps) {
   const [content, setContent] = useState<string | null>(null);
   /** The body as last saved. Stays null for a Seal nothing was ever written in. */
   const savedContentRef = useRef<string | null>(null);
+  /** The body as decrypted first, with what the server knew about its attachments. */
+  const [opened, setOpened] = useState<{ updatedAt: string; fileIds?: string[] | null; content: string } | null>(null);
   const [decrypting, setDecrypting] = useState(false);
   const [decryptError, setDecryptError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -69,7 +72,7 @@ export function SealNoteModal({ note, onClose }: SealNoteModalProps) {
   useCloseOnLock({ editing, onClose, closeHistory: meta.closeHistory });
 
   const versionsQuery = useVersions('seals', noteId, {
-    enabled: meta.menuOpened || meta.historyOpen,
+    enabled: meta.menuOpened || meta.historyOpen || (opened !== null && filesUnreported(opened)),
   });
   const decryptVersionBody = useCallback(
     (payload: EncryptedPayload) =>
@@ -79,6 +82,13 @@ export function SealNoteModal({ note, onClose }: SealNoteModalProps) {
     [mek, note.wrappedNoteKey, note._id],
   );
   const versions = useDecryptedVersions(versionsQuery.data, mek ? decryptVersionBody : null);
+  useReportFiles({
+    tier: 'seals',
+    noteId: note._id,
+    opened,
+    versions: versionsQuery.data,
+    decrypt: mek ? decryptVersionBody : null,
+  });
 
   // ─── Reading: decrypted on request, for a limited time ─────────────────────
 
@@ -108,6 +118,7 @@ export function SealNoteModal({ note, onClose }: SealNoteModalProps) {
       const plaintext = await decryptSealBody(currentMek, note.encryptedBody, note.wrappedNoteKey, note._id);
       savedContentRef.current = plaintext;
       setContent(plaintext);
+      setOpened((first) => first ?? { updatedAt: note.updatedAt, fileIds: note.fileIds, content: plaintext });
       countdown.start();
     } catch {
       setDecryptError('Failed to decrypt. The note may be corrupted.');
@@ -192,7 +203,7 @@ export function SealNoteModal({ note, onClose }: SealNoteModalProps) {
     recovery.save(
       async () => {
         const body = html.trim() ? await encryptForSave(mek, html) : { encryptedBody: null };
-        return updateSeal.mutateAsync({ id: note._id, ...body });
+        return updateSeal.mutateAsync({ id: note._id, ...body, fileIds: extractFileIds(html) });
       },
       () => {
         setContent(html);
@@ -239,6 +250,7 @@ export function SealNoteModal({ note, onClose }: SealNoteModalProps) {
         title: version.title,
         color,
         pattern,
+        fileIds: extractFileIds(copy),
         encryptBody: async (sealId) => (copy.trim() ? encryptSealBody(currentMek, copy, sealId) : null),
       });
     });

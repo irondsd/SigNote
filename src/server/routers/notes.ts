@@ -2,17 +2,11 @@ import { z } from 'zod';
 
 import { MAX_CONTENT, MAX_TITLE } from '@/config/constants';
 import { noteTier } from '@/db/tiers';
-import { extractFileIds } from '@/lib/fileIds';
 import { noteColor, notePattern, objectId, tagIdList } from '@/server/schemas/common';
 import { protectedProcedure, router } from '@/server/trpc';
 import { makeTierRouterParts } from './_tier';
 
-// Content is plaintext here, so the files a note refers to are read out of it.
-const { procedures, onOwned, linkFiles, createNote } = makeTierRouterParts({
-  repo: noteTier,
-  noteTier: 'note',
-  filesInRestored: (note) => extractFileIds(note.content),
-});
+const { procedures, onOwned, createNote, updateContent } = makeTierRouterParts(noteTier);
 
 export const notesRouter = router({
   ...procedures,
@@ -27,7 +21,7 @@ export const notesRouter = router({
         tags: tagIdList.optional(),
       }),
     )
-    .mutation(({ ctx, input }) => createNote(ctx.userId, input, extractFileIds(input.content))),
+    .mutation(({ ctx, input }) => createNote(ctx.userId, input)),
 
   update: protectedProcedure
     .input(
@@ -37,11 +31,5 @@ export const notesRouter = router({
         content: z.string().max(MAX_CONTENT).optional(),
       }),
     )
-    .mutation(
-      onOwned(async (userId, { id, title, content }) => {
-        const updated = await noteTier.update(userId, id, { title, content });
-        await linkFiles(userId, id, extractFileIds(content ?? ''));
-        return updated;
-      }),
-    ),
+    .mutation(onOwned((userId, { id, title, content }) => updateContent(userId, id, { title, content }))),
 });

@@ -14,8 +14,9 @@ import {
   updateProfile,
 } from '@/controllers/encryptionProfiles';
 import { cleanupExpiredRows } from '@/controllers/cleanup';
-import { cleanupDeletedFiles, cleanupOrphanedFiles } from '@/controllers/fileCleanup';
-import { createFileAttachment, deleteFileAttachment, getFileAttachment, linkFilesToNote } from '@/controllers/files';
+import { cleanupDeletedFiles } from '@/controllers/fileCleanup';
+import { reconcileAllFiles } from '@/controllers/fileMentions';
+import { createFileAttachment, deleteFileAttachment, getFileAttachment, releaseFiles } from '@/controllers/files';
 import { ConflictEncryptedDataError, linkIdentity } from '@/controllers/identities';
 import {
   createOtpRecord,
@@ -28,7 +29,6 @@ import { getProfileData } from '@/controllers/profile';
 import {
   eraseAccount,
   eraseEncryptionProfile,
-  eraseFiles,
   eraseNotes,
   eraseOtp,
   eraseSeals,
@@ -230,7 +230,6 @@ describe('profile, reset, and erasure writes are fenced', () => {
     await expectConflict(eraseSecrets(USER));
     await expectConflict(eraseSeals(USER));
     await expectConflict(eraseOtp(USER));
-    await expectConflict(eraseFiles(USER));
     await expectConflict(eraseAccount(USER));
 
     expect((await db.select().from(encryptionProfiles).where(eq(encryptionProfiles.userId, USER))).length).toBe(1);
@@ -240,7 +239,7 @@ describe('profile, reset, and erasure writes are fenced', () => {
 });
 
 describe('file publication, deletion, and cleanup are fenced', () => {
-  it('freezes publication, linking, deletion, and reads during rotation', async () => {
+  it('freezes publication and deletion, not reads, during rotation', async () => {
     const uploaded = await createFileAttachment(USER, {
       filename: 'before.txt',
       size: 3,
@@ -257,7 +256,7 @@ describe('file publication, deletion, and cleanup are fenced', () => {
         buffer: Buffer.from('abc'),
       }),
     );
-    await expectConflict(linkFilesToNote(USER, uuidv7(), 'note', [uploaded._id]));
+    await expectConflict(releaseFiles(USER, [uploaded._id]));
     await expectConflict(deleteFileAttachment(uploaded._id, USER));
     expect(await getFileAttachment(uploaded._id, USER)).toMatchObject({ _id: uploaded._id, generation: 0 });
 
@@ -266,7 +265,7 @@ describe('file publication, deletion, and cleanup are fenced', () => {
     expect(deleted).toMatchObject({ _id: uploaded._id, generation: 0 });
   });
 
-  it('skips orphan cleanup while active and removes the candidate after clear', async () => {
+  it('leaves files as they are while active and queues an orphan after clear', async () => {
     const orphan = await addFile(USER, { noteId: uuidv7(), noteTier: 'note' });
     await db.insert(notes).values({
       userId: USER,
@@ -277,12 +276,12 @@ describe('file publication, deletion, and cleanup are fenced', () => {
     });
     await activate();
 
-    await expect(cleanupOrphanedFiles()).resolves.toEqual({ scanned: 0, orphaned: 0 });
+    await expect(reconcileAllFiles()).resolves.toMatchObject({ accounts: 0, queued: 0 });
     expect((await cleanupExpiredRows()).notes).toBe(0);
     expect((await db.select().from(fileAttachments).where(eq(fileAttachments.id, orphan.id)))[0]?.deletedAt).toBeNull();
 
     await clearRotation();
-    await expect(cleanupOrphanedFiles()).resolves.toEqual({ scanned: 1, orphaned: 1 });
+    await expect(reconcileAllFiles()).resolves.toMatchObject({ accounts: 1, queued: 1 });
     expect((await cleanupExpiredRows()).notes).toBe(1);
     expect(
       (await db.select().from(fileAttachments).where(eq(fileAttachments.id, orphan.id)))[0]?.deletedAt,
@@ -290,17 +289,17 @@ describe('file publication, deletion, and cleanup are fenced', () => {
   });
 
   it('defers physical deletion while active and completes it after clear', async () => {
-    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
     const file = await addFile(USER, { deletedAt: old });
     await activate();
 
-    await expect(cleanupDeletedFiles()).resolves.toEqual({ processed: 0, deleted: 0, failed: 0 });
+    await expect(cleanupDeletedFiles()).resolves.toEqual({ processed: 0, deleted: 0, failed: 0, left: 0 });
     expect(
       (await db.select().from(fileAttachments).where(eq(fileAttachments.id, file.id)))[0]?.storageDeletedAt,
     ).toBeNull();
 
     await clearRotation();
-    await expect(cleanupDeletedFiles()).resolves.toEqual({ processed: 1, deleted: 1, failed: 0 });
+    await expect(cleanupDeletedFiles()).resolves.toEqual({ processed: 1, deleted: 1, failed: 0, left: 0 });
     expect(
       (await db.select().from(fileAttachments).where(eq(fileAttachments.id, file.id)))[0]?.storageDeletedAt,
     ).toBeInstanceOf(Date);
@@ -374,7 +373,13 @@ describe('identity merges reject every retained encrypted resource', () => {
           deletedAt: new Date(),
         });
       } else {
-        await addFile(OTHER, { encrypted: true, storageDeletedAt: null });
+        const file = await addFile(OTHER, { encrypted: true });
+        await db.insert(notes).values({
+          userId: OTHER,
+          title: 'attachment',
+          content: `<div data-file-id="${file.id}"></div>`,
+          position: 1,
+        });
       }
 
       await expect(linkIdentity('primary', 'google', `merge-${kind}`, {})).rejects.toBeInstanceOf(

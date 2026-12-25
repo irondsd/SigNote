@@ -81,10 +81,8 @@ async function purgeFileRows(cutoff: Date): Promise<number> {
  *
  * Nothing here is load-bearing for correctness — every read path already
  * filters on `deletedAt` / `expiresAt` / `revokedAt`, so an expired row is
- * invisible whether or not it has been reaped. What the sweep does is reclaim
- * storage and, crucially, keep `cleanupOrphanedFiles` working: that job spots
- * an orphaned attachment by its parent note no longer existing, so if nothing
- * ever deletes expired notes, orphaned files are never collected either.
+ * invisible whether or not it has been reaped. Attachments don't wait for it
+ * either: a deleted or expired note no longer counts as mentioning them.
  */
 export async function cleanupExpiredRows() {
   const db = getDb();

@@ -1,4 +1,4 @@
-import { asc, eq, inArray, isNull, and, sql } from 'drizzle-orm';
+import { asc, eq, inArray, isNotNull, isNull, and, or, sql } from 'drizzle-orm';
 import type { Db } from '@/db/client';
 import {
   secretNotes,
@@ -21,6 +21,21 @@ export type InventoryEntry = {
   source: RotationCipherValue;
   sourceDigest: string;
 };
+
+/**
+ * The attachments to re-encrypt. Those in the deletion queue are among them as
+ * long as a note could still take them back. An upload in flight is not: its
+ * confirmation is refused once the key has changed.
+ */
+const rotatable = (userId: string) =>
+  and(
+    eq(fileAttachments.userId, userId),
+    eq(fileAttachments.encrypted, true),
+    eq(fileAttachments.uploading, false),
+    isNull(fileAttachments.storageDeletedAt),
+    or(isNull(fileAttachments.deletedAt), isNotNull(fileAttachments.noteId)),
+  );
+
 export async function captureInventory(db: Db, userId: string, limits: RotationLimits) {
   // Admission before materializing JSON: 501 maximum-sized rows can otherwise
   // allocate hundreds of MB just to discover the 32 MiB limit. Ciphertext-only
@@ -33,7 +48,7 @@ export async function captureInventory(db: Db, userId: string, limits: RotationL
       union all select coalesce(octet_length(v.encrypted_body->>'ciphertext'), 0) from secret_note_versions v join secret_notes n on n.user_id = v.user_id and n.id = v.note_id where n.user_id = ${userId}
       union all select coalesce(octet_length(v.encrypted_body->>'ciphertext'), 0) from seal_note_versions v join seal_notes n on n.user_id = v.user_id and n.id = v.note_id where n.user_id = ${userId}
       union all select coalesce(octet_length(payload->>'ciphertext'), 0) from otp_records where user_id = ${userId}
-      union all select 0 from file_attachments where user_id = ${userId} and encrypted and storage_deleted_at is null
+      union all select 0 from file_attachments where ${rotatable(userId)}
     ) resources
   `);
   const raw = admission as unknown as
@@ -100,9 +115,22 @@ export async function captureInventory(db: Db, userId: string, limits: RotationL
         )
         .orderBy(asc(sealNoteTags.noteId), asc(sealNoteTags.sortOrder), asc(sealNoteTags.tagId))
     : [];
-  for (const row of secrets)
+  // Which notes use which files. A body nobody has reported on could use any.
+  const usersOf = new Map<string, Set<string>>();
+  const unreported = new Set<string>();
+  const readMentions = (note: string, fileIds: string[] | null) => {
+    if (!fileIds) unreported.add(note);
+    for (const fileId of fileIds ?? []) usersOf.set(fileId, (usersOf.get(fileId) ?? new Set()).add(note));
+  };
+  const usedOnlyBy = (note: string, fileId: string) =>
+    [...unreported, ...(usersOf.get(fileId) ?? [])].every((user) => user === note);
+
+  for (const row of secrets) {
+    readMentions(row.id, row.fileIds);
     add('secret', row, row.encryptedBody, null, { row, tags: secretTags.filter((tag) => tag.noteId === row.id) });
+  }
   for (const row of seals) {
+    readMentions(row.id, row.fileIds);
     if (row.encryptedBody !== null && row.wrappedNoteKey === null) throw new RotationError('SOURCE_CORRUPT');
     add('seal-wrapper', row, row.wrappedNoteKey);
     add('seal', row, row.encryptedBody, row.id, { row, tags: sealTags.filter((tag) => tag.noteId === row.id) });
@@ -122,7 +150,10 @@ export async function captureInventory(db: Db, userId: string, limits: RotationL
       )
       .orderBy(asc(secretNoteVersions.seq))
       .limit(limits.maxItems + 1);
-    for (const row of versions) add('secret-version', row, row.encryptedBody, row.noteId);
+    for (const row of versions) {
+      readMentions(row.noteId, row.fileIds);
+      add('secret-version', row, row.encryptedBody, row.noteId);
+    }
   }
   if (seals.length) {
     const versions = await db
@@ -140,6 +171,7 @@ export async function captureInventory(db: Db, userId: string, limits: RotationL
       .orderBy(asc(sealNoteVersions.seq))
       .limit(limits.maxItems + 1);
     for (const row of versions) {
+      readMentions(row.noteId, row.fileIds);
       if (row.encryptedBody !== null && !seals.find((head) => head.id === row.noteId)?.wrappedNoteKey)
         throw new RotationError('SOURCE_CORRUPT');
       add('seal-version', row, row.encryptedBody, row.noteId);
@@ -159,13 +191,7 @@ export async function captureInventory(db: Db, userId: string, limits: RotationL
   const files = await db
     .select()
     .from(fileAttachments)
-    .where(
-      and(
-        eq(fileAttachments.userId, userId),
-        eq(fileAttachments.encrypted, true),
-        isNull(fileAttachments.storageDeletedAt),
-      ),
-    )
+    .where(rotatable(userId))
     .orderBy(asc(fileAttachments.id))
     .limit(limits.maxItems + 1);
   const sealsWithKey = new Set(seals.filter((row) => row.wrappedNoteKey !== null).map((row) => row.id));
@@ -178,16 +204,23 @@ export async function captureInventory(db: Db, userId: string, limits: RotationL
       Buffer.from(row.encryptionIv, 'base64').length !== 12
     )
       throw new RotationError('SOURCE_CORRUPT');
-    // Any encrypted file in a Seal that stores a key is re-keyed under that
-    // Seal's new note key — including one still on the vault key, which is how
-    // attachments from before Seal-keyed files move over.
-    const sealId = row.noteTier === 'seal' && row.noteId !== null && sealsWithKey.has(row.noteId) ? row.noteId : null;
+    // A file in a Seal that stores a key is re-keyed under that Seal's new note
+    // key — including one still on the vault key, which is how attachments from
+    // before Seal-keyed files move over. One that another note uses as well stays
+    // on the vault key, or it would open in the Seal alone.
+    const filedUnder =
+      row.noteTier === 'seal' && row.noteId !== null && sealsWithKey.has(row.noteId) ? row.noteId : null;
+    const sealId = filedUnder && (row.keyScope === 'seal' || usedOnlyBy(filedUnder, row.id)) ? filedUnder : null;
     if (row.keyScope === 'seal') {
       // Never saved into its Seal: the key exists only in a local draft sealed
       // under the old MEK, which this rotation discards. Nothing can re-key it,
       // so it stays out of the inventory and commit retires it.
       if (row.noteId === null) continue;
-      if (sealId === null || row.keyNoteId !== sealId) throw new RotationError('SOURCE_CORRUPT');
+      if (sealId === null || row.keyNoteId !== sealId) {
+        // Queued for deletion after its Seal is gone, and the key with it.
+        if (row.deletedAt !== null) continue;
+        throw new RotationError('SOURCE_CORRUPT');
+      }
     }
     fileBytes += row.size;
     if (fileBytes > limits.maxFileBytes) throw new RotationError('LIMIT');

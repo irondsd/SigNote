@@ -1,12 +1,20 @@
-import { and, eq, exists, gt, gte, inArray, isNotNull, isNull, or, sum } from 'drizzle-orm';
+import { and, eq, exists, gt, inArray, isNull, or, sum } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
-import { ALLOWED_MIME_TYPES, MAX_ENCRYPTED_FILE_SIZE, MAX_FILE_SIZE, MAX_USER_STORAGE } from '@/config/fileConstants';
+import {
+  ALLOWED_MIME_TYPES,
+  MAX_ENCRYPTED_FILE_SIZE,
+  MAX_FILE_SIZE,
+  MAX_USER_STORAGE,
+  UNSAVED_UPLOAD_MS,
+  UPLOAD_LEASE_MS,
+} from '@/config/fileConstants';
 import { getDb, type Db } from '@/db/client';
-import { currentRequestGeneration, withVaultRead, withVaultWrite } from '@/db/encryptionState';
-import { fileAttachments, sealNotes, type FileKeyScope, type NoteTier } from '@/db/schema';
+import { currentRequestGeneration, withVaultMaintenance, withVaultRead, withVaultWrite } from '@/db/encryptionState';
+import { fileAttachments, type FileKeyScope, type NoteTier } from '@/db/schema';
 import { NOTE_TIERS, TIER_TABLES } from '@/db/tierTables';
-import { deleteFromS3, uploadToS3 } from '@/server/storage/s3';
+import { uploadToS3 } from '@/server/storage/s3';
+import { isFileInUse, reconcileFiles } from './fileMentions';
 
 type RawFile = typeof fileAttachments.$inferSelect;
 
@@ -46,6 +54,18 @@ export function resolveFileKeyBinding(input: {
   throw new Error('Invalid file key binding');
 }
 
+const ownFile = (userId: string, id: string) => and(eq(fileAttachments.userId, userId), eq(fileAttachments.id, id));
+
+/**
+ * Stores an upload in three steps, so that an object is never without a row:
+ * the row, marked as uploading; the object, sent outside any transaction; and
+ * the confirmation. Whatever stops it in between — a crash, a storage error, a
+ * confirmation that fails — leaves a row whose lease runs out, and the ordinary
+ * cleanup deletes the object.
+ *
+ * The confirmation is fenced like any other write. If a key rotation began in
+ * the meantime it is refused, and the rotation leaves uploads in flight alone.
+ */
 export async function createFileAttachment(
   userId: string,
   file: {
@@ -60,63 +80,60 @@ export async function createFileAttachment(
   },
 ): Promise<FileAttachment> {
   const binding = resolveFileKeyBinding(file);
-  return withVaultWrite(userId, async () => {
-    const sizeLimit = file.encrypted ? MAX_ENCRYPTED_FILE_SIZE : MAX_FILE_SIZE;
-    if (file.buffer.length > sizeLimit) {
-      throw new Error('File too large');
-    }
-    if (!file.encrypted && !ALLOWED_MIME_TYPES.has(file.mimeType)) {
-      throw new Error('File type not allowed');
-    }
+  const encrypted = file.encrypted ?? false;
+  if (file.buffer.length > (encrypted ? MAX_ENCRYPTED_FILE_SIZE : MAX_FILE_SIZE)) {
+    throw new Error('File too large');
+  }
+  if (!encrypted && !ALLOWED_MIME_TYPES.has(file.mimeType)) {
+    throw new Error('File type not allowed');
+  }
 
+  const id = uuidv7();
+  const s3Key = `uploads/${userId}/${id}/${encrypted ? 'encrypted' : file.filename}`;
+
+  await withVaultWrite(userId, async () => {
+    // Uploads in flight count towards the quota too: their rows are there already.
     if ((await storageUsed(getDb(), userId)) + file.size > MAX_USER_STORAGE) {
       throw new Error('Storage quota exceeded');
     }
-
-    const fileId = uuidv7();
-    const s3Key = file.encrypted
-      ? `uploads/${userId}/${fileId}/encrypted`
-      : `uploads/${userId}/${fileId}/${file.filename}`;
-    const s3ContentType = file.encrypted ? 'application/octet-stream' : file.mimeType;
-
-    // The account lock is deliberately held across the external upload and the
-    // publication insert. This makes the final DB write a fenced publication:
-    // begin/activation cannot snapshot the account between quota check, upload,
-    // and pointer creation. Activation itself never performs S3 I/O.
-    await uploadToS3(s3Key, file.buffer, s3ContentType);
-    try {
-      const rows = await getDb()
-        .insert(fileAttachments)
-        .values({
-          id: fileId,
-          userId,
-          filename: file.filename,
-          size: file.size,
-          mimeType: file.mimeType,
-          s3Key,
-          encrypted: file.encrypted ?? false,
-          encryptionIv: file.encryptionIv ?? null,
-          ...binding,
-          createdAt: new Date(),
-        })
-        .returning();
-
-      return toAttachment(rows[0], currentRequestGeneration());
-    } catch (err) {
-      // A DB publication failure must not leave a live object for orphan
-      // cleanup to discover later. The delete is best effort; the fenced row
-      // was never published, so a retry cannot activate this object.
-      try {
-        await deleteFromS3(s3Key);
-      } catch {
-        // The cleanup worker can only see DB rows, so there is no safe durable
-        // claim to enqueue here. Log enough context for the storage provider's
-        // own lifecycle cleanup without returning it to the caller.
-        console.error('[files upload orphan]', { userId, s3Key });
-      }
-      throw err;
-    }
+    const now = new Date();
+    await getDb()
+      .insert(fileAttachments)
+      .values({
+        id,
+        userId,
+        filename: file.filename,
+        size: file.size,
+        mimeType: file.mimeType,
+        s3Key,
+        encrypted,
+        encryptionIv: file.encryptionIv ?? null,
+        ...binding,
+        createdAt: now,
+        uploading: true,
+        pendingUntil: new Date(now.getTime() + UPLOAD_LEASE_MS),
+      });
   });
+
+  const unconfirmed = and(ownFile(userId, id), eq(fileAttachments.uploading, true));
+  try {
+    await uploadToS3(s3Key, file.buffer, encrypted ? 'application/octet-stream' : file.mimeType);
+    return await withVaultWrite(userId, async () => {
+      const [row] = await getDb()
+        .update(fileAttachments)
+        .set({ uploading: false, pendingUntil: new Date(Date.now() + UNSAVED_UPLOAD_MS) })
+        .where(and(unconfirmed, isNull(fileAttachments.deletedAt)))
+        .returning();
+      if (!row) throw new Error('Upload was abandoned');
+      return toAttachment(row, currentRequestGeneration());
+    });
+  } catch (error) {
+    // Frees the space now. If this fails as well, the lease does it later.
+    await withVaultMaintenance(userId, async () => {
+      await getDb().update(fileAttachments).set({ deletedAt: new Date() }).where(unconfirmed);
+    }).catch(() => undefined);
+    throw error;
+  }
 }
 
 /** Whether the attachment's note is in this tier, and neither deleted nor self-destructed. */
@@ -143,124 +160,61 @@ function belongsToLiveNote(db: Db, tier: NoteTier, userId: string) {
 export async function getFileAttachment(id: string, userId: string): Promise<FileAttachment | null> {
   return withVaultRead(userId, async ({ generation }) => {
     const db = getDb();
-    const rows = await db
+    const readable = and(ownFile(userId, id), isNull(fileAttachments.deletedAt), eq(fileAttachments.uploading, false));
+    const [authorized] = await db
       .select()
       .from(fileAttachments)
       .where(
         and(
-          eq(fileAttachments.id, id),
-          eq(fileAttachments.userId, userId),
-          isNull(fileAttachments.deletedAt),
+          readable,
           or(
-            // Uploads are created before the note is saved and linked.
+            // Uploads are created before the note is saved.
             and(isNull(fileAttachments.noteId), isNull(fileAttachments.noteTier)),
             ...NOTE_TIERS.map((tier) => belongsToLiveNote(db, tier, userId)),
           ),
         ),
       )
       .limit(1);
-    return rows[0] ? toAttachment(rows[0], generation) : null;
+    if (authorized) return toAttachment(authorized, generation);
+
+    // Filed under a note that has self-destructed since, but another may use it too.
+    const [file] = await db.select().from(fileAttachments).where(readable).limit(1);
+    return file && (await isFileInUse(db, file)) ? toAttachment(file, generation) : null;
   });
 }
 
+/**
+ * Lets go of files the caller has no more use for, such as the uploads of a
+ * discarded draft. A file some note mentions stays where it is.
+ */
+export async function releaseFiles(userId: string, ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await withVaultWrite(userId, async () => {
+    await getDb()
+      .update(fileAttachments)
+      .set({ deletedAt: new Date() })
+      .where(
+        and(
+          eq(fileAttachments.userId, userId),
+          inArray(fileAttachments.id, ids),
+          eq(fileAttachments.uploading, false),
+          isNull(fileAttachments.deletedAt),
+        ),
+      );
+    await reconcileFiles(userId);
+  });
+}
+
+/** `releaseFiles` for one file. Null when there is no such file, or it was let go of already. */
 export async function deleteFileAttachment(id: string, userId: string): Promise<FileAttachment | null> {
   return withVaultWrite(userId, async () => {
-    const rows = await getDb()
-      .update(fileAttachments)
-      .set({ deletedAt: new Date() })
-      .where(and(eq(fileAttachments.id, id), eq(fileAttachments.userId, userId), isNull(fileAttachments.deletedAt)))
-      .returning();
-    return rows[0] ? toAttachment(rows[0], currentRequestGeneration()) : null;
-  });
-}
-
-export async function linkFilesToNote(
-  userId: string,
-  noteId: string,
-  noteTier: NoteTier,
-  fileIds: string[],
-): Promise<void> {
-  if (!fileIds.length) return;
-  await withVaultWrite(userId, async () => {
-    const db = getDb();
-    // A Seal-keyed file opens only under its own Seal's key, so it links only to
-    // that Seal — and only once the Seal stores the key (a wrapper-less Seal
-    // would leave it unreadable, and give key rotation nothing to re-key it
-    // under). Anything else is skipped like any other foreign id.
-    const keyAllowed =
-      noteTier === 'seal'
-        ? or(
-            eq(fileAttachments.keyScope, 'vault'),
-            and(
-              eq(fileAttachments.keyScope, 'seal'),
-              eq(fileAttachments.keyNoteId, noteId),
-              exists(
-                db
-                  .select({ id: sealNotes.id })
-                  .from(sealNotes)
-                  .where(
-                    and(eq(sealNotes.userId, userId), eq(sealNotes.id, noteId), isNotNull(sealNotes.wrappedNoteKey)),
-                  ),
-              ),
-            ),
-          )
-        : eq(fileAttachments.keyScope, 'vault');
-    await db
-      .update(fileAttachments)
-      .set({ noteId, noteTier })
-      .where(
-        and(
-          inArray(fileAttachments.id, fileIds),
-          eq(fileAttachments.userId, userId),
-          isNull(fileAttachments.deletedAt),
-          keyAllowed,
-        ),
-      );
-  });
-}
-
-/**
- * Deletes a note's files along with it, under the note's own `deletedAt`. Note
- * ids are unique per account, so the owner is part of the key.
- */
-export async function softDeleteFilesByNoteId(noteId: string, userId: string, deletedAt: Date): Promise<void> {
-  await withVaultWrite(userId, async () => {
-    await getDb()
-      .update(fileAttachments)
-      .set({ deletedAt })
-      .where(
-        and(eq(fileAttachments.noteId, noteId), eq(fileAttachments.userId, userId), isNull(fileAttachments.deletedAt)),
-      );
-  });
-}
-
-/**
- * Brings back the files that were deleted with their note at `noteDeletedAt`.
- * A file removed from the note before that stays deleted, and so does one whose
- * stored object is already gone. `>=` rather than `=` because files used to be
- * stamped a moment after their note.
- */
-export async function restoreFilesByNoteId(noteId: string, userId: string, noteDeletedAt: Date): Promise<void> {
-  await withVaultWrite(userId, async () => {
-    await getDb()
-      .update(fileAttachments)
-      .set({ deletedAt: null })
-      .where(
-        and(
-          eq(fileAttachments.noteId, noteId),
-          eq(fileAttachments.userId, userId),
-          gte(fileAttachments.deletedAt, noteDeletedAt),
-          isNull(fileAttachments.storageDeletedAt),
-        ),
-      );
-  });
-}
-
-export async function deleteFilesByUserId(userId: string): Promise<void> {
-  await withVaultWrite(userId, async () => {
-    await getDb()
-      .update(fileAttachments)
-      .set({ deletedAt: new Date() })
-      .where(and(eq(fileAttachments.userId, userId), isNull(fileAttachments.deletedAt)));
+    const [file] = await getDb()
+      .select()
+      .from(fileAttachments)
+      .where(and(ownFile(userId, id), isNull(fileAttachments.deletedAt), eq(fileAttachments.uploading, false)))
+      .limit(1);
+    if (!file) return null;
+    await releaseFiles(userId, [id]);
+    return toAttachment(file, currentRequestGeneration());
   });
 }

@@ -1,5 +1,6 @@
 import { decryptFileBytes, encryptFileBytes, encryptSealFileBytes } from '@/lib/crypto';
 import { generationHeaders } from '@/lib/encryptionGeneration';
+import { replaceFileIds } from '@/lib/fileIds';
 
 export type PromotionAttachment = {
   _id: string;
@@ -10,32 +11,6 @@ export type PromotionAttachment = {
 };
 
 export type FileReplacement = { sourceId: string; encryptedId: string };
-
-const ATTACHMENT_TAG_RE = /<[a-z]+\b[^>]*\bdata-file-id=(['"])[^'"]+\1[^>]*>/gi;
-const FILE_ID_ATTR_RE = /\b(data-file-id|fileid)=(['"])[^'"]*\2/gi;
-const KEY_NOTE_ATTR_RE = /\s(?:data-key-note-id|keynoteid)=(['"])[^'"]*\1/gi;
-
-/**
- * Points attachment nodes at their replacement uploads. The editor serializes
- * the id twice — its own `fileid` attribute and `data-file-id` — so both move
- * together. `keyNoteId` marks the replacements as bound to that Seal's key,
- * which is what keeps them from being pasted into another note.
- */
-export function replaceFileIds(html: string, replacements: ReadonlyMap<string, string>, keyNoteId?: string): string {
-  return html.replace(ATTACHMENT_TAG_RE, (tag) => {
-    const current = /\bdata-file-id=(['"])([^'"]+)\1/i.exec(tag)?.[2];
-    const next = current ? replacements.get(current) : undefined;
-    if (!next) return tag;
-    let rebuilt = tag.replace(
-      FILE_ID_ATTR_RE,
-      (_match, name: string, quote: string) => `${name}=${quote}${next}${quote}`,
-    );
-    if (keyNoteId) {
-      rebuilt = rebuilt.replace(KEY_NOTE_ATTR_RE, '').replace(/\s*(\/?>)$/, ` data-key-note-id="${keyNoteId}"$1`);
-    }
-    return rebuilt;
-  });
-}
 
 async function deleteUnlinkedUploads(ids: string[]): Promise<void> {
   await Promise.allSettled(

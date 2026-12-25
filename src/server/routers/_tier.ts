@@ -1,37 +1,25 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
-import { linkFilesToNote, restoreFilesByNoteId, softDeleteFilesByNoteId } from '@/controllers/files';
+import { reconcileFiles } from '@/controllers/fileMentions';
+import { MAX_VERSIONS } from '@/config/constants';
 import { getOwnedTagIds, touchTags } from '@/controllers/tags';
 import { withVaultWrite } from '@/db/encryptionState';
-import type { NoteTier } from '@/db/schema';
 import type { NewTierNote, TierNote, TierRepo } from '@/db/tier';
 import { assertOwner } from '@/server/ownership';
-import { listParams, noteColor, notePattern, objectId, tagIdList } from '@/server/schemas/common';
+import { fileIdList, listParams, noteColor, notePattern, objectId, tagIdList } from '@/server/schemas/common';
 import { protectedProcedure, router } from '@/server/trpc';
 import { metaInput, resolveMetaUpdate } from './_meta';
-
-type TierRouterOptions<C extends object, V extends Partial<C>> = {
-  repo: TierRepo<C, V>;
-  /** The name attachments file this tier's notes under. */
-  noteTier: NoteTier;
-  /**
-   * The files a restored version refers to. Plaintext content can be read here;
-   * for ciphertext the client decrypts the version and reports the ids.
-   */
-  filesInRestored: (note: TierNote<C>, reported: string[]) => string[];
-};
 
 /**
  * Everything the three note tiers' routers have in common: listing, the
  * single-purpose mutations, version history, and the shared halves of `create`
  * and `update` (whose input schemas are the tier's own).
+ *
+ * Whatever can change which attachments a note mentions, or whether the note
+ * counts, ends in `reconcileFiles`.
  */
-export function makeTierRouterParts<C extends object, V extends Partial<C>>({
-  repo,
-  noteTier,
-  filesInRestored,
-}: TierRouterOptions<C, V>) {
+export function makeTierRouterParts<C extends object, V extends Partial<C>>(repo: TierRepo<C, V>) {
   /**
    * Resolver for a mutation of one existing note: holds the account's write
    * lock throughout and rejects ids that are missing (404) or foreign (403).
@@ -48,17 +36,20 @@ export function makeTierRouterParts<C extends object, V extends Partial<C>>({
         return mutate(userId, input, note);
       });
 
-  const linkFiles = async (userId: string, id: string, fileIds: string[]) => {
-    if (fileIds.length > 0) await linkFilesToNote(userId, id, noteTier, fileIds);
-  };
-
-  const createNote = (userId: string, { tags, ...note }: NewTierNote<C>, fileIds: string[]): Promise<TierNote<C>> =>
+  const createNote = (userId: string, { tags, ...note }: NewTierNote<C>): Promise<TierNote<C>> =>
     withVaultWrite(userId, async () => {
       const ownedTags = tags ? await getOwnedTagIds(userId, tags) : [];
       const created = await repo.create(userId, { ...note, tags: ownedTags } as NewTierNote<C>);
       if (ownedTags.length > 0) await touchTags(userId, ownedTags);
-      await linkFiles(userId, created._id, fileIds);
+      await reconcileFiles(userId);
       return created;
+    });
+
+  const updateContent = (userId: string, id: string, patch: Parameters<typeof repo.update>[2]) =>
+    withVaultWrite(userId, async () => {
+      const updated = await repo.update(userId, id, patch);
+      await reconcileFiles(userId);
+      return updated;
     });
 
   const procedures = {
@@ -66,24 +57,23 @@ export function makeTierRouterParts<C extends object, V extends Partial<C>>({
       .input(listParams)
       .query(({ ctx, input: { tags, ...options } }) => repo.list(ctx.userId, { ...options, tagIds: tags })),
 
-    // Soft-delete (trash), attachments included. Repeating it changes nothing:
-    // moving the note's `deletedAt` past its files' would lose them on restore.
+    // Soft-delete (trash). Attachments only this note mentions are queued for
+    // deletion with it. Repeating it changes nothing.
     delete: protectedProcedure.input(z.object({ id: objectId })).mutation(
       onOwned(async (userId, { id }, note) => {
         if (!note.deletedAt) {
-          const deletedAt = new Date();
-          await repo.softDelete(userId, id, deletedAt);
-          await softDeleteFilesByNoteId(id, userId, deletedAt);
+          await repo.softDelete(userId, id);
+          await reconcileFiles(userId);
         }
         return { success: true as const };
       }),
     ),
 
-    // Restore from trash, with the attachments that were deleted along with it.
+    // Restore from trash, with the attachments it mentions.
     restore: protectedProcedure.input(z.object({ id: objectId })).mutation(
-      onOwned(async (userId, { id }, note) => {
+      onOwned(async (userId, { id }) => {
         const restored = await repo.restore(userId, id);
-        if (note.deletedAt) await restoreFilesByNoteId(id, userId, note.deletedAt);
+        await reconcileFiles(userId);
         return restored;
       }),
     ),
@@ -130,9 +120,14 @@ export function makeTierRouterParts<C extends object, V extends Partial<C>>({
     ),
 
     // Pin / expiry / burn in one call; see `resolveMetaUpdate` for how they interact.
-    setMeta: protectedProcedure
-      .input(metaInput)
-      .mutation(onOwned((userId, input) => repo.setMeta(userId, input.id, resolveMetaUpdate(input)))),
+    setMeta: protectedProcedure.input(metaInput).mutation(
+      onOwned(async (userId, input, note) => {
+        const updated = await repo.setMeta(userId, input.id, resolveMetaUpdate(input));
+        // Cancelling a timer that had just run out brings the note back.
+        if (note.expiresAt) await reconcileFiles(userId);
+        return updated;
+      }),
+    ),
 
     versions: router({
       // Full history (oldest → newest) — the only endpoint that ships it.
@@ -146,22 +141,46 @@ export function makeTierRouterParts<C extends object, V extends Partial<C>>({
         onOwned(async (userId, { id, versionId }) => {
           const updated = await repo.deleteVersion(userId, id, versionId);
           if (!updated) throw new TRPCError({ code: 'NOT_FOUND', message: 'Not found' });
+          await reconcileFiles(userId);
           return { success: true as const };
         }),
       ),
 
-      restore: protectedProcedure
-        .input(z.object({ id: objectId, versionId: objectId, fileIds: z.array(objectId).optional() }))
-        .mutation(
-          onOwned(async (userId, { id, versionId, fileIds = [] }) => {
-            const restored = await repo.restoreVersion(userId, id, versionId);
-            if (!restored) throw new TRPCError({ code: 'NOT_FOUND', message: 'Version not found' });
-            await linkFiles(userId, id, filesInRestored(restored, fileIds));
-            return restored;
-          }),
-        ),
+      restore: protectedProcedure.input(z.object({ id: objectId, versionId: objectId })).mutation(
+        onOwned(async (userId, { id, versionId }) => {
+          const restored = await repo.restoreVersion(userId, id, versionId);
+          if (!restored) throw new TRPCError({ code: 'NOT_FOUND', message: 'Version not found' });
+          await reconcileFiles(userId);
+          return restored;
+        }),
+      ),
     }),
   };
 
-  return { procedures, onOwned, linkFiles, createNote };
+  return { procedures, onOwned, createNote, updateContent };
+}
+
+/**
+ * For the tiers whose bodies only the browser can read: it reports the
+ * attachments they mention, where that was not recorded when they were saved.
+ */
+export function reportFilesProcedure<C extends object, V extends Partial<C>>(repo: TierRepo<C, V>) {
+  return protectedProcedure
+    .input(
+      z.object({
+        id: objectId,
+        /** The note's `updatedAt` as the browser read it; a body saved since is not the one reported on. */
+        updatedAt: z.coerce.date(),
+        fileIds: fileIdList.optional(),
+        versions: z.array(z.object({ id: objectId, fileIds: fileIdList })).max(MAX_VERSIONS),
+      }),
+    )
+    .mutation(({ ctx, input: { id, ...report } }) =>
+      withVaultWrite(ctx.userId, async () => {
+        assertOwner(await repo.getById(ctx.userId, id), ctx.userId);
+        await repo.reportFiles(ctx.userId, id, report);
+        await reconcileFiles(ctx.userId);
+        return { success: true as const };
+      }),
+    );
 }

@@ -4,6 +4,7 @@ import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
 import { File, FileText, FileSpreadsheet, FileArchive, Trash2, X, Loader2, Download } from 'lucide-react';
 import { Button } from '../ui/button';
 import { useAttachmentActions } from '@/hooks/useAttachmentActions';
+import { cancelUpload } from './utils/uploadCore';
 import s from './FileAttachmentView.module.scss';
 
 function formatFileSize(bytes: number): string {
@@ -36,7 +37,7 @@ function getMimeLabel(mimeType: string): string {
 }
 
 export function FileAttachmentView({ node, deleteNode, editor, selected }: NodeViewProps) {
-  const { fileId, filename, size, mimeType, uploadStatus } = node.attrs;
+  const { fileId, filename, size, mimeType, uploadStatus, uploadId } = node.attrs;
   const isEditable = editor.isEditable;
   const isUploading = uploadStatus === 'uploading';
   // No preview to render, so the file is only fetched when the user downloads it.
@@ -51,6 +52,7 @@ export function FileAttachmentView({ node, deleteNode, editor, selected }: NodeV
 
   const handleCancel = (e: React.MouseEvent) => {
     e.stopPropagation();
+    cancelUpload(uploadId);
     deleteNode();
   };
 

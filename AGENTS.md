@@ -69,7 +69,7 @@ Conventions worth knowing:
 - **Ids are `TEXT`, not `uuid`.** Live data holds two shapes: 24-char hex ids on older rows and UUIDv7 on everything newer. Both are permanent. An unknown id therefore can't raise a cast error — it just matches nothing, so a bad id 404s rather than 400s.
 - **The API still exposes `_id`.** `src/db/tier.ts` maps Postgres `id` → `_id` on the way out so no client code had to change. A rename is a deliberate follow-up, not an accident.
 - **`updatedAt` auto-bumps only on the auth tables** (`updatedAtAuto()` in the schema). On the note tiers it means "when the content was last saved", so a color/position/pin change must not touch it — it drives both the search sort and the "edited" label.
-- **Nothing expires rows on its own.** Postgres has no TTL index, so `src/controllers/cleanup.ts` is the only thing that deletes expired/soft-deleted rows, driven by the daily `/api/service/storage` cron. `cleanupOrphanedFiles` (`fileCleanup.ts`) depends on it, since it detects an orphan by its parent note being physically gone.
+- **Nothing expires rows on its own.** Postgres has no TTL index, so `src/controllers/cleanup.ts` is the only thing that deletes expired/soft-deleted rows, driven by the daily `/api/service/storage` cron.
 - **Search is a weighted `tsvector`.** Generated `search_tsv` columns (title weight A, tier-1 content weight B) with GIN indexes, queried through `buildPrefixTsQuery` in `src/db/tierSearch.ts`, which appends `:*` to every term so incremental typing still matches.
 
 ## Architecture
@@ -115,6 +115,15 @@ The Master Encryption Key (MEK) is never stored:
 - `MEK = deviceShare XOR serverShare` — reconstructed in memory on unlock
 
 `src/contexts/EncryptionContext.tsx` manages MEK lifecycle across the app. Working keys for each tier are derived via HKDF with domain-specific `info` strings.
+
+### Attachments
+
+**A file lives exactly as long as a live note, or a version kept for it, mentions it.** Nothing links or deletes a file by hand:
+
+- Every head and version row carries `file_ids`, the attachments its body mentions. The server reads them out of a Note; for Secrets and Seals the browser sends them with the ciphertext (`fileIds`). `NULL` means unknown, and keeps every file filed under that note until the browser reports it on the next open (`useReportFiles`).
+- `reconcileFiles(userId)` in `src/controllers/fileMentions.ts` is the only thing that decides. Whatever changes what notes mention, or whether a note counts, calls it at the end of the same transaction; the daily job repeats it for every account. **A new way to create, change, delete or restore notes must call it too.**
+- `file_attachments`: `deleted_at` is the deletion queue (objects go after 24 hours, see `fileCleanup.ts`), `pending_until` how long an unsaved upload waits for its note (7 days), `uploading` a row whose object may not exist yet. The row is written before the object, always, so that no object is ever unknown to the database. `note_id` is one of the notes that use the file, not the only one.
+- `src/controllers/__tests__/fileLifecycle.random.test.ts` checks the rule through random sequences of operations; add a new operation to its steps. `bun run audit:files` compares a real bucket with its database, read-only.
 
 ### Data Flow
 

@@ -1,4 +1,4 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 
 import { deleteFileAttachment, storageUsed } from '@/controllers/files';
 import type { Db } from '@/db/client';
@@ -39,15 +39,27 @@ describe.each(TIERS)('deleting and restoring a %s with attachments', (tier, api)
   const { heads } = TIER_TABLES[tier];
 
   const seedNote = async () => {
-    const [note] = await db.insert(heads).values({ userId, title: 't', position: 1 }).returning({ id: heads.id });
+    const [note] = await db
+      .insert(heads)
+      .values({ userId, title: 't', position: 1, fileIds: [] })
+      .returning({ id: heads.id });
     return note.id;
   };
-  const seedFile = async (noteId: string, filename: string) => {
+  /** A file filed under the note but not mentioned in it: it was taken out of the text. */
+  const seedRemoved = async (noteId: string, filename = 'removed') => {
     const [file] = await db
       .insert(fileAttachments)
       .values({ userId, noteId, noteTier: tier, s3Key: filename, filename, size: 10, mimeType: 'image/png' })
       .returning({ id: fileAttachments.id });
     return file.id;
+  };
+  const seedFile = async (noteId: string, filename: string) => {
+    const id = await seedRemoved(noteId, filename);
+    await db
+      .update(heads)
+      .set({ fileIds: sql`array_append(${heads.fileIds}, ${id})` })
+      .where(eq(heads.id, noteId));
+    return id;
   };
   const noteDeletedAt = async (id: string) => {
     const [note] = await db.select({ deletedAt: heads.deletedAt }).from(heads).where(eq(heads.id, id));
@@ -65,7 +77,7 @@ describe.each(TIERS)('deleting and restoring a %s with attachments', (tier, api)
     const id = await seedNote();
     await seedFile(id, 'a');
     await seedFile(id, 'b');
-    const removed = await seedFile(id, 'removed');
+    const removed = await seedRemoved(id);
     await deleteFileAttachment(removed, userId);
     await laterRequest();
 
@@ -107,7 +119,7 @@ describe.each(TIERS)('deleting and restoring a %s with attachments', (tier, api)
   it('changes no files when the note is not deleted', async () => {
     const id = await seedNote();
     await seedFile(id, 'a');
-    await deleteFileAttachment(await seedFile(id, 'removed'), userId);
+    await deleteFileAttachment(await seedRemoved(id), userId);
 
     await expect(api.restore({ id })).resolves.toMatchObject({ _id: id, deletedAt: null });
     expect(await liveFiles(id)).toEqual(['a']);

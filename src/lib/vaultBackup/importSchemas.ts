@@ -42,7 +42,8 @@ export const VAULT_IMPORT_LIMITS = {
   requestBytes: 3_000_000,
   lookupIds: 200,
   grantSeconds: 120,
-  cleanupGraceMs: 60_000,
+  /** How long after a grant expires an upload that began in time may still land. */
+  cleanupGraceMs: 60 * 60 * 1000,
 } as const;
 
 const id = z.string().min(1).max(128);

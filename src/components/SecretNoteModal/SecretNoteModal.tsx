@@ -15,6 +15,7 @@ import { useDraftRecovery } from '@/hooks/useDraftRecovery';
 import { useNoteModalMeta } from '@/hooks/useNoteModalMeta';
 import { usePromoteSecretToSeal } from '@/hooks/usePromotions';
 import { useProtectedAction } from '@/hooks/useProtectedAction';
+import { filesUnreported, useReportFiles } from '@/hooks/useReportFiles';
 import { useCreateSecret, useDeleteSecret, useUndeleteSecret, useUpdateSecret } from '@/hooks/useSecretMutations';
 import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
 import { useVersions, type PlainVersion } from '@/hooks/useVersions';
@@ -64,7 +65,7 @@ export function SecretNoteModal({ note, decryptedContent, onClose }: SecretNoteM
   useCloseOnLock({ editing, onClose, closeHistory: meta.closeHistory });
 
   const versionsQuery = useVersions('secrets', noteId, {
-    enabled: (meta.menuOpened || meta.historyOpen) && !promotionOpen,
+    enabled: (meta.menuOpened || meta.historyOpen || filesUnreported(note)) && !promotionOpen,
   });
   const decryptVersionBody = useCallback(
     (payload: EncryptedPayload) =>
@@ -72,6 +73,14 @@ export function SecretNoteModal({ note, decryptedContent, onClose }: SecretNoteM
     [mek],
   );
   const versions = useDecryptedVersions(versionsQuery.data, mek ? decryptVersionBody : null);
+  const [opened] = useState({ updatedAt: note.updatedAt, fileIds: note.fileIds, content: decryptedContent });
+  useReportFiles({
+    tier: 'secrets',
+    noteId,
+    opened,
+    versions: versionsQuery.data,
+    decrypt: mek ? decryptVersionBody : null,
+  });
 
   const saveEdit = async (currentMek: CryptoKey) => {
     const error = getNoteSaveError(title, content);
@@ -123,7 +132,12 @@ export function SecretNoteModal({ note, decryptedContent, onClose }: SecretNoteM
     setContent(html);
     if (editing || !mek) return;
     recovery.save(
-      async () => updateSecret.mutateAsync({ id: noteId, encryptedBody: await encryptBody(mek, html) }),
+      async () =>
+        updateSecret.mutateAsync({
+          id: noteId,
+          encryptedBody: await encryptBody(mek, html),
+          fileIds: extractFileIds(html),
+        }),
       () => setEditing(true),
       () => {
         savedContentRef.current = html;
@@ -141,7 +155,13 @@ export function SecretNoteModal({ note, decryptedContent, onClose }: SecretNoteM
   const handleDuplicate = (version: { title: string; content: string }) => {
     void execute(async (currentMek) => {
       const encryptedBody = await encryptBody(currentMek, version.content);
-      createSecret.mutate({ title: version.title, encryptedBody, color, pattern });
+      createSecret.mutate({
+        title: version.title,
+        encryptedBody,
+        color,
+        pattern,
+        fileIds: extractFileIds(version.content),
+      });
     });
   };
 

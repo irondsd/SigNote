@@ -1,4 +1,4 @@
-import { replaceFileIds } from '@/lib/promotionFiles';
+import { replaceFileIds } from '@/lib/fileIds';
 
 describe('replaceFileIds', () => {
   test('rewrites matching image and file attachment ids without touching other attributes', () => {

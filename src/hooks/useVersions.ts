@@ -9,7 +9,11 @@ import { trpcClient } from '@/lib/trpcClient';
 import { cancelAndSnapshot, rollbackItem, patchInPlace, snapshotLists, type WithId } from '@/lib/queryCache';
 import type { Tier } from '@/lib/tiers';
 
-type TierVersions = { [T in Tier]: Omit<RouterOutputs[T]['versions']['list'][number], 'generation'> };
+type TierVersions = {
+  [T in Tier]: Omit<RouterOutputs[T]['versions']['list'][number], 'generation' | 'fileIds'> & {
+    fileIds?: string[] | null;
+  };
+};
 
 export type PlainVersion = TierVersions['notes'];
 export type EncryptedVersion = TierVersions['secrets'];

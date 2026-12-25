@@ -6,6 +6,9 @@ import { act, renderHook } from '@testing-library/react';
 import { useDraftRecovery } from '../useDraftRecovery';
 import { decryptDraftContent, importMEK } from '@/lib/crypto';
 import { loadDrafts, recoverableDrafts, DRAFT_RECOVERY_EVENT } from '@/lib/draft';
+import { releaseUploads } from '@/lib/releaseUploads';
+
+jest.mock('@/lib/releaseUploads', () => ({ releaseUploads: jest.fn(async () => undefined) }));
 
 /** A real MEK, so the encrypted tiers run their actual key derivation. */
 const makeMek = () => importMEK(new Uint8Array(32).fill(7));
@@ -138,6 +141,20 @@ it('discard cancels the debounce and removes only its own draft', () => {
   first.unmount();
   act(() => jest.advanceTimersByTime(1000));
   expect(loadDrafts().map((d) => d.title)).toEqual(['Second']);
+});
+
+it('lets go of the uploads of discarded changes, and only of those', () => {
+  const content = '<p>draft</p><div data-type="file-attachment" data-file-id="uploaded"></div>';
+  jest.mocked(releaseUploads).mockClear();
+  const discard = (dirty: boolean) => {
+    // Rendered first: inside `act` the hook has no result until it returns.
+    const editor = renderHook(() => useDraftRecovery('note', { title: 'Draft', content }, dirty));
+    act(() => editor.result.current.discard());
+  };
+  discard(false);
+  expect(releaseUploads).not.toHaveBeenCalled();
+  discard(true);
+  expect(releaseUploads).toHaveBeenCalledWith(['uploaded']);
 });
 
 // ─── Encrypted tiers ─────────────────────────────────────────────────────────
