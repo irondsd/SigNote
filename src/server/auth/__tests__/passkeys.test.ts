@@ -1,6 +1,6 @@
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server';
 
-import { getPasskeyRpConfig, readWebAuthnChallenge } from '@/lib/passkeys';
+import { getPasskeyRpConfig, readWebAuthnChallenge } from '@/server/auth/passkeys';
 
 describe('passkey RP configuration', () => {
   const originalUrl = process.env.NEXTAUTH_URL;

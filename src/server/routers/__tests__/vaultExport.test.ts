@@ -1,5 +1,5 @@
-jest.mock('@/lib/routeAuth', () => {
-  const actual = jest.requireActual('@/lib/routeAuth');
+jest.mock('@/server/auth/routeAuth', () => {
+  const actual = jest.requireActual('@/server/auth/routeAuth');
   return { ...actual, authenticateRequest: async () => ({ userId: 'export-user', sid: 'sid', provider: 'siwe' }) };
 });
 

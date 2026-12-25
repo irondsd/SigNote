@@ -37,7 +37,7 @@ import {
 } from '@/lib/vaultBackup/exportTypes';
 import { VAULT_IMPORT_LIMITS } from '@/lib/vaultBackup/importSchemas';
 import { readableStreamFromChunks } from '@/lib/vaultBackup/stream';
-import { streamFromS3 } from '@/lib/s3';
+import { streamFromS3 } from '@/server/storage/s3';
 import { digest } from '@/server/rotation/contracts';
 import { normalizeTagName } from '@/controllers/tags';
 

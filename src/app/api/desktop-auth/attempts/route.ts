@@ -1,7 +1,7 @@
 import { type NextRequest, NextResponse } from 'next/server';
 import { canCreateDesktopAuthAttempt, createDesktopAuthAttempt } from '@/controllers/desktopAuth';
-import { getClientIp } from '@/lib/clientIp';
-import { acceptsJson, isSameOriginMutation } from '@/lib/requestSecurity';
+import { getClientIp } from '@/server/auth/clientIp';
+import { acceptsJson, isSameOriginMutation } from '@/server/auth/requestSecurity';
 import { createDesktopAttemptSchema } from '@/server/schemas/desktopAuth';
 
 export const runtime = 'nodejs';

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 
 import { createFileAttachment, ALLOWED_MIME_TYPES, MAX_ENCRYPTED_FILE_SIZE, MAX_FILE_SIZE } from '@/controllers/files';
-import { withSession } from '@/lib/routeAuth';
+import { withSession } from '@/server/auth/routeAuth';
 
 export const runtime = 'nodejs';
 

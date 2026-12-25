@@ -26,7 +26,7 @@ import {
   touchSession,
   upsertSessionIfMissing,
 } from '@/controllers/authSessions';
-import { RouteAuthError, isSessionUnusable, withSession, type AuthedContext } from '@/lib/routeAuth';
+import { RouteAuthError, isSessionUnusable, withSession, type AuthedContext } from '@/server/auth/routeAuth';
 
 type Handler = (req: NextRequest, ctx: AuthedContext) => Promise<NextResponse>;
 

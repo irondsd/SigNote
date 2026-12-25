@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { SignJWT } from 'jose';
 
-import { RouteAuthError, authenticateRequest } from '@/lib/routeAuth';
+import { RouteAuthError, authenticateRequest } from '@/server/auth/routeAuth';
 import { LINK_STATE_COOKIE, LINK_STATE_PURPOSE, getRedirectUri, hashLinkNonce, newLinkNonce } from '../utils';
 
 export const runtime = 'nodejs';

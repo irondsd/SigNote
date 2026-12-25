@@ -1,4 +1,4 @@
-import { resolveSignInClient } from '@/lib/authClient';
+import { resolveSignInClient } from '@/server/auth/authClient';
 
 describe('resolveSignInClient', () => {
   it('labels a desktop SIWE credentials session as desktop', () => {

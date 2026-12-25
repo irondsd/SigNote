@@ -3,7 +3,7 @@ jest.mock('@/controllers/nonces', () => ({ consumeNonceRecord: jest.fn() }));
 
 import { SiweMessage } from 'siwe';
 import { consumeNonceRecord } from '@/controllers/nonces';
-import { validateSiweCredentials } from '@/lib/siwe';
+import { validateSiweCredentials } from '@/server/auth/siwe';
 
 const MockSiweMessage = SiweMessage as unknown as jest.Mock;
 const mockConsumeNonce = consumeNonceRecord as jest.MockedFunction<typeof consumeNonceRecord>;

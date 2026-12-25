@@ -6,7 +6,7 @@ import { ALLOWED_MIME_TYPES, MAX_ENCRYPTED_FILE_SIZE, MAX_FILE_SIZE, MAX_USER_ST
 import { getDb } from '@/db/client';
 import { currentRequestGeneration, withVaultMaintenance, withVaultRead, withVaultWrite } from '@/db/encryptionState';
 import { fileAttachments, notes, sealNotes, secretNotes, type FileKeyScope, type NoteTier } from '@/db/schema';
-import { deleteFromS3, uploadToS3 } from '@/lib/s3';
+import { deleteFromS3, uploadToS3 } from '@/server/storage/s3';
 
 export { MAX_ENCRYPTED_FILE_SIZE, MAX_FILE_SIZE, ALLOWED_MIME_TYPES };
 export type { FileKeyScope, NoteTier };

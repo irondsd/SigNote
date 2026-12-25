@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
-jest.mock('@/lib/s3', () => ({
+jest.mock('@/server/storage/s3', () => ({
   uploadToS3: jest.fn(async () => undefined),
   deleteFromS3: jest.fn(async () => undefined),
   streamFromS3: jest.fn(),

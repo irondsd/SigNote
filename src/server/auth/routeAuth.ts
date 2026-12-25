@@ -13,9 +13,9 @@ import {
   touchSession,
   upsertSessionIfMissing,
 } from '@/controllers/authSessions';
-import { getClientIp, getClientLocation } from '@/lib/clientIp';
-import { sendSignInAlertEmail } from '@/lib/notificationEmails';
-import { parseUserAgent } from '@/lib/uaParser';
+import { getClientIp, getClientLocation } from '@/server/auth/clientIp';
+import { sendSignInAlertEmail } from '@/server/mail/notificationEmails';
+import { parseUserAgent } from '@/server/auth/uaParser';
 import type { AuthProvider } from '@/db/schema';
 import { parseWebSessionClient, SESSION_CLIENT_HEADER } from '@/lib/sessionClient';
 

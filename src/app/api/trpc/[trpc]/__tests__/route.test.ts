@@ -2,8 +2,8 @@ import { z } from 'zod';
 
 const mockAuthenticateRequest = jest.fn();
 
-jest.mock('@/lib/routeAuth', () => {
-  const actual = jest.requireActual('@/lib/routeAuth');
+jest.mock('@/server/auth/routeAuth', () => {
+  const actual = jest.requireActual('@/server/auth/routeAuth');
   return { ...actual, authenticateRequest: (...args: unknown[]) => mockAuthenticateRequest(...args) };
 });
 
@@ -30,7 +30,7 @@ jest.mock('@/server/routers/_app', () => {
   };
 });
 
-import { RouteAuthError } from '@/lib/routeAuth';
+import { RouteAuthError } from '@/server/auth/routeAuth';
 
 import { GET, POST } from '../route';
 

@@ -9,8 +9,8 @@ import {
   getUserEmail,
   normalizeEmail,
 } from '@/controllers/userEmail';
-import { getClientIp } from '@/lib/clientIp';
-import { sendSignInCodeEmail } from '@/lib/notificationEmails';
+import { getClientIp } from '@/server/auth/clientIp';
+import { sendSignInCodeEmail } from '@/server/mail/notificationEmails';
 import { protectedProcedure, publicProcedure, router } from '@/server/trpc';
 
 const emailInput = z.object({ email: z.string().trim().toLowerCase().email().max(320) });

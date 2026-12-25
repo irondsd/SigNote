@@ -7,7 +7,7 @@ import {
   AccountMergeCollisionError,
   AlreadyLinkedError,
 } from '@/controllers/identities';
-import { RouteAuthError, authenticateRequest } from '@/lib/routeAuth';
+import { RouteAuthError, authenticateRequest } from '@/server/auth/routeAuth';
 import { LINK_STATE_COOKIE, LINK_STATE_PURPOSE, getRedirectUri, linkNonceMatches } from '../utils';
 
 export const runtime = 'nodejs';

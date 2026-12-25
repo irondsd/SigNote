@@ -2,10 +2,10 @@ import type { Db } from '@/db/client';
 import { users } from '@/db/schema';
 import { resetTestDb, setupTestDb, teardownTestDb } from '@/test/db';
 import { setNotificationPreferences } from '@/controllers/notifications';
-import { sendSignInAlertEmail, sendSignInCodeEmail, sendWelcomeEmail } from '@/lib/notificationEmails';
-import { sendMail } from '@/lib/mailer';
+import { sendSignInAlertEmail, sendSignInCodeEmail, sendWelcomeEmail } from '@/server/mail/notificationEmails';
+import { sendMail } from '@/server/mail/mailer';
 
-jest.mock('@/lib/mailer', () => ({ sendMail: jest.fn() }));
+jest.mock('@/server/mail/mailer', () => ({ sendMail: jest.fn() }));
 
 const mockSendMail = jest.mocked(sendMail);
 

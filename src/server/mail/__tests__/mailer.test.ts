@@ -1,4 +1,4 @@
-import { isMailConfigured, sendMail } from '@/lib/mailer';
+import { isMailConfigured, sendMail } from '@/server/mail/mailer';
 
 const mail = {
   to: 'user@example.com',

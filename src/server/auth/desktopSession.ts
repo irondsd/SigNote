@@ -3,11 +3,11 @@ import { encode } from 'next-auth/jwt';
 import { after, type NextRequest } from 'next/server';
 import { AUTH_SESSION_MAX_AGE_SECONDS } from '@/config/authConstants';
 import { captureSessionEpoch, upsertSessionIfMissing } from '@/controllers/authSessions';
-import { getClientIp, getClientLocation } from '@/lib/clientIp';
-import { sendSignInAlertEmail } from '@/lib/notificationEmails';
+import { getClientIp, getClientLocation } from '@/server/auth/clientIp';
+import { sendSignInAlertEmail } from '@/server/mail/notificationEmails';
 import { getDb } from '@/db/client';
 import { users, type AuthProvider } from '@/db/schema';
-import { parseUserAgent } from '@/lib/uaParser';
+import { parseUserAgent } from '@/server/auth/uaParser';
 import { v7 as uuidv7 } from 'uuid';
 
 export type DesktopSessionCookie = {

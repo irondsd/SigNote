@@ -1,4 +1,4 @@
-import { getClientLocation } from '@/lib/clientIp';
+import { getClientLocation } from '@/server/auth/clientIp';
 
 const requestWithGeo = (headers: Record<string, string>) =>
   new Request('https://signote.app/api/trpc/test', { headers });

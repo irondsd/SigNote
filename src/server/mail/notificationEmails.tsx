@@ -4,7 +4,7 @@ import { WelcomeEmail, welcomeSubject } from '@email/emails/welcome';
 import { renderEmail } from '@email/render';
 
 import { getDeliverableEmail, getNotificationPreferences } from '@/controllers/notifications';
-import { sendMail } from '@/lib/mailer';
+import { sendMail } from '@/server/mail/mailer';
 
 /**
  * The three emails SigNote sends, each resolving its own recipient and

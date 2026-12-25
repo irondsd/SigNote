@@ -13,7 +13,7 @@ import {
   revokeAllOtherSessions,
   upsertSessionIfMissing,
 } from '@/controllers/authSessions';
-import { authenticateRequest } from '@/lib/routeAuth';
+import { authenticateRequest } from '@/server/auth/routeAuth';
 import type { Db } from '@/db/client';
 import { authSessions } from '@/db/schema';
 import { resetTestDb, setupTestDb, teardownTestDb } from '@/test/db';

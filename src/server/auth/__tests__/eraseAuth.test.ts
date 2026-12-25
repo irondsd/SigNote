@@ -1,7 +1,7 @@
 import { TRPCError } from '@trpc/server';
 import jwt from 'jsonwebtoken';
 
-import { assertEraseToken, issueEraseToken, ERASE_ALL_SCOPE, ERASE_ENCRYPTION_SCOPE } from '@/lib/eraseAuth';
+import { assertEraseToken, issueEraseToken, ERASE_ALL_SCOPE, ERASE_ENCRYPTION_SCOPE } from '@/server/auth/eraseAuth';
 
 const TEST_SECRET = 'test-secret-please-ignore-do-not-use-in-prod';
 

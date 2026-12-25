@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import { validateSiweCredentials } from '@/lib/siwe';
+import { validateSiweCredentials } from '@/server/auth/siwe';
 import {
   linkIdentity,
   ConflictEncryptedDataError,
   AccountMergeCollisionError,
   AlreadyLinkedError,
 } from '@/controllers/identities';
-import { RouteAuthError, authenticateRequest } from '@/lib/routeAuth';
+import { RouteAuthError, authenticateRequest } from '@/server/auth/routeAuth';
 
 export const runtime = 'nodejs';
 

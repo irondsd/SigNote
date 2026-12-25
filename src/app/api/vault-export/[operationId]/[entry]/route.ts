@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 
-import { withSession } from '@/lib/routeAuth';
+import { withSession } from '@/server/auth/routeAuth';
 import { getVaultExportEntry } from '@/server/vaultExport/service';
 import { vaultExportErrorResponse } from '@/server/vaultExport/http';
 
