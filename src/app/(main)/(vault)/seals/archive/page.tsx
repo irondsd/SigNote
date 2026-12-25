@@ -1,6 +1,6 @@
 'use client';
 
-import { useSeals } from '@/hooks/useSeals';
+import { useSeals } from '@/hooks/useNotes';
 import { SealsGrid } from '@/components/SealsGrid/SealsGrid';
 import { VaultArchivePage } from '@/components/VaultPage/VaultArchivePage';
 

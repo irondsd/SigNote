@@ -1,6 +1,5 @@
-// Precedence + payload mapping for the client-side polymorphic-update dispatch
-// that replaced the old REST PATCH. Mirrors the server's old `handleCommonPatch`
-// branch order: deleted > archived > color > pattern > tags > position > meta.
+// Which procedure an update reaches, and with what payload. Precedence:
+// deleted > snooze > archived > color > pattern > tags > position > meta.
 
 const procedures = [
   'delete',

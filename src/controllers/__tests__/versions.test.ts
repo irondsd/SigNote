@@ -260,7 +260,7 @@ describe('note versioning', () => {
     await noteTier.update(userId, id, { title: 'v1', content: 'body1' });
 
     const list = await noteTier.list(userId);
-    expect(list[0].versions).toBeUndefined();
+    expect(list[0]).not.toHaveProperty('versions');
 
     const single = await noteTier.getById(userId, id);
     expect(single).not.toHaveProperty('versions');

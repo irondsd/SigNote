@@ -11,7 +11,8 @@ import { Button } from '@/components/ui/button';
 import { Backdrop } from '@/components/Backdrop/Backdrop';
 import { Modal } from '@/components/Modal/Modal';
 import { getRelativeTime } from '@/utils/getRelativeTime';
-import { useDeleteVersion, useRestoreVersion, versionsKey, type VersionTier } from '@/hooks/useVersions';
+import type { Tier } from '@/lib/tiers';
+import { useDeleteVersion, useRestoreVersion, versionsKey } from '@/hooks/useVersions';
 import { MAX_VERSIONS } from '@/config/constants';
 import editorStyles from '@/components/TiptapEditor/TiptapEditor.module.scss';
 import s from './VersionHistoryModal.module.scss';
@@ -35,7 +36,7 @@ export type DisplayVersion = {
 };
 
 type VersionHistoryModalProps = {
-  tier: VersionTier;
+  tier: Tier;
   noteId: string;
   color: string | null;
   pattern: string | null;

@@ -1,7 +1,7 @@
 'use client';
 
 import DOMPurify from 'dompurify';
-import type { CachedNote } from '@/hooks/useNoteMutations';
+import type { CachedNote } from '@/lib/tiers';
 import { NoteCardBase } from '@/components/NoteCardBase/NoteCardBase';
 import { EncryptedPlaceholder } from '@/components/EncryptedPlaceholder/EncryptedPlaceholder';
 import { useTags } from '@/hooks/useTags';

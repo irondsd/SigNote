@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { type CachedSecretNote } from '@/hooks/useSecretMutations';
+import type { CachedSecretNote } from '@/lib/tiers';
 import { EncryptedNoteCard } from '@/components/EncryptedNoteCard/EncryptedNoteCard';
 import { SecretNoteModal } from '@/components/SecretNoteModal/SecretNoteModal';
 import { useEncryption } from '@/contexts/EncryptionContext';

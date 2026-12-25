@@ -1,15 +1,10 @@
 'use client';
 
+import type { CachedNote } from '@/lib/tiers';
 import { useState } from 'react';
 import dynamic from 'next/dynamic';
 import { toast } from 'sonner';
-import {
-  useCreateNote,
-  useDeleteNote,
-  useUndeleteNote,
-  useUpdateNote,
-  type CachedNote,
-} from '@/hooks/useNoteMutations';
+import { useCreateNote, useDeleteNote, useUndeleteNote, useUpdateNote } from '@/hooks/useNoteMutations';
 import { useVersions, type PlainVersion } from '@/hooks/useVersions';
 import { CURRENT_VERSION_ID, type DisplayVersion } from '@/components/VersionHistoryModal/VersionHistoryModal';
 import { useNoteModalMeta } from '@/hooks/useNoteModalMeta';

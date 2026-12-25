@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { type CachedSecretNote } from '@/hooks/useSecretMutations';
+import type { CachedSecretNote } from '@/lib/tiers';
 import { SortableEncryptedCard } from '@/components/EncryptedNoteCard/SortableEncryptedCard';
 import { EncryptedNoteCard } from '@/components/EncryptedNoteCard/EncryptedNoteCard';
 import { SecretNoteModal } from '@/components/SecretNoteModal/SecretNoteModal';

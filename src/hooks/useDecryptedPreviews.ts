@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { type CachedSecretNote } from '@/hooks/useSecretMutations';
+import type { CachedSecretNote } from '@/lib/tiers';
 import { decryptSecretBody } from '@/lib/crypto';
 
 type Preview = { content: string; iv: string };

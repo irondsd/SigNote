@@ -1,9 +1,8 @@
 import type { NoteColor, NotePattern } from '@/config/noteStyles';
 import { trpcClient } from '@/lib/trpcClient';
+import type { Tier } from '@/lib/tiers';
 
-export type TierName = 'notes' | 'secrets' | 'seals';
-
-/** The metadata fields the old polymorphic PATCH dispatched on. */
+/** The metadata a note update may carry, whatever its tier. */
 export type CommonUpdate = {
   archived?: boolean;
   /** Sent with `archived`: a date snoozes the note, `null` ends its snooze. */
@@ -19,48 +18,53 @@ export type CommonUpdate = {
 };
 
 /**
- * Maps a polymorphic update payload onto the discrete tRPC procedures, in the
- * same precedence the server's old `handleCommonPatch` used. Returns the call
- * promise if a metadata field was present, or `null` so the caller falls
- * through to the tier-specific content `update` (title/body).
+ * The cache holds colors and patterns as loose strings. The pickers only ever
+ * yield valid ones and the server re-validates, so narrowing here is safe.
  */
-export function dispatchCommonUpdate(tier: TierName, id: string, data: CommonUpdate): Promise<unknown> | null {
-  const t = trpcClient[tier];
+export const asStyles = ({ color, pattern }: { color?: string | null; pattern?: string | null }) => ({
+  color: color as NoteColor | null | undefined,
+  pattern: pattern as NotePattern | null | undefined,
+});
+
+/**
+ * Maps an update onto the discrete tRPC procedures. The first field present
+ * wins, in the order below; the UI only ever changes one thing at a time.
+ * Returns the call's promise, or `null` when no metadata field was present, so
+ * the caller falls through to the tier's own content `update` (title/body).
+ */
+export function dispatchCommonUpdate(tier: Tier, id: string, data: CommonUpdate): Promise<unknown> | null {
+  const procedures = trpcClient[tier];
 
   if (typeof data.deleted === 'boolean') {
-    return data.deleted ? t.delete.mutate({ id }) : t.restore.mutate({ id });
+    return data.deleted ? procedures.delete.mutate({ id }) : procedures.restore.mutate({ id });
   }
   // Before `archived`: a snooze change carries `archived` too (for the optimistic
   // cache), and `setSnooze` is the procedure that owns both fields.
   if ('snoozedUntil' in data) {
-    return t.setSnooze.mutate({ id, until: data.snoozedUntil ?? null });
+    return procedures.setSnooze.mutate({ id, until: data.snoozedUntil ?? null });
   }
   if (typeof data.archived === 'boolean') {
-    return t.setArchived.mutate({ id, archived: data.archived });
+    return procedures.setArchived.mutate({ id, archived: data.archived });
   }
   if ('color' in data) {
-    // Client cache holds the loose `string` color; the picker only ever yields
-    // valid NoteColors, so the boundary cast is safe (server re-validates).
-    return t.setColor.mutate({ id, color: (data.color ?? null) as NoteColor | null });
+    return procedures.setColor.mutate({ id, color: asStyles(data).color ?? null });
   }
   if ('pattern' in data) {
-    return t.setPattern.mutate({ id, pattern: (data.pattern ?? null) as NotePattern | null });
+    return procedures.setPattern.mutate({ id, pattern: asStyles(data).pattern ?? null });
   }
   if ('tags' in data) {
-    return t.setTags.mutate({ id, tags: data.tags ?? [] });
+    return procedures.setTags.mutate({ id, tags: data.tags ?? [] });
   }
   if (typeof data.position === 'number') {
-    return t.setPosition.mutate({ id, position: data.position });
+    return procedures.setPosition.mutate({ id, position: data.position });
   }
-
-  const wantsPin = 'pinned' in data;
-  const wantsExpiry = 'expiresAt' in data || 'burnAfterReading' in data;
-  if (wantsPin || wantsExpiry) {
-    const meta: { pinned?: boolean; expiresAt?: string | null; burnAfterReading?: boolean } = {};
-    if (wantsPin) meta.pinned = data.pinned;
-    if ('expiresAt' in data) meta.expiresAt = data.expiresAt ?? null;
-    if ('burnAfterReading' in data) meta.burnAfterReading = data.burnAfterReading;
-    return t.setMeta.mutate({ id, ...meta });
+  if ('pinned' in data || 'expiresAt' in data || 'burnAfterReading' in data) {
+    return procedures.setMeta.mutate({
+      id,
+      ...('pinned' in data && { pinned: data.pinned }),
+      ...('expiresAt' in data && { expiresAt: data.expiresAt ?? null }),
+      ...('burnAfterReading' in data && { burnAfterReading: data.burnAfterReading }),
+    });
   }
 
   return null;

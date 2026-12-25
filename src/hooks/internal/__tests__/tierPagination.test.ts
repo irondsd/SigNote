@@ -8,14 +8,12 @@ jest.mock('@/lib/trpcClient', () => ({
 
 import { trpcClient } from '@/lib/trpcClient';
 import {
-  viewLabel,
   tierQueryOptions,
   getNextPageParam,
   fetchTierPage,
-  buildTierPrefetchOptions,
+  tierPrefetchOptions,
   INITIAL_PAGE_SIZE,
   PAGE_SIZE,
-  type TierConfig,
 } from '@/hooks/internal/tierPagination';
 
 type ListInput = {
@@ -41,20 +39,6 @@ function lastInput(query: jest.Mock): ListInput {
 beforeEach(() => {
   notesQuery.mockReset();
   secretsQuery.mockReset();
-});
-
-describe('viewLabel', () => {
-  it('returns "all" when archived is undefined', () => {
-    expect(viewLabel(undefined)).toBe('all');
-  });
-
-  it('returns "archived" when archived is true', () => {
-    expect(viewLabel(true)).toBe('archived');
-  });
-
-  it('returns "active" when archived is false', () => {
-    expect(viewLabel(false)).toBe('active');
-  });
 });
 
 describe('getNextPageParam', () => {
@@ -141,7 +125,7 @@ describe('fetchTierPage', () => {
   it('returns the response body unchanged', async () => {
     const body = [{ id: '1' }, { id: '2' }];
     setResponse(notesQuery, body);
-    const result = await fetchTierPage<{ id: string }>('notes', { pageParam: 0 });
+    const result = await fetchTierPage('notes', { pageParam: 0 });
     expect(result).toEqual(body);
   });
 
@@ -154,31 +138,28 @@ describe('fetchTierPage', () => {
 });
 
 it('shares cache keys across equivalent filters and distinguishes tag modes', () => {
-  const config = { key: 'notes' } as const;
   const key = (tags: string[], tagMode?: 'and' | 'or') =>
-    tierQueryOptions(config, 'user', { archived: false, search: ' find ', tags, tagMode }).queryKey;
+    tierQueryOptions('notes', 'user', { archived: false, search: ' find ', tags, tagMode }).queryKey;
   expect(key([])).toEqual(['notes', 'user', 'active', 'find']);
   expect(key(['b', 'a'])).toEqual(key(['a', 'b'], 'or'));
   expect(key(['a', 'b'], 'and')).not.toEqual(key(['a', 'b']));
 });
 
-describe('buildTierPrefetchOptions', () => {
-  const config: TierConfig = { key: 'notes' };
-
-  it('returns queryKey [config.key, userId, "active", ""]', () => {
-    const opts = buildTierPrefetchOptions(config, 'user-1');
+describe('tierPrefetchOptions', () => {
+  it('returns queryKey [tier, userId, "active", ""]', () => {
+    const opts = tierPrefetchOptions('notes', 'user-1');
     expect(opts.queryKey).toEqual(['notes', 'user-1', 'active', '']);
   });
 
   it('returns initialPageParam=0 and pages=1', () => {
-    const opts = buildTierPrefetchOptions(config, 'user-1');
+    const opts = tierPrefetchOptions('notes', 'user-1');
     expect(opts.initialPageParam).toBe(0);
     expect(opts.pages).toBe(1);
   });
 
   it('queryFn invokes fetchTierPage with archived=false, search="", and the passed pageParam', async () => {
     setResponse(notesQuery, []);
-    const opts = buildTierPrefetchOptions(config, 'user-1');
+    const opts = tierPrefetchOptions('notes', 'user-1');
     await opts.queryFn({ pageParam: 0 });
     const input = lastInput(notesQuery);
     expect(input.archived).toBe(false);
@@ -188,7 +169,7 @@ describe('buildTierPrefetchOptions', () => {
   });
 
   it('exposes getNextPageParam', () => {
-    const opts = buildTierPrefetchOptions(config, 'user-1');
+    const opts = tierPrefetchOptions('notes', 'user-1');
     expect(opts.getNextPageParam).toBe(getNextPageParam);
   });
 });

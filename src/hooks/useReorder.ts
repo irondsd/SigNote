@@ -1,12 +1,11 @@
 'use client';
 
-import { useQueryClient, useMutation, InfiniteData } from '@tanstack/react-query';
+import { useQueryClient, useMutation, type InfiniteData } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { queueTierWrite } from '@/lib/tierWriteQueue';
 import { repaginate, rollbackItem } from '@/lib/queryCache';
 import { trpcClient } from '@/lib/trpcClient';
-
-type Resource = 'notes' | 'secrets' | 'seals';
+import type { Tier } from '@/lib/tiers';
 
 type ReorderInput = {
   id: string;
@@ -17,18 +16,17 @@ type ReorderInput = {
 
 type WithId = { _id: string; archived: boolean };
 
-export function useReorder<T extends WithId>(resource: Resource) {
+export function useReorder<T extends WithId>(tier: Tier) {
   const qc = useQueryClient();
-  const queryKey = resource;
 
   return useMutation({
     networkMode: 'always',
-    mutationKey: [resource],
+    mutationKey: [tier],
     mutationFn: async ({ id, position }: ReorderInput) =>
-      queueTierWrite(resource, id, () => trpcClient[resource].setPosition.mutate({ id, position })),
+      queueTierWrite<unknown>(tier, id, () => trpcClient[tier].setPosition.mutate({ id, position })),
     onMutate: async ({ id, position, newIndex }) => {
-      await qc.cancelQueries({ queryKey: [queryKey] });
-      const snapshots = qc.getQueriesData<InfiniteData<T[]>>({ queryKey: [queryKey] });
+      await qc.cancelQueries({ queryKey: [tier] });
+      const snapshots = qc.getQueriesData<InfiniteData<T[]>>({ queryKey: [tier] });
 
       snapshots.forEach(([key, data]) => {
         if (!data) return;
@@ -45,12 +43,12 @@ export function useReorder<T extends WithId>(resource: Resource) {
 
       return { snapshots, reordered: true };
     },
-    onError: (_err, _vars, context) => {
-      if (context) rollbackItem(qc, context.snapshots, _vars.id, undefined, true);
-      toast.error(`Failed to reorder ${resource}`);
+    onError: (_err, { id }, context) => {
+      if (context) rollbackItem(qc, context.snapshots, id, undefined, true);
+      toast.error(`Failed to reorder ${tier}`);
     },
     onSettled: () => {
-      if (qc.isMutating({ mutationKey: [resource] }) <= 1) return qc.invalidateQueries({ queryKey: [queryKey] });
+      if (qc.isMutating({ mutationKey: [tier] }) <= 1) return qc.invalidateQueries({ queryKey: [tier] });
     },
   });
 }

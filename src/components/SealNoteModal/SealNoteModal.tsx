@@ -1,16 +1,11 @@
 'use client';
 
+import type { CachedSealNote } from '@/lib/tiers';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { LockOpen, Lock } from 'lucide-react';
 import { toast } from 'sonner';
-import {
-  useCreateSeal,
-  useDeleteSeal,
-  useUndeleteSeal,
-  useUpdateSeal,
-  type CachedSealNote,
-} from '@/hooks/useSealMutations';
+import { useCreateSeal, useDeleteSeal, useUndeleteSeal, useUpdateSeal } from '@/hooks/useSealMutations';
 import { useVersions, type EncryptedVersion } from '@/hooks/useVersions';
 import { useDecryptedVersions } from '@/hooks/useDecryptedVersions';
 import { CURRENT_VERSION_ID, type DisplayVersion } from '@/components/VersionHistoryModal/VersionHistoryModal';

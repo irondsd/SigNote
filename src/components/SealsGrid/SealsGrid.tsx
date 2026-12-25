@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { type CachedSealNote } from '@/hooks/useSealMutations';
+import type { CachedSealNote } from '@/lib/tiers';
 import { SortableEncryptedCard } from '@/components/EncryptedNoteCard/SortableEncryptedCard';
 import { EncryptedNoteCard } from '@/components/EncryptedNoteCard/EncryptedNoteCard';
 import { SealNoteModal } from '@/components/SealNoteModal/SealNoteModal';

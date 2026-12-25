@@ -1,6 +1,6 @@
 'use client';
 
-import type { CachedNote } from '@/hooks/useNoteMutations';
+import type { CachedNote } from '@/lib/tiers';
 import { NoteCard } from './NoteCard';
 import { SortableWrapper } from '@/components/SortableWrapper/SortableWrapper';
 

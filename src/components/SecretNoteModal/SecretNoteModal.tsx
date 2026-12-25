@@ -1,15 +1,10 @@
 'use client';
 
+import type { CachedSecretNote } from '@/lib/tiers';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { toast } from 'sonner';
-import {
-  useCreateSecret,
-  useDeleteSecret,
-  useUndeleteSecret,
-  useUpdateSecret,
-  type CachedSecretNote,
-} from '@/hooks/useSecretMutations';
+import { useCreateSecret, useDeleteSecret, useUndeleteSecret, useUpdateSecret } from '@/hooks/useSecretMutations';
 import { useVersions, type EncryptedVersion } from '@/hooks/useVersions';
 import { useDecryptedVersions } from '@/hooks/useDecryptedVersions';
 import { CURRENT_VERSION_ID, type DisplayVersion } from '@/components/VersionHistoryModal/VersionHistoryModal';

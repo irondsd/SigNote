@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import type { CachedNote } from '@/hooks/useNoteMutations';
+import type { CachedNote } from '@/lib/tiers';
 import { NoteCard } from '@/components/NoteCard/NoteCard';
 import { NoteModal } from '@/components/NoteModal/NoteModal';
 import { StripShell } from './StripShell';

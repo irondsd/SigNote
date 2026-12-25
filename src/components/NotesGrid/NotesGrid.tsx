@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import type { CachedNote } from '@/hooks/useNoteMutations';
+import type { CachedNote } from '@/lib/tiers';
 import { NoteCard } from '@/components/NoteCard/NoteCard';
 import { SortableNoteCard } from '@/components/NoteCard/SortableNoteCard';
 import { NoteModal } from '@/components/NoteModal/LazyNoteModals';

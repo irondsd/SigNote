@@ -1,6 +1,6 @@
 'use client';
 
-import { useSecrets } from '@/hooks/useSecrets';
+import { useSecrets } from '@/hooks/useNotes';
 import { SecretsGrid } from '@/components/SecretsGrid/SecretsGrid';
 import { VaultArchivePage } from '@/components/VaultPage/VaultArchivePage';
 

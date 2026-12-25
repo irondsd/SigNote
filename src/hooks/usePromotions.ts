@@ -14,13 +14,8 @@ import {
   importSealKey,
   wrapSealKey,
 } from '@/lib/crypto';
-import {
-  encryptAttachmentsForSeal,
-  encryptPromotionAttachments,
-  type FileReplacement,
-  type PromotionAttachment,
-} from '@/lib/promotionFiles';
-import { filterOut, type Snapshot, type WithId } from '@/lib/queryCache';
+import { encryptAttachmentsForSeal, encryptPromotionAttachments, type FileReplacement } from '@/lib/promotionFiles';
+import { filterOut, snapshotLists, type WithId } from '@/lib/queryCache';
 import { queueTierWrite } from '@/lib/tierWriteQueue';
 import { trpcClient } from '@/lib/trpcClient';
 import { versionsKey } from '@/hooks/useVersions';
@@ -28,18 +23,6 @@ import type { EncryptedPayload } from '@/types/crypto';
 
 type Progress = (message: string) => void;
 type PromotionInput = { id: string; mek: CryptoKey; onProgress?: Progress };
-
-type NotePreparation = {
-  note: { _id: string; content: string; updatedAt: string | Date };
-  versions: { _id: string; content: string }[];
-  attachments: PromotionAttachment[];
-};
-
-type SecretPreparation = {
-  secret: { _id: string; encryptedBody: EncryptedPayload | null; updatedAt: string | Date };
-  versions: { _id: string; encryptedBody: EncryptedPayload | null }[];
-  attachments: PromotionAttachment[];
-};
 
 /** A new Seal note key, wrapped under the MEK straight away. */
 async function mintSealKey(mek: CryptoKey, id: string): Promise<EncryptedPayload> {
@@ -72,10 +55,9 @@ function usePromotionCache(source: 'notes' | 'secrets', destination: 'secrets' |
   const { data: session } = useSession();
   const userId = session?.user.id;
   return {
-    cancelSourceVersions: (id: string) =>
-      qc.cancelQueries({ queryKey: versionsKey(source, id, userId), exact: true }),
+    cancelSourceVersions: (id: string) => qc.cancelQueries({ queryKey: versionsKey(source, id, userId), exact: true }),
     reconcile: async (id: string) => {
-      const sourceSnapshots = qc.getQueriesData({ queryKey: [source] }) as Snapshot<WithId>[];
+      const sourceSnapshots = snapshotLists<WithId>(qc, source);
       filterOut(qc, sourceSnapshots, id);
       qc.removeQueries({ queryKey: versionsKey(source, id, userId) });
       await Promise.all([
@@ -101,7 +83,7 @@ export function usePromoteNoteToSecret() {
     mutationFn: ({ id, mek, onProgress }: PromotionInput) =>
       queueTierWrite('notes', id, async () => {
         onProgress?.('Preparing note…');
-        const prepared = (await trpcClient.promotions.prepareNote.query({ id })) as unknown as NotePreparation;
+        const prepared = await trpcClient.promotions.prepareNote.query({ id });
         const allContent = [prepared.note.content, ...prepared.versions.map((version) => version.content)];
         const secured = await encryptPromotionAttachments(prepared.attachments, allContent, mek, onProgress);
         const uploadedIds = secured.replacements.map((replacement) => replacement.encryptedId);
@@ -155,7 +137,7 @@ export function usePromoteSecretToSeal() {
     mutationFn: ({ id, mek, onProgress }: PromotionInput) =>
       queueTierWrite('secrets', id, async () => {
         onProgress?.('Preparing secret…');
-        const prepared = (await trpcClient.promotions.prepareSecret.query({ id })) as unknown as SecretPreparation;
+        const prepared = await trpcClient.promotions.prepareSecret.query({ id });
         const ciphertext = [
           prepared.secret.encryptedBody,
           ...prepared.versions.map((version) => version.encryptedBody),

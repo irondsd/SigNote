@@ -3,9 +3,7 @@
 import { useEffect, useMemo } from 'react';
 import { Tag as TagIcon, CornerDownLeft } from 'lucide-react';
 import { useSession } from 'next-auth/react';
-import { useNotes } from '@/hooks/useNotes';
-import { useSecrets } from '@/hooks/useSecrets';
-import { useSeals } from '@/hooks/useSeals';
+import { useNotes, useSeals, useSecrets } from '@/hooks/useNotes';
 import { useTags } from '@/hooks/useTags';
 import { useEncryption } from '@/contexts/EncryptionContext';
 import { EmptyResults } from '@/components/EmptyResults/EmptyResults';
