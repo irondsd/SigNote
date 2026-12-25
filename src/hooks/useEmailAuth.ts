@@ -3,20 +3,14 @@ import { useSession } from 'next-auth/react';
 import { refetchAfterWrite } from '@/lib/refetchAfterWrite';
 import { trpcClient } from '@/lib/trpcClient';
 
-export type EmailMethod = {
-  email: string | null;
-  verifiedAt: string | null;
-  /** False while an identity owns the address — the row renders read-only. */
-  removable: boolean;
-};
-
+/** The account's address, if any. `removable` is false while an identity owns it: the row renders read-only. */
 export const useEmailMethod = () => {
   const { data: session } = useSession();
   const userId = session?.user?.id;
 
   return useQuery({
     queryKey: ['email-method', userId],
-    queryFn: async () => (await trpcClient.emailAuth.status.query()) as unknown as EmailMethod,
+    queryFn: () => trpcClient.emailAuth.status.query(),
     enabled: userId !== undefined,
   });
 };

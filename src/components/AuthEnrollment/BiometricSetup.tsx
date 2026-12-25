@@ -17,6 +17,7 @@ import {
   type CreatedPasskey,
   type PrfResult,
 } from '@/lib/otpBiometric';
+import { creationOptions } from '@/lib/passkeyClient';
 import { refetchAfterWrite } from '@/lib/refetchAfterWrite';
 import { trpcClient } from '@/lib/trpcClient';
 import s from './AuthEnrollment.module.scss';
@@ -60,8 +61,7 @@ export function BiometricSetup({ userId, keyBits, onComplete, onCancel }: Biomet
     creationOptionsRef.current = null;
     setPreparing(true);
     try {
-      creationOptionsRef.current =
-        (await trpcClient.passkeys.registrationOptions.mutate()) as unknown as PublicKeyCredentialCreationOptionsJSON;
+      creationOptionsRef.current = creationOptions(await trpcClient.passkeys.registrationOptions.mutate());
     } finally {
       setPreparing(false);
     }

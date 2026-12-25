@@ -4,12 +4,10 @@ import { toast } from 'sonner';
 
 import { fetchEncryptionMaterial } from '@/lib/encryptionMaterial';
 import { clearStoredMaterial } from '@/lib/encryptionMaterialStore';
+import type { RouterOutputs } from '@/lib/routerOutputs';
 import { trpcClient } from '@/lib/trpcClient';
 
-export type SecurityPreferences = {
-  cacheServerShare: boolean;
-  blurAuthCodes: boolean;
-};
+export type SecurityPreferences = RouterOutputs['security']['get'];
 
 export type SecurityPatch = Partial<SecurityPreferences>;
 
@@ -21,7 +19,7 @@ export const useSecurityPreferences = () => {
 
   return useQuery({
     queryKey: securityPreferencesKey(userId),
-    queryFn: async () => (await trpcClient.security.get.query()) as unknown as SecurityPreferences,
+    queryFn: () => trpcClient.security.get.query(),
     enabled: userId !== undefined,
   });
 };

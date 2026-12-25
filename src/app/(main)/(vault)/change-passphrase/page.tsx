@@ -69,7 +69,7 @@ export default function ChangePassphrasePage() {
     try {
       let material: StoredMaterial;
       try {
-        material = (await trpcClient.encryption.material.query()) as unknown as StoredMaterial;
+        material = await trpcClient.encryption.material.query();
       } catch (e) {
         if (e instanceof TRPCClientError && e.data?.code === 'NOT_FOUND') {
           router.replace('/secrets');

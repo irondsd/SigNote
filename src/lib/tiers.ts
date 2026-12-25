@@ -1,5 +1,4 @@
-import type { inferRouterOutputs } from '@trpc/server';
-import type { AppRouter } from '@/server/routers/_app';
+import type { RouterOutputs } from './routerOutputs';
 
 /**
  * The three note tiers. The name doubles as the tRPC router key, the route
@@ -13,7 +12,7 @@ export const isTier = (value: unknown): value is Tier => (TIERS as readonly unkn
 /** What one item of the tier is called in analytics events and toasts. */
 export const TIER_ITEM = { notes: 'note', secrets: 'secret', seals: 'seal' } as const satisfies Record<Tier, string>;
 
-type ServerNote<T extends Tier> = inferRouterOutputs<AppRouter>[T]['create'];
+type ServerNote<T extends Tier> = RouterOutputs[T]['create'];
 
 /**
  * A tier's row as the query cache holds it. `userId` and `generation` belong to

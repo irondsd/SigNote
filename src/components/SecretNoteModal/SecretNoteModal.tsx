@@ -17,7 +17,7 @@ import { usePromoteSecretToSeal } from '@/hooks/usePromotions';
 import { useProtectedAction } from '@/hooks/useProtectedAction';
 import { useCreateSecret, useDeleteSecret, useUndeleteSecret, useUpdateSecret } from '@/hooks/useSecretMutations';
 import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
-import { useVersions, type EncryptedVersion, type PlainVersion } from '@/hooks/useVersions';
+import { useVersions, type PlainVersion } from '@/hooks/useVersions';
 import { decryptSecretBody, encryptSecretBody } from '@/lib/crypto';
 import { deleteNoteWithUndo } from '@/lib/deleteNoteWithUndo';
 import { extractFileIds } from '@/lib/fileIds';
@@ -63,7 +63,7 @@ export function SecretNoteModal({ note, decryptedContent, onClose }: SecretNoteM
   const { confirmClose, discardDialog } = useUnsavedChanges({ isDirty, onDiscard: recovery.discard, onClose });
   useCloseOnLock({ editing, onClose, closeHistory: meta.closeHistory });
 
-  const versionsQuery = useVersions<EncryptedVersion>('secrets', noteId, {
+  const versionsQuery = useVersions('secrets', noteId, {
     enabled: (meta.menuOpened || meta.historyOpen) && !promotionOpen,
   });
   const decryptVersionBody = useCallback(

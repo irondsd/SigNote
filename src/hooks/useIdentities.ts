@@ -3,20 +3,13 @@ import { useSession } from 'next-auth/react';
 import { refetchAfterWrite } from '@/lib/refetchAfterWrite';
 import { trpcClient } from '@/lib/trpcClient';
 
-export type Identity = {
-  provider: 'siwe' | 'google';
-  providerSubject: string;
-  email?: string;
-  lastLoginAt: string;
-};
-
 export const useIdentities = () => {
   const { data: session } = useSession();
   const userId = session?.user?.id;
 
   return useQuery({
     queryKey: ['identities', userId],
-    queryFn: async () => (await trpcClient.identities.list.query()) as unknown as Identity[],
+    queryFn: () => trpcClient.identities.list.query(),
     enabled: !!userId,
   });
 };

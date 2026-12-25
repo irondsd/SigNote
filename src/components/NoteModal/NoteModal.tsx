@@ -46,7 +46,7 @@ export function NoteModal({ note, onClose, cardRect }: NoteModalProps) {
   const recovery = useDraftRecovery('note', { title, content, sourceId: noteId, color, pattern, tags }, isDirty);
   const { confirmClose, discardDialog } = useUnsavedChanges({ isDirty, onDiscard: recovery.discard, onClose });
 
-  const versionsQuery = useVersions<PlainVersion>('notes', noteId, {
+  const versionsQuery = useVersions('notes', noteId, {
     enabled: (meta.menuOpened || meta.historyOpen) && !promotionOpen,
   });
 

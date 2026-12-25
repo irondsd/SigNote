@@ -19,7 +19,7 @@ import { useProtectedAction } from '@/hooks/useProtectedAction';
 import { useSealKeys } from '@/hooks/useSealKeys';
 import { useCreateSeal, useDeleteSeal, useUndeleteSeal, useUpdateSeal } from '@/hooks/useSealMutations';
 import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
-import { useVersions, type EncryptedVersion, type PlainVersion } from '@/hooks/useVersions';
+import { useVersions, type PlainVersion } from '@/hooks/useVersions';
 import { decryptSealBody, encryptSealBody, encryptSealForSave } from '@/lib/crypto';
 import { deleteNoteWithUndo } from '@/lib/deleteNoteWithUndo';
 import { extractFileIds, stripSealKeyedAttachments } from '@/lib/fileIds';
@@ -68,7 +68,7 @@ export function SealNoteModal({ note, onClose }: SealNoteModalProps) {
   const { confirmClose, discardDialog } = useUnsavedChanges({ isDirty, onDiscard: recovery.discard, onClose });
   useCloseOnLock({ editing, onClose, closeHistory: meta.closeHistory });
 
-  const versionsQuery = useVersions<EncryptedVersion>('seals', noteId, {
+  const versionsQuery = useVersions('seals', noteId, {
     enabled: meta.menuOpened || meta.historyOpen,
   });
   const decryptVersionBody = useCallback(

@@ -32,8 +32,7 @@
  * remaining versions on the same NEK as the ones already staged.
  */
 
-import type { inferRouterOutputs } from '@trpc/server';
-import type { AppRouter } from '@/server/routers/_app';
+import type { RouterOutputs } from '@/lib/routerOutputs';
 import type { RotationCipherValue, RotationKind } from '@/db/schema';
 import type { EncryptedPayload } from '@/types/crypto';
 import { getSealKeyString } from '@/config/constants';
@@ -50,9 +49,8 @@ import {
 import { rotationDigest } from './digest';
 import { asRotationError, RotationTransportError, withRotationRetry, type RetryOptions } from './client';
 
-type Outputs = inferRouterOutputs<AppRouter>;
-export type RotationItem = Outputs['rotation']['inventory']['items'][number];
-export type RotationStatus = NonNullable<Outputs['rotation']['status']['operation']>;
+export type RotationItem = RouterOutputs['rotation']['inventory']['items'][number];
+export type RotationStatus = NonNullable<RouterOutputs['rotation']['status']['operation']>;
 
 /** Just the procedures the engine calls, so tests can drive it without HTTP. */
 export type RotationApi = {

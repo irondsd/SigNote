@@ -23,10 +23,7 @@ export class EncryptionMaterialUnavailableError extends Error {
  */
 export async function fetchEncryptionMaterial(policy: MaterialCachePolicy): Promise<StoredMaterial> {
   try {
-    return await resolveMaterial(
-      async () => (await trpcClient.encryption.material.query()) as unknown as StoredMaterial,
-      policy,
-    );
+    return await resolveMaterial(() => trpcClient.encryption.material.query(), policy);
   } catch (error) {
     throw new EncryptionMaterialUnavailableError(error);
   }

@@ -5,21 +5,9 @@ import { trpc } from '@/lib/trpc';
 import { trpcClient } from '@/lib/trpcClient';
 import { toast } from 'sonner';
 
-export type TierCounts = { active: number; archived: number };
+import type { RouterOutputs } from '@/lib/routerOutputs';
 
-export type ProfileData = {
-  displayName: string;
-  createdAt: string;
-  email: string | null;
-  counts: {
-    notes: TierCounts;
-    secrets: TierCounts;
-    seals: TierCounts;
-    auth: TierCounts;
-  };
-  hasEncryptionProfile: boolean;
-  encryptionProfileCreatedAt: string | null;
-};
+export type TierCounts = RouterOutputs['profile']['get']['counts']['notes'];
 
 // Share the tags transport so the first notes batch never waits for the
 // sidebar. The profile key prefix keeps renames in sync with both views.
@@ -41,7 +29,7 @@ export const useProfile = () => {
 
   return useQuery({
     queryKey: ['profile', userId],
-    queryFn: async () => (await trpcClient.profile.get.query()) as unknown as ProfileData,
+    queryFn: () => trpcClient.profile.get.query(),
     enabled: userId !== undefined,
   });
 };

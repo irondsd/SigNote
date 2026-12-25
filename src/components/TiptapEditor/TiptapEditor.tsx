@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useMemo } from 'react';
 import { useEditor, EditorContent, ReactNodeViewRenderer } from '@tiptap/react';
-import type { Editor, Extension } from '@tiptap/core';
+import type { Editor, Extensions } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import CodeBlock from '@tiptap/extension-code-block';
 import Link from '@tiptap/extension-link';
@@ -67,20 +67,15 @@ export function TiptapEditor({
   encryptionRef.current = { ctx: fileEncryptionCtx, required: requiresEncryption, sealId };
 
   const extensions = useMemo(() => {
-    const base: Extension[] = [
-      StarterKit.configure({ codeBlock: false, link: false }) as unknown as Extension,
-      CustomCodeBlock as unknown as Extension,
-      Link.configure({ openOnClick: true, autolink: true }) as unknown as Extension,
-      TaskList as unknown as Extension,
-      TaskItem.configure({ nested: false }) as unknown as Extension,
+    const base: Extensions = [
+      StarterKit.configure({ codeBlock: false, link: false }),
+      CustomCodeBlock,
+      Link.configure({ openOnClick: true, autolink: true }),
+      TaskList,
+      TaskItem.configure({ nested: false }),
     ];
     if (allowFileUpload) {
-      base.push(
-        FileAttachmentNode as unknown as Extension,
-        ImageAttachmentNode as unknown as Extension,
-        FileDropHandler.configure({ encryptionRef }) as unknown as Extension,
-        DropZoneNode as unknown as Extension,
-      );
+      base.push(FileAttachmentNode, ImageAttachmentNode, FileDropHandler.configure({ encryptionRef }), DropZoneNode);
     }
     return base;
   }, [allowFileUpload, encryptionRef]);

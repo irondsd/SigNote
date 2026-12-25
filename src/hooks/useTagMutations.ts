@@ -5,6 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import posthog from '@/lib/analytics';
 import { createTempId } from '@/lib/tempId';
+import type { RouterOutputs } from '@/lib/routerOutputs';
 import { TIERS } from '@/lib/tiers';
 import { trpc } from '@/lib/trpc';
 import { autoTagColor } from '@/config/noteStyles';
@@ -32,22 +33,15 @@ export function useTagCountBump() {
   );
 }
 
-// tRPC runs without a data transformer, so the inferred cache type carries
-// `Date` fields that are actually ISO strings once they cross the wire.
-// ClientTag is the runtime truth; narrow to it once here so the cache updaters
-// read naturally, and cast back at the setData boundary.
-type CachedTags = { tags: ClientTag[]; counts: Record<string, number> } | undefined;
-const asCached = (old: unknown): CachedTags => old as CachedTags;
+type TagsCache = RouterOutputs['tags']['list'];
 
 export function useTagMutations() {
   const utils = trpc.useUtils();
   const qc = useQueryClient();
 
+  // An optimistic tag lacks only the bookkeeping fields, which nothing on the client reads.
   const patchTagsCache = (updater: (tags: ClientTag[]) => ClientTag[]) =>
-    utils.tags.list.setData(undefined, ((old: unknown) => {
-      const cached = asCached(old);
-      return cached ? { ...cached, tags: updater(cached.tags) } : old;
-    }) as never);
+    utils.tags.list.setData(undefined, (old) => old && { ...old, tags: updater(old.tags) as TagsCache['tags'] });
 
   const create = trpc.tags.create.useMutation({
     networkMode: 'always',
@@ -64,11 +58,8 @@ export function useTagMutations() {
       patchTagsCache((tags) => tags.filter((t) => t._id !== context?.tempId));
       posthog.capture('tag_created');
       // Insert immediately so chips/lookup reflect the new tag before refetch.
-      const created = tag as unknown as ClientTag;
       patchTagsCache((tags) =>
-        tags.some((t) => t._id === created._id)
-          ? tags
-          : [...tags, created].sort((a, b) => a.name.localeCompare(b.name)),
+        tags.some((t) => t._id === tag._id) ? tags : [...tags, tag].sort((a, b) => a.name.localeCompare(b.name)),
       );
     },
     onError: (_error, _vars, context) => {
@@ -82,12 +73,12 @@ export function useTagMutations() {
     networkMode: 'always',
     onMutate: async ({ id, ...patch }) => {
       await utils.tags.list.cancel();
-      const snapshot = asCached(utils.tags.list.getData());
+      const snapshot = utils.tags.list.getData();
       patchTagsCache((tags) => tags.map((t) => (t._id === id ? { ...t, ...patch } : t)));
       return { snapshot };
     },
     onError: (_err, _vars, context) => {
-      if (context?.snapshot) utils.tags.list.setData(undefined, context.snapshot as never);
+      if (context?.snapshot) utils.tags.list.setData(undefined, context.snapshot);
       toast.error('Failed to update tag');
     },
     onSettled: () => utils.tags.list.invalidate(),
@@ -97,19 +88,18 @@ export function useTagMutations() {
     networkMode: 'always',
     onMutate: async ({ id }) => {
       await utils.tags.list.cancel();
-      const snapshot = asCached(utils.tags.list.getData());
+      const snapshot = utils.tags.list.getData();
       patchTagsCache((tags) => tags.filter((t) => t._id !== id));
       return { snapshot };
     },
     onSuccess: () => posthog.capture('tag_deleted'),
     onError: (_err, _vars, context) => {
-      if (context?.snapshot) utils.tags.list.setData(undefined, context.snapshot as never);
+      if (context?.snapshot) utils.tags.list.setData(undefined, context.snapshot);
       toast.error('Failed to delete tag');
     },
     onSettled: () => {
       utils.tags.list.invalidate();
       // Cards/lists embed the deleted id; refresh so it's dropped server-side too.
-      // Tier lists are still REST-keyed during migration.
       for (const root of TIERS) qc.invalidateQueries({ queryKey: [root] });
     },
   });
