@@ -297,11 +297,16 @@ the PostgreSQL symlinks explicitly. Nothing downloads PostgreSQL during ordinary
 PostgreSQL version in `tests/setup/postgresRuntime.ts`.
 
 Each run starts a fresh temporary PostgreSQL cluster, pushes the Drizzle schema,
-and starts the app and mock services. All six local Playwright workers share that
-cluster, using separate test accounts. Teardown removes the cluster and stops the
+and starts the app and mock services. All Playwright workers share that cluster,
+using separate test accounts. Teardown removes the cluster and stops the
 processes, including on setup failure. No Docker, PostgreSQL service, or database
 URL is required; incoming database URLs are ignored. Keep the app's test settings
 in `.env.test` as usual.
+
+Two workers run at once by default, and one on CI. Set `E2E_WORKERS` to change
+that, either for one run (`E2E_WORKERS=6 bun run test:e2e`) or for good in
+`.env.local`. Each worker drives its own browser, so raise it only on a machine
+with the cores and memory to spare.
 
 Supported binary targets: macOS arm64/x64, Linux arm64/x64, and Windows x64.
 On Linux CI, `bun run test:e2e:prepare --with-deps` also installs Chromium's system

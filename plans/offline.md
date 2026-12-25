@@ -1,0 +1,418 @@
+# Offline use: the plan
+
+**Goal.** SigNote works the same with or without a connection. Whatever you do offline is saved on
+the device at once, and reaches the server and your other devices when the connection returns.
+
+**How to use this file.** Work through the phases in order. Each step is meant to be one pull
+request that can be released on its own. Tick a step when it is merged, and write down here anything
+that turned out differently. The code is right when the two disagree.
+
+| Phase                                                        | What you get                                                    | Size | Status |
+| ------------------------------------------------------------ | --------------------------------------------------------------- | ---- | ------ |
+| [0. Safe ground](#phase-0-safe-ground)                       | Offline reading that never wipes itself or misleads; test tools | M    | –      |
+| [1. Server protocol](#phase-1-server-protocol)               | Nothing visible: safe retries, conflict detection, change feed  | L    | –      |
+| [2. Notes offline](#phase-2-notes-offline)                   | Create, edit, organise and delete Notes offline                 | L    | –      |
+| [3. Secrets and Seals offline](#phase-3-secrets-and-seals)   | The same for the encrypted tiers                                | M    | –      |
+| [4. Everything on the device](#phase-4-everything-on-device) | Every note readable offline, search, archive, tag filters       | L    | –      |
+| [5. Tags offline](#phase-5-tags)                             | Create, rename, recolour and delete tags                        | S    | –      |
+| [6. Attachments offline](#phase-6-attachments)               | Open and add files                                              | L    | –      |
+| [7. The rest](#phase-7-the-rest)                             | Version history, Authenticator changes, moving a note up a tier | M    | –      |
+| [8. Desktop app and clean-up](#phase-8-desktop-and-clean-up) | Desktop starts offline; old code paths removed                  | S    | –      |
+
+**What stays online-only, on purpose:** signing in, linking accounts, passkeys, sessions, setting up
+encryption, changing the passphrase, changing keys, vault import and export, erasing data. Each of
+these is a decision the server has to take part in. Offline they should say so instead of failing.
+
+---
+
+## Where things stand
+
+Measured on 2026-12-25 against a production build with the service worker running, unless marked
+_(code)_, which means read from the source only.
+
+### Reading
+
+- The home page reloads offline and shows its notes, but only those already loaded: 30 of 45 in the
+  test. Notes further down, the archive, tag filters and searches exist only if they were opened.
+- **A page you have not opened before cannot be loaded offline.** `/archive` and `/secrets` fail with
+  the browser's own error page. So does `/?id=…`, a link to a note, even though `/` works, because the
+  cache compares the whole URL.
+- **The archive claims to be empty** when it simply was not downloaded. The page reads
+  `query.isLoading`, which is false for a query that is paused because there is no network.
+- **Local data is wiped when the session cannot be checked.** One HTTP 500 from `/api/auth/session`,
+  or being offline without a cached session, shows the signed-out page and deletes the offline notes
+  and the service worker's caches. `next-auth` returns `null` for any failure, and `SessionCleanup`
+  takes that for a sign-out. Harmless while the server has everything; **data loss once unsynced
+  changes live on the device.**
+- The offline copy is dropped on every release, because its `buster` contains the app version _(code)_.
+- After an offline reload `navigator.onLine` was `true` and the banner was missing. This may be
+  Playwright's emulation, but the flag is unreliable in real life too (captive portals, dead Wi-Fi).
+
+### Writing
+
+- Every write is tried at once, fails, and is rolled back (`networkMode: 'always'`). The text of a
+  create or edit is kept as a draft. Any other change, such as a colour, tag, pin or deletion, is lost.
+- **There is no conflict detection on notes.** The last request to arrive wins. That is tolerable while
+  devices are seconds apart, not when one of them has been offline for a week.
+- Only Seals accept an id made by the browser. Notes, Secrets, tags and files get theirs from the
+  server _(code)_.
+- Deleted notes are physically removed after about an hour (`cleanup.ts`), so a device that was away
+  cannot be told what was deleted _(code)_.
+
+### What we can build on
+
+- **The Authenticator has the pattern already**: browser-made ids, a `revision` checked on every write,
+  the current row returned with a conflict (`ConflictCause`), and 30-day tombstones.
+- **Every write already takes a per-account lock** (`withAccountLock`), so a per-account change counter
+  is safe: numbers become visible in the order they were given out.
+- `confirmedQueryState` already separates confirmed rows from pending edits.
+- Drafts already handle encryption, account ownership, and the freeze during a key change.
+- `fileLifecycle.random.test.ts` is the model for the most important test in this plan.
+- All app pages are prerendered and hold no user data, so they can be stored ahead of time.
+
+---
+
+## Design
+
+### In short
+
+```
+ UI ──reads──▶ confirmed rows + pending changes laid on top
+  │
+  └─writes──▶ outbox (IndexedDB) ──push──▶ existing tRPC procedures ──▶ Postgres
+                                                                          │
+              confirmed rows ◀──pull── sync.pull(cursor) ◀── change counter
+```
+
+1. **One way to write, online or offline.** Every change goes into the outbox first and is then sent
+   straight away if possible. There is no separate offline mode, so the existing E2E suite exercises
+   the same path that offline use depends on.
+2. **Confirmed data and pending changes stay apart.** What is on screen is
+   `applyPending(confirmed, pending)`, a pure function. A refetch can then never erase a change that
+   has not been sent, and undoing a refused change means dropping it from the list.
+3. **The server decides.** Devices send what the user did and what it was based on. They never merge
+   among themselves.
+
+### Why not an existing sync library
+
+Bodies are ciphertext to the server, so it cannot merge them, and CRDTs would need all their history
+encrypted and re-encrypted at each key change. We also have rules no library knows: version history,
+attachment reconciliation, the encryption generation. What remains is a queue and a change feed for a
+handful of record types. TanStack Query's own persisted mutations were considered too: they have no
+conflict handling, no coalescing, and store the entire cache as one string.
+
+### The outbox
+
+A new IndexedDB database, `signote-sync`, with real object stores. (`idb-keyval` allows one store per
+database; use the small `idb` package.) One entry:
+
+```ts
+type PendingOp = {
+  id: string; // UUIDv7; the server uses it to recognise a retry
+  userId: string;
+  tier: Tier;
+  noteId: string;
+  kind:
+    | 'create'
+    | 'content'
+    | 'delete'
+    | 'restore'
+    | 'archived'
+    | 'snooze'
+    | 'color'
+    | 'pattern'
+    | 'tags'
+    | 'position'
+    | 'meta';
+  payload: unknown; // ciphertext for Secret and Seal bodies, never plaintext
+  baseContentRev: number | null; // what a content change or deletion was based on
+  editedAt: string;
+  generation: number; // the encryption generation the payload belongs to
+  state: 'queued' | 'sending' | 'needs-user';
+  attempts: number;
+};
+```
+
+- **Order** is kept per note. A stuck note does not hold up the others.
+- **Coalescing**: a new edit replaces a queued one for the same note and keeps the older base. A note
+  created and deleted before it was ever sent disappears. An entry that has been sent, even without an
+  answer, is never altered or dropped, because the server may have applied it.
+- **Sending** happens in one tab at a time (Web Locks), on start, on reconnect, on focus, after each
+  change, and on a timer with backoff. Other tabs follow through a `BroadcastChannel`. No Background
+  Sync: Safari lacks it, and the service worker should not write on the user's behalf.
+- **The draft is cleared only once the outbox entry is on disk.** Drafts keep covering text that has
+  not been saved.
+
+What happens on failure:
+
+| Answer                                      | What we do                                                              |
+| ------------------------------------------- | ----------------------------------------------------------------------- |
+| No answer, 5xx, 429, `ROTATION_IN_PROGRESS` | Keep it, try again later                                                |
+| 401                                         | Stop. Keep everything until the same account signs in again             |
+| `GENERATION_MISMATCH`                       | Reconcile first; see [key changes](#phase-3-secrets-and-seals)          |
+| Refused for good (too long, not allowed, …) | `needs-user`: show it with its text and offer to retry, copy or discard |
+
+### Ids
+
+The browser makes every id (UUIDv7), as it does for Seals today. Replacing temporary ids later is not
+an option: a Secret's ciphertext contains the ids of its files, and a Seal's encryption is bound to
+the Seal's id. `temp-` ids go away.
+
+### Change numbers
+
+- `encryption_states.change_seq`: a counter per account, raised under the lock every write holds.
+- `rev` on each note and tag: the counter's value at its last change of any kind.
+- `content_rev` on each note: the same, for title and body only. This is what conflicts are judged by,
+  so recolouring a note on one device never conflicts with editing it on another.
+- `updatedAt` keeps its meaning: when the content was last saved.
+
+### Conflicts
+
+- **Metadata** (colour, pin, archive, tags, position, …): the last to arrive wins, field by field. The
+  procedures already change one thing at a time.
+- **Title and body**: if the note's `content_rev` is still the one the edit was based on, it is simply
+  saved. Otherwise both texts are kept: **the one edited later becomes the note, the other goes into
+  its version history**, outside the five-minute compression, and the user is told, with a link to
+  compare. `editedAt` is never allowed to be later than the server's clock.
+- **Edited here, deleted there** (either way round): the edit wins and the note comes back.
+- **Except self-destruct.** A note that expired or burned stays gone, edits included. That is a promise.
+
+This works the same for ciphertext, because nothing has to be read to apply it. Combining both texts
+into one is not planned; for Secrets and Seals only the browser could do it.
+
+### Retries
+
+A request can succeed and its answer get lost. The server therefore records each applied `op.id` in
+`sync_receipts`, in the same transaction, and answers a repeat with the recorded outcome. Without this
+a retried edit would look like a conflict with itself.
+
+### The change feed
+
+`sync.pull({ cursor })` returns every note and tag with `rev > cursor`, plus tombstones, page by page.
+
+- `sync_tombstones` holds `(user_id, kind, id, rev)` and nothing of the content, so deleted text is
+  still gone after an hour. Kept for 90 days.
+- `encryption_states.sync_floor`: a device whose cursor is below it starts over with a full download.
+  Raised when old tombstones are removed and by everything that rewrites an account wholesale: vault
+  import, erasing, merging accounts, changing keys. That spares each of those its own bookkeeping.
+
+### What is stored on the device
+
+Same rule as today: Notes and all titles in plaintext, Secret and Seal bodies only as ciphertext, no
+key unless the user chose "Unlock without a network". New is the amount: everything instead of the
+last pages seen (Phase 4). The device also has to keep the promises the server makes, and delete
+expired, burned and deleted notes itself.
+
+---
+
+## Phases
+
+### Phase 0: safe ground
+
+No unsynced data may live on the device before 0.2 is done.
+
+- [x] **0.0** `E2E_WORKERS` sets the number of Playwright workers (default 2, 1 on CI).
+- [ ] **0.1 Test tools.** `tests/utils/offline.ts`: start with a controlling service worker, go offline
+      and online, reload offline, lose a request, lose only the answer. `tests/specs/offline.spec.ts`
+      begins with what works today: reloading the home page offline, and a failed save leaving a draft.
+      Find out whether `navigator.onLine` after an offline reload is an artefact of the emulation.
+- [ ] **0.2 Not reaching the server is not signing out.** Purge only when the server has answered and
+      says there is no session, or the user signed out. The service worker answers a 5xx for
+      `/api/auth/session` from its cache, as it does for no answer at all.
+- [ ] **0.3 Every page opens offline.** Store all app pages when the service worker installs, and ignore
+      the query string when looking them up, so that `/?id=…` works. Check links inside the app too.
+- [ ] **0.4 Say "not downloaded", not "empty".** Paused queries without data get their own state, on
+      every list, on tags and in search.
+- [ ] **0.5 Keep the offline copy across releases.** Replace the app version in `buster` with a number
+      that is raised when the shape of the data changes.
+- [ ] **0.6 Know whether we are online.** One source of truth fed by real requests, with
+      `navigator.onLine` as a hint. Banner, session and Authenticator use it.
+
+**Tests.** Unit: `SessionCleanup` for signed out, 500, no answer, and signed out in another tab. E2E:
+each finding under [Reading](#reading) becomes a test that fails before its fix.
+`service-worker-cache.spec.ts` must still pass: a real sign-out removes everything.
+
+### Phase 1: server protocol
+
+Nothing changes for the user. Every new field is optional, and leaving it out means today's behaviour,
+because installed apps keep running old code for a while. Schema changes only add.
+
+- [ ] **1.1 Change numbers.** `change_seq`, `rev`, `content_rev`, raised in `makeTierRepo`, promotions,
+      tags and account merging. Tag deletion does not touch the notes: unknown tag ids are ignored.
+- [ ] **1.2 Browser-made ids** for Notes, Secrets and tags. Reusing an id is a conflict. `tags.id` is
+      unique across all accounts, so a clash there must not reveal that someone else has it. A tag whose
+      name exists returns the existing tag, with its id.
+- [ ] **1.3 Receipts.** Optional `op: { id, editedAt, baseContentRev }` on every tier mutation, handled
+      once in `_tier.ts`.
+- [ ] **1.4 Conflict rule** as above, for content and deletion. Tells the client which side won.
+- [ ] **1.5 Late arrivals.** `setSnooze` refuses a date in the past, which a queued snooze easily is by
+      the time it arrives: with an `op`, accept it as a snooze that has ended. A change to a note that
+      is gone answers "gone", not an error.
+- [ ] **1.6 Tombstones and `sync.pull`**, including `sync_floor`. Add `sync.` to
+      `ROTATION_SENSITIVE_PROCEDURES` in `sw.ts`, so that it is never answered from a cache.
+      New tables need `.enableRLS()`.
+
+**Tests.** Unit, on PGlite: each rule by itself; old clients behave as before; a repeat of every
+mutation changes nothing; `reconcileFiles` still runs wherever it has to (add the new operations to
+`fileLifecycle.random.test.ts`). Most important, **a test that runs every way to change a note and
+requires `rev` to have moved**. A write that forgets it would be invisible to other devices, and
+nothing else would notice. E2E: the existing suite, unchanged.
+
+**Release.** `bun run db:push:prod` first, then deploy.
+
+### Phase 2: Notes offline
+
+The first phase the user notices, and the one that answers the original request.
+
+- [ ] **2.1 The engine**, in `src/lib/sync/` without React: `outbox`, `coalesce`, `applyPending`,
+      `classifyFailure`, `push`. Not yet used by the UI.
+- [ ] **2.2 Notes through the outbox**: create and edit, then colour, pattern, tags, pin, archive,
+      snooze, self-destruct, order, delete and undo. `useNoteTier` lays pending changes over its rows.
+      `useTierMutations` loses its snapshot and rollback code for Notes.
+- [ ] **2.3 Show it.** A quiet mark on notes waiting to be sent; the banner counts them ("Offline – 3
+      changes waiting"); a list of the ones that need attention; the notice after a conflict.
+- [ ] **2.4 Protect it.** Signing out with unsent changes asks: send, discard, or stay. After an expired
+      session they wait for the same account. Switching accounts never sends one account's changes as
+      another. Ask for persistent storage (`requestPersistentStorage` exists), and report a full disk
+      instead of claiming that something was saved.
+- [ ] **2.5 Things now done offline** that were skipped so far: waking a returned note on opening
+      (`useNoteModalMeta`), and burn after reading, which hides the note at once.
+
+**Tests**
+
+- Unit: coalescing and `applyPending` as tables of cases; the outbox on `fake-indexeddb`, including two
+  tabs, a crash between any two steps, and an account switch.
+- **The convergence test**, `src/lib/sync/__tests__/convergence.random.test.ts`: two or three simulated
+  devices with the real engine, against the real routers on PGlite. Random actions, random loss of
+  requests and answers, restarts, clock differences. At the end all devices show the same, and **every
+  text anybody saved is in a note, in its history, or in the list needing attention**, unless the note
+  was deleted or self-destructed. A failing seed is printed and kept as a fixed case.
+- E2E in `offline.spec.ts`: create, close and reopen offline, reconnect, find it on the server; edit
+  the same note on two devices; delete here while editing there; an answer that gets lost does not
+  create a second note; sign out with unsent changes.
+- **These specs change on purpose:** `save-failure`, `optimistic` and `draft` expect a 500 to roll the
+  note back. It will stay, marked as waiting. Change them in the same pull request and say why.
+
+### Phase 3: Secrets and Seals
+
+- [ ] **3.1 Metadata and deletion.** No key needed, so the same as for Notes.
+- [ ] **3.2 Content.** Encrypt first, then queue. Needs an unlocked vault. After an offline reload that
+      is possible only with "Unlock without a network" on; otherwise explain it and point to the setting.
+      Remove the two-step creation of Seals: with an id from the browser, one write is enough.
+- [ ] **3.3 Key changes.** Queued ciphertext is useless once the key it was made with is replaced.
+  - The wizard on _this_ device sends everything first and does not start otherwise. The outbox joins
+    `scanDrafts` and the draft freeze.
+  - On _another_ device `reconcileToGeneration` must not delete the outbox. Notes and metadata hold no
+    ciphertext and are sent under the new generation. Queued Secret and Seal bodies are re-encrypted if
+    this device can still get the old key (vault open, or old passphrase and stored material).
+    Otherwise they are listed as unreadable, by title, until the user dismisses them.
+  - Never relabel old ciphertext with a new generation: that is what the generation check is there for.
+
+**Tests.** Unit: extend the convergence test with ciphertext and a key change in the middle; nothing in
+`signote-sync` contains the plaintext of a Secret or Seal. E2E: create and edit both offline, locked and
+unlocked; change keys on one device while another has unsent changes. All `rotation*` specs.
+
+### Phase 4: everything on device
+
+- [ ] **4.1 Local store.** `signote-sync` gets `notes`, `tags` and `meta` (cursor). Filled by
+      `sync.pull` when idle and kept current after start, focus, reconnect and sending. One record per
+      note, instead of one string for the entire cache.
+- [ ] **4.2 Lists from the local store**: active, archived, tags, in the order of `buildListQuery`,
+      including snoozed notes that are due. Behind a flag for one release, compared with the server's
+      answer in the tests.
+- [ ] **4.3 Search offline**: titles of all tiers and text of Notes, by the beginning of words, titles
+      first. Online search stays with Postgres. Results will differ slightly: Postgres also matches
+      word forms ("running" finds "run").
+- [ ] **4.4 Clean up locally**: expired, burned and deleted notes, by the device's own clock.
+- [ ] **4.5 A setting** under Security to keep only recent notes on this device, and the space used.
+- [ ] **4.6 Remove what it replaces**: note lists in `QueryPersister`, and `notes.` responses in the
+      service worker's cache, which are a second copy nobody looks after.
+
+**Tests.** Unit: one set of notes and filters, run through Postgres and the local lists, gives the same
+order; pull interrupted anywhere and continued; a cursor below the floor. E2E: open the archive, a tag
+filter, a note far down the list and a search offline without having seen them before; a note deleted
+elsewhere disappears; a real sign-out leaves nothing. Measure start-up with 5,000 notes before and after.
+
+### Phase 5: tags
+
+- [ ] **5.1** Create, rename, recolour and delete through the outbox. Tag changes go before the notes that
+      use them: `getOwnedTagIds` silently drops unknown ids, so the wrong order would lose tags.
+- [ ] **5.2** The same tag created on two devices becomes one. The server returns the existing one, and the
+      device replaces its own id in stored notes and in queued changes.
+
+**Tests.** Add tags to the convergence test. E2E: a new tag on a new note, both made offline.
+
+### Phase 6: attachments
+
+- [ ] **6.1 Open offline.** Keep opened files, still encrypted as downloaded, in their own store with a
+      size limit, oldest out first. Key changes remove them. Not in the service worker's cache: the
+      reasons in `sw.ts` still hold.
+- [ ] **6.2 Add offline.** Browser-made file ids, accepted by the upload route and safe to repeat. The
+      file is stored encrypted and sent before the note that mentions it.
+- [ ] **6.3 Limits.** Size and type are checked when adding. A full quota only shows when sending: the
+      note then waits as `needs-user` with a clear explanation.
+
+**Tests.** Unit: extend `fileLifecycle.random.test.ts` with repeated uploads and uploads whose note
+comes late. E2E: add an image offline in each tier, reload, reconnect, open it on another device.
+`rotation-files` specs.
+
+### Phase 7: the rest
+
+- [ ] **7.1 Version history.** Keep what has been opened, plus the versions of recently edited notes.
+      Restoring is a content change with an old text, so it needs nothing new.
+- [ ] **7.2 Authenticator.** Queue changes with the `revision` it already has, replacing the "changes need
+      a connection" state. The test `offline keeps codes but disables writes` changes on purpose.
+- [ ] **7.3 Moving a note up a tier.** Only if someone misses it. All versions and files have to be on the
+      device. Until then it says that it needs a connection.
+
+### Phase 8: desktop and clean-up
+
+- [ ] **8.1** The desktop app starts offline. Today a failed load shows its own offline page (`main.ts`).
+- [ ] **8.2** Remove flags, `temp-` ids, `stableKeyStore`, `tierWriteQueue`, `confirmedQueryState` and
+      whatever else is no longer called.
+- [ ] **8.3** Look at how often conflicts and `needs-user` really occur, counts only, and decide whether
+      combining texts is worth building.
+
+---
+
+## Cases that are easy to miss
+
+- **A Note is moved to Secrets on one device while another has an unsent edit of it.** The edit is
+  plaintext and must not be sent to a Secret. It waits until the vault is open, is encrypted, and is
+  then sent as an edit of the Secret.
+- **An old app version is still open** in another tab after an update. It writes without `op`, straight to
+  the server. That has to stay correct, and the new tab learns of it through the feed.
+- **Two tabs edit the same note offline.** The outbox is shared, but each tab has its own base. The
+  second save must not silently replace the first.
+- **The device's clock is wrong.** Judge `editedAt` by the offset to the server's clock, as the
+  Authenticator does.
+- **The browser deletes its storage.** Safari does so after a week without a visit unless the app is
+  installed. Unsent changes are then gone. Say so in the docs, and suggest installing.
+- **Accounts are merged while a device holds unsent changes of the one that disappears.** They need to
+  be offered to the remaining account, not dropped.
+
+## Regression rules
+
+1. `bun run check` before every pull request, plus the specs that touch the change.
+2. The full E2E suite before merging anything from Phase 1 on. Two workers on the small machine, more
+   where `E2E_WORKERS` allows. Don't raise it to save time: starved workers fail tests that are fine.
+3. A test may change only if the behaviour changes on purpose. This file names those tests; if another
+   one breaks, the code is wrong.
+4. Prefer unit tests for rules and combinations, E2E for the few paths a user would notice. Every offline
+   spec needs the service worker and is slow.
+5. A bug found by the convergence test gets a fixed case with its seed.
+6. Update the public docs with the phase that makes them wrong: `9.file-uploads.md` (never served
+   offline), `13.authenticator.md`, `10.encryption.md`, `11.threat-model.md` and `14.key-rotation.md`.
+
+## Decisions
+
+Recommended answers are what the plan assumes. 1 and 2 were agreed before Phase 1, as the server is
+built around them.
+
+| #   | Question                                  | Recommended                                                                 | Decided |
+| --- | ----------------------------------------- | --------------------------------------------------------------------------- | ------- |
+| 1   | The same note is edited on two devices    | The later edit is the note, the other goes to its history, with a notice    | Yes     |
+| 2   | Edited on one device, deleted on another  | The edit wins, except for notes that self-destructed                        | Yes     |
+| 3   | Keep all notes on every device?           | Yes, with a setting to keep only recent ones                                |         |
+| 4   | Secrets and Seals after an offline reload | Need "Unlock without a network", which stays off until the user turns it on |         |
+| 5   | Which attachments to keep for offline     | Those opened on this device, up to a size limit                             |         |

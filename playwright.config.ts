@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import { e2eWorkers } from './tests/setup/workers';
 
 const BASE_TIMEOUT = 5000; // 5 seconds
 
@@ -13,8 +14,8 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   /* Retry on CI only */
   retries: process.env.CI ? 2 : 0,
-  /* Opt out of parallel tests on CI. */
-  workers: process.env.CI ? 1 : 6,
+  /* Set E2E_WORKERS to what the machine can take. */
+  workers: e2eWorkers(),
   /* Reporter to use. Add html for richer downloadable artifact on CI */
   reporter: [process.env.CI ? ['html', { outputFolder: 'playwright-report', open: 'never' }] : ['list']],
   /* Shared settings for all the projects below. See https://playwright.dev/docs/api/class-testoptions. */
