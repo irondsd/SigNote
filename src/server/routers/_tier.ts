@@ -35,16 +35,17 @@ export function makeTierRouterParts<C extends object, V extends Partial<C>>({
   /**
    * Resolver for a mutation of one existing note: holds the account's write
    * lock throughout and rejects ids that are missing (404) or foreign (403).
+   * `mutate` also gets the note as it was before the mutation.
    *
    * Deliberately a wrapper and not tRPC middleware — `next()` reports a failure
    * as a value, which would commit the transaction instead of rolling it back.
    */
   const onOwned =
-    <I extends { id: string }, R>(mutate: (userId: string, input: I) => Promise<R>) =>
+    <I extends { id: string }, R>(mutate: (userId: string, input: I, note: TierNote<C>) => Promise<R>) =>
     ({ ctx: { userId }, input }: { ctx: { userId: string }; input: I }): Promise<R> =>
       withVaultWrite(userId, async () => {
-        assertOwner(await repo.getById(userId, input.id), userId);
-        return mutate(userId, input);
+        const note = assertOwner(await repo.getById(userId, input.id), userId);
+        return mutate(userId, input, note);
       });
 
   const linkFiles = async (userId: string, id: string, fileIds: string[]) => {
@@ -65,20 +66,24 @@ export function makeTierRouterParts<C extends object, V extends Partial<C>>({
       .input(listParams)
       .query(({ ctx, input: { tags, ...options } }) => repo.list(ctx.userId, { ...options, tagIds: tags })),
 
-    // Soft-delete (trash), attachments included.
+    // Soft-delete (trash), attachments included. Repeating it changes nothing:
+    // moving the note's `deletedAt` past its files' would lose them on restore.
     delete: protectedProcedure.input(z.object({ id: objectId })).mutation(
-      onOwned(async (userId, { id }) => {
-        await repo.softDelete(userId, id);
-        await softDeleteFilesByNoteId(id, userId);
+      onOwned(async (userId, { id }, note) => {
+        if (!note.deletedAt) {
+          const deletedAt = new Date();
+          await repo.softDelete(userId, id, deletedAt);
+          await softDeleteFilesByNoteId(id, userId, deletedAt);
+        }
         return { success: true as const };
       }),
     ),
 
-    // Restore from trash, attachments included.
+    // Restore from trash, with the attachments that were deleted along with it.
     restore: protectedProcedure.input(z.object({ id: objectId })).mutation(
-      onOwned(async (userId, { id }) => {
+      onOwned(async (userId, { id }, note) => {
         const restored = await repo.restore(userId, id);
-        await restoreFilesByNoteId(id, userId);
+        if (note.deletedAt) await restoreFilesByNoteId(id, userId, note.deletedAt);
         return restored;
       }),
     ),

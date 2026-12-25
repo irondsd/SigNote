@@ -328,7 +328,7 @@ export function makeTierRepo<C extends object, V extends Partial<C>>(config: Tie
       });
     },
 
-    softDelete: (userId: string, id: string) => patchHead(userId, id, { deletedAt: new Date() }),
+    softDelete: (userId: string, id: string, deletedAt = new Date()) => patchHead(userId, id, { deletedAt }),
     restore: (userId: string, id: string) => patchHead(userId, id, { deletedAt: null }),
 
     // Archiving or unarchiving by hand ends any snooze: a date left behind
