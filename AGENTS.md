@@ -141,6 +141,21 @@ The JSON API is **tRPC** (`@trpc/server` v11). Only auth (NextAuth/SIWE/OAuth re
 - **Hooks** (`src/hooks/`) wrap TanStack Query v5 — `useNotes`, `useSecrets`, `useSeals` for infinite queries; `useNoteMutations` etc. for mutations
 - **Components** consume hooks and render UI; `TiptapEditor` handles rich text input
 
+### Change numbers and the change feed
+
+Devices learn what changed from `sync.pull` (`src/controllers/sync.ts`), which goes by numbers from one
+counter per account. A write that skips them is invisible to other devices, and nothing else notices:
+
+- **Changing a note or tag sets `rev = await nextRev(db, userId)`** (`src/db/changes.ts`). `makeTierRepo`
+  does it for everything that goes through it. `content_rev` moves with `updatedAt`: title or body only.
+- **Physically removing one calls `leaveTombstones`**, or `raiseSyncFloor` for a whole tier or account.
+- A new tier mutation takes an optional `op` and goes through `onOwned` in `_tier.ts`, which handles
+  repeats and notes that are gone. Add it to `ops.test.ts`, and to the steps of `sync.random.test.ts`.
+
+With an `op`, an edit or deletion may have waited on a device for days. The later of two edits becomes the
+note and the other goes into its history; an edit beats a deletion, but never brings back a note that
+destroyed itself.
+
 ### Offline use
 
 Offline support is being built in steps. `plans/offline.md` holds the design, the order of

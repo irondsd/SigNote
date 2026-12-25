@@ -13,6 +13,7 @@ import type {
 } from '@/lib/vaultBackup/importTypes';
 import { vaultExportManifestWithoutDigest } from '@/lib/vaultBackup/manifest';
 import { resetTestDb, setupTestDb, teardownTestDb } from '@/test/db';
+import { makeDevice } from '@/test/device';
 import type { VaultImportObjectStore } from '../objectStore';
 import { createVaultImportService } from '../service';
 
@@ -218,8 +219,11 @@ describe('fresh-account vault restore', () => {
     ]);
 
     expect(await db.select().from(notes)).toHaveLength(0);
+    const device = await makeDevice(USER).catchUp();
     const result = await service.commit(ACTOR, review.operationId);
     expect(result.counts.notes.insert).toBe(1);
+    expect((await device.catchUp()).shows()).toMatchObject({ 'note source-note': { title: 'Restored note' } });
+    expect(device.shows()).toEqual((await makeDevice(USER).catchUp()).shows());
     expect(await db.select().from(notes)).toMatchObject([{ id: 'source-note', userId: USER, title: 'Restored note' }]);
     expect(await db.select().from(tags)).toEqual(
       expect.arrayContaining([expect.objectContaining({ userId: USER, name: 'work' })]),
@@ -320,7 +324,9 @@ describe('same-key merge', () => {
     await service.stageRecords(ACTOR, review.operationId, 'notes', [
       { action: 'replace', expected: found.digest, record: { ...note, tagRefs: ['source-tag', 'other-tag'] } },
     ]);
+    const device = await makeDevice(USER).catchUp();
     const result = await service.commit(ACTOR, review.operationId);
+    expect((await device.catchUp()).shows()).toMatchObject({ [`note ${note.id}`]: { title: 'Restored note' } });
 
     expect(result.counts.notes.replace).toBe(1);
     expect(await db.select().from(notes)).toMatchObject([{ id: note.id, title: 'Restored note' }]);

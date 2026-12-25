@@ -13,6 +13,7 @@ import { promotionsRouter } from './promotions';
 import { sealsRouter } from './seals';
 import { securityRouter } from './security';
 import { secretsRouter } from './secrets';
+import { syncRouter } from './sync';
 import { sessionsRouter } from './sessions';
 import { tagsRouter } from './tags';
 import { rotationRouter } from './rotation';
@@ -27,6 +28,7 @@ export const appRouter = router({
   secrets: secretsRouter,
   seals: sealsRouter,
   tags: tagsRouter,
+  sync: syncRouter,
   sessions: sessionsRouter,
   profile: profileRouter,
   promotions: promotionsRouter,

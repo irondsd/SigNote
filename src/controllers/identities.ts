@@ -1,6 +1,7 @@
 import { and, count, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 
+import { nextRev } from '@/db/changes';
 import { getDb } from '@/db/client';
 import {
   currentRequestGeneration,
@@ -22,6 +23,8 @@ import {
   sealNoteTags,
   secretNotes,
   secretNoteTags,
+  syncReceipts,
+  syncTombstones,
   tags,
   users,
   type IdentityProvider,
@@ -232,6 +235,8 @@ export const linkIdentity = async (
           db.select().from(tags).where(eq(tags.userId, primaryUserId)),
           db.select().from(tags).where(eq(tags.userId, secondaryUserId)),
         ]);
+        // To the primary account's devices all of this is new.
+        const rev = await nextRev(db, primaryUserId);
         const destinationTagByName = new Map(primaryTags.map((tag) => [tag.name, tag]));
         for (const tag of secondaryTags) {
           const destination = destinationTagByName.get(tag.name);
@@ -250,7 +255,7 @@ export const linkIdentity = async (
               .where(and(eq(sealNoteTags.userId, secondaryUserId), eq(sealNoteTags.tagId, tag.id)));
             await db.delete(tags).where(eq(tags.id, tag.id));
           } else {
-            await db.update(tags).set({ userId: primaryUserId }).where(eq(tags.id, tag.id));
+            await db.update(tags).set({ userId: primaryUserId, rev }).where(eq(tags.id, tag.id));
             destinationTagByName.set(tag.name, { ...tag, userId: primaryUserId });
           }
         }
@@ -266,7 +271,13 @@ export const linkIdentity = async (
         // Move Notes and their attachments. A storage key may retain the old
         // user-id prefix: access is authorized through this row, and cleanup
         // follows the row's new owner.
-        await db.update(notes).set({ userId: primaryUserId }).where(eq(notes.userId, secondaryUserId));
+        await db
+          .update(notes)
+          .set({ userId: primaryUserId, rev, contentRev: rev })
+          .where(eq(notes.userId, secondaryUserId));
+        // A device may still repeat what it sent as the secondary account.
+        await db.update(syncReceipts).set({ userId: primaryUserId }).where(eq(syncReceipts.userId, secondaryUserId));
+        await db.delete(syncTombstones).where(eq(syncTombstones.userId, secondaryUserId));
         await db
           .update(fileAttachments)
           .set({ userId: primaryUserId })

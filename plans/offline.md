@@ -3,14 +3,14 @@
 **Goal.** SigNote works the same with or without a connection. Whatever you do offline is saved on
 the device at once, and reaches the server and your other devices when the connection returns.
 
-**How to use this file.** Work through the phases in order. Each step is meant to be one pull
-request that can be released on its own. Tick a step when it is merged, and write down here anything
-that turned out differently. The code is right when the two disagree.
+**How to use this file.** Work through the phases in order. From Phase 1 on, all of it is
+built on one branch and released as one pull request, with one `db:push:prod` just before it is merged.
+Tick a step when it is done and tested, and write down here anything that turned out differently. The code is right when the two disagree.
 
 | Phase                                                        | What you get                                                    | Size | Status |
 | ------------------------------------------------------------ | --------------------------------------------------------------- | ---- | ------ |
 | [0. Safe ground](#phase-0-safe-ground)                       | Offline reading that never wipes itself or misleads; test tools | M    | done   |
-| [1. Server protocol](#phase-1-server-protocol)               | Nothing visible: safe retries, conflict detection, change feed  | L    | –      |
+| [1. Server protocol](#phase-1-server-protocol)               | Nothing visible: safe retries, conflict detection, change feed  | L    | done   |
 | [2. Notes offline](#phase-2-notes-offline)                   | Create, edit, organise and delete Notes offline                 | L    | –      |
 | [3. Secrets and Seals offline](#phase-3-secrets-and-seals)   | The same for the encrypted tiers                                | M    | –      |
 | [4. Everything on the device](#phase-4-everything-on-device) | Every note readable offline, search, archive, tag filters       | L    | –      |
@@ -193,8 +193,8 @@ a retried edit would look like a conflict with itself.
 - `sync_tombstones` holds `(user_id, kind, id, rev)` and nothing of the content, so deleted text is
   still gone after an hour. Kept for 90 days.
 - `encryption_states.sync_floor`: a device whose cursor is below it starts over with a full download.
-  Raised when old tombstones are removed and by everything that rewrites an account wholesale: vault
-  import, erasing, merging accounts, changing keys. That spares each of those its own bookkeeping.
+  Raised when old tombstones are removed, by erasing and by changing keys. Vault import and merging
+  accounts only add or replace rows, so they give those a new `rev` instead.
 
 ### What is stored on the device
 
@@ -254,18 +254,18 @@ No unsynced data may live on the device before 0.2 is done.
 Nothing changes for the user. Every new field is optional, and leaving it out means today's behaviour,
 because installed apps keep running old code for a while. Schema changes only add.
 
-- [ ] **1.1 Change numbers.** `change_seq`, `rev`, `content_rev`, raised in `makeTierRepo`, promotions,
+- [x] **1.1 Change numbers.** `change_seq`, `rev`, `content_rev`, raised in `makeTierRepo`, promotions,
       tags and account merging. Tag deletion does not touch the notes: unknown tag ids are ignored.
-- [ ] **1.2 Browser-made ids** for Notes, Secrets and tags. Reusing an id is a conflict. `tags.id` is
+- [x] **1.2 Browser-made ids** for Notes, Secrets and tags. Reusing an id is a conflict. `tags.id` is
       unique across all accounts, so a clash there must not reveal that someone else has it. A tag whose
       name exists returns the existing tag, with its id.
-- [ ] **1.3 Receipts.** Optional `op: { id, editedAt, baseContentRev }` on every tier mutation, handled
+- [x] **1.3 Receipts.** Optional `op: { id, editedAt, baseContentRev }` on every tier mutation, handled
       once in `_tier.ts`.
-- [ ] **1.4 Conflict rule** as above, for content and deletion. Tells the client which side won.
-- [ ] **1.5 Late arrivals.** `setSnooze` refuses a date in the past, which a queued snooze easily is by
+- [x] **1.4 Conflict rule** as above, for content and deletion. Tells the client which side won.
+- [x] **1.5 Late arrivals.** `setSnooze` refuses a date in the past, which a queued snooze easily is by
       the time it arrives: with an `op`, accept it as a snooze that has ended. A change to a note that
       is gone answers "gone", not an error.
-- [ ] **1.6 Tombstones and `sync.pull`**, including `sync_floor`. Add `sync.` to
+- [x] **1.6 Tombstones and `sync.pull`**, including `sync_floor`. Add `sync.` to
       `ROTATION_SENSITIVE_PROCEDURES` in `sw.ts`, so that it is never answered from a cache.
       New tables need `.enableRLS()`.
 
@@ -276,6 +276,29 @@ requires `rev` to have moved**. A write that forgets it would be invisible to ot
 nothing else would notice. E2E: the existing suite, unchanged.
 
 **Release.** `bun run db:push:prod` first, then deploy.
+
+**What turned out differently, and what Phase 2 needs to know**
+
+- **What a call with `op` answers**: `{ outcome, reason, versionId, note }`, see `OpAnswer` in `_tier.ts`.
+  `applied`, `won` or `lost` (`versionId` is the other text), or `gone`. The TypeScript types are still
+  those of calls without `op`; the new sender needs its own.
+- **`baseContentRev` is required for edits and deletions**, and not asked for elsewhere. A second edit made
+  before the first was answered therefore waits for that answer, and takes its `contentRev` as its base.
+- **`updatedAt` becomes the time of the edit, not of its arrival.** Otherwise an edit from Monday that
+  arrives on Friday would beat one from Wednesday that arrives on Saturday.
+- **An edit can find its note already removed**, an hour after the deletion. The server only has the edit,
+  not the colour, tags or key. It answers `gone` with a `reason`, and after `deleted` the device creates the
+  note again from its own copy, under the same id. After `expired` or `moved` the server refuses that too.
+  `unknown` means erased or forgotten; Phase 2 decides what to do then. A timer that was set on the
+  note is not part of `create` and has to be set again.
+- **A tag id that cannot be had is replaced, not refused**: a refusal would say that someone has it. The
+  device has to accept a different id anyway, for a name that exists.
+- Attachment bookkeeping (`file_ids`) moves no number, because no device shows it.
+- Rows from before this phase all have `rev` 0, so a cursor names a row and not just a number.
+
+**Tests.** `ops.test.ts` lists the mutations from the routers themselves, so a new one without a case
+fails. `sync.random.test.ts` has devices follow the feed through random changes and compares them with
+a full download; `src/test/device.ts` is that device.
 
 ### Phase 2: Notes offline
 
@@ -315,7 +338,8 @@ The first phase the user notices, and the one that answers the original request.
 - [ ] **3.1 Metadata and deletion.** No key needed, so the same as for Notes.
 - [ ] **3.2 Content.** Encrypt first, then queue. Needs an unlocked vault. After an offline reload that
       is possible only with "Unlock without a network" on; otherwise explain it and point to the setting.
-      Remove the two-step creation of Seals: with an id from the browser, one write is enough.
+      Remove the two-step creation of Seals: with an id from the browser, one write is enough. Do this
+      first: two devices that both give an empty Seal its key would leave a version nobody can read.
 - [ ] **3.3 Key changes.** Queued ciphertext is useless once the key it was made with is replaced.
   - The wizard on _this_ device sends everything first and does not start otherwise. The outbox joins
     `scanDrafts` and the draft freeze.
@@ -352,7 +376,7 @@ elsewhere disappears; a real sign-out leaves nothing. Measure start-up with 5,00
 
 ### Phase 5: tags
 
-- [ ] **5.1** Create, rename, recolour and delete through the outbox. Tag changes go before the notes that
+- [ ] **5.1** Create, rename, recolour and delete through the outbox, with an `op` as the tiers have. Tag changes go before the notes that
       use them: `getOwnedTagIds` silently drops unknown ids, so the wrong order would lose tags.
 - [ ] **5.2** The same tag created on two devices becomes one. The server returns the existing one, and the
       device replaces its own id in stored notes and in queued changes.

@@ -1,5 +1,6 @@
 import { and, eq, isNull, sql } from 'drizzle-orm';
 
+import { raiseSyncFloor } from '@/db/changes';
 import { withAccountLock } from '@/db/encryptionState';
 import {
   encryptionProfiles,
@@ -138,6 +139,9 @@ export function createRotationCommit(
           .update(encryptionStates)
           .set({ generation: op.targetGeneration, activeRotationId: null })
           .where(eq(encryptionStates.userId, actor.userId));
+        // The texts are the same, so no `contentRev` moves: an edit waiting on a
+        // device is still based on what is there.
+        await raiseSyncFloor(db, actor.userId);
         for (const item of items.filter((item) => isFileKind(item.kind)))
           await queue(db, op, fileValue(item.source).key, now(), fileValue(item.source).bytes);
         await commitCheckpoint?.('cleanup');

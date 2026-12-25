@@ -9,6 +9,22 @@ import { NOTE_COLORS, NOTE_PATTERNS } from '@/config/noteStyles';
  *  This is why an unrecognised id 404s rather than 400s. */
 export const objectId = z.string().min(1).max(64);
 
+/** An id the browser made for a new record. Hex ids are of old notes, which a
+ *  device may have to create again; see `createNote` in `routers/_tier.ts`. */
+export const newId = z.union([z.uuidv7(), z.string().regex(/^[0-9a-f]{24}$/)]);
+
+/**
+ * What a device says about a change that may have waited there. Optional on the
+ * tiers' mutations; without it they work as if it were being made right now.
+ */
+export const op = z.object({
+  /** The same each time it is sent. A repeat is not applied again. */
+  id: z.uuidv7(),
+  editedAt: z.coerce.date(),
+});
+/** For edits and deletions: also the `contentRev` of the text they were based on. */
+export const contentOp = op.extend({ baseContentRev: z.number().int().nonnegative() });
+
 /** Pagination + filter params shared by the notes/secrets/seals list queries.
  *  search/limit/offset clamp rather than reject: an over-long search
  *  truncates instead of failing the list. */

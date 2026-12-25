@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray, isNull, type SQL } from 'drizzle-orm';
 
 import { POSITION_STEP } from '@/config/constants';
+import { leaveTombstones, nextRev } from '@/db/changes';
 import { getDb, type Db } from '@/db/client';
 import { currentRequestGeneration, withVaultRead, withVaultWrite } from '@/db/encryptionState';
 import { fileAttachments, notes, noteVersions, secretNotes, secretNoteVersions, type NoteTier } from '@/db/schema';
@@ -229,6 +230,7 @@ async function promote(userId: string, input: PromotionInput, move: Move) {
       .orderBy(desc(target.heads.position))
       .limit(1);
 
+    const rev = await nextRev(db, userId);
     const promoted = {
       id,
       userId,
@@ -245,6 +247,8 @@ async function promote(userId: string, input: PromotionInput, move: Move) {
       pinned: head.pinned,
       expiresAt: head.expiresAt,
       burnAfterReading: head.burnAfterReading,
+      rev,
+      contentRev: rev,
     };
     await db.insert(target.heads).values(promoted);
 
@@ -275,6 +279,7 @@ async function promote(userId: string, input: PromotionInput, move: Move) {
     }
 
     await db.delete(source.heads).where(and(eq(source.heads.id, id), eq(source.heads.userId, userId)));
+    await leaveTombstones(db, userId, move.from, [{ id, reason: 'moved' }], rev);
     await reconcileFiles(userId);
     return { id, archived: head.archived, generation: currentRequestGeneration() };
   });

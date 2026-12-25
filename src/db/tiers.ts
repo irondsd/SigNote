@@ -31,6 +31,7 @@ const encryptedBody = {
 
 /** Tier 1: plaintext content, searchable along with the title. */
 export const noteTier = makeTierRepo<{ content: string }, { content: string }>({
+  tier: 'note',
   table: notes,
   versionTable: noteVersions,
   tagTable: noteTags,
@@ -41,6 +42,7 @@ export const noteTier = makeTierRepo<{ content: string }, { content: string }>({
 
 /** Tier 2: the body is ciphertext under the session's shared key. */
 export const secretTier = makeTierRepo<EncryptedContent, EncryptedContent>({
+  tier: 'secret',
   table: secretNotes,
   versionTable: secretNoteVersions,
   tagTable: secretNoteTags,
@@ -56,6 +58,7 @@ export const secretTier = makeTierRepo<EncryptedContent, EncryptedContent>({
  * decrypts every version body and a restore must not touch it.
  */
 export const sealTier = makeTierRepo<EncryptedContent & { wrappedNoteKey: EncryptedPayload | null }, EncryptedContent>({
+  tier: 'seal',
   table: sealNotes,
   versionTable: sealNoteVersions,
   tagTable: sealNoteTags,

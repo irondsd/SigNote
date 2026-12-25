@@ -22,12 +22,12 @@ export const tagsRouter = router({
   list: protectedProcedure.query(({ ctx }) => listTagsWithCounts(ctx.userId)),
 
   create: protectedProcedure
-    .input(z.object({ name: z.string(), color: tagColor.nullish() }))
+    .input(z.object({ id: z.uuidv7().optional(), name: z.string(), color: tagColor.nullish() }))
     .mutation(async ({ ctx, input }) => {
       if (!normalizeTagName(input.name)) {
         throw new TRPCError({ code: 'BAD_REQUEST', message: 'Tag name is required' });
       }
-      return createTag(ctx.userId, input.name, input.color);
+      return createTag(ctx.userId, input.name, input.color, input.id);
     }),
 
   update: protectedProcedure

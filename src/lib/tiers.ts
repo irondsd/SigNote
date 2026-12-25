@@ -17,12 +17,17 @@ type ServerNote<T extends Tier> = RouterOutputs[T]['create'];
 /**
  * A tier's row as the query cache holds it. `userId` and `generation` belong to
  * the server's answer, not to the note, so optimistic rows may lack them — and
- * lists persisted by an older version may predate snoozing, or the record of
- * which attachments a body mentions.
+ * lists persisted by an older version may predate snoozing, the record of which
+ * attachments a body mentions, or change numbers.
  */
-type Cached<T extends Tier> = Omit<ServerNote<T>, 'userId' | 'generation' | 'snoozedUntil' | 'fileIds'> & {
+type Cached<T extends Tier> = Omit<
+  ServerNote<T>,
+  'userId' | 'generation' | 'snoozedUntil' | 'fileIds' | 'rev' | 'contentRev'
+> & {
   snoozedUntil?: string | null;
   fileIds?: string[] | null;
+  rev?: number;
+  contentRev?: number;
 };
 
 export type TierNotes = { [T in Tier]: Cached<T> };

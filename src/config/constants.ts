@@ -82,3 +82,7 @@ export const MAX_OTP_RECORDS_PER_USER = 500;
 /** Tombstones are kept this long so a device offline for a while still learns
  *  a credential was deleted rather than resurrecting it from its local cache. */
 export const OTP_TOMBSTONE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** How long the server remembers what was deleted and which operations it has
+ *  applied. A device away for longer downloads everything again. */
+export const SYNC_HISTORY_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;

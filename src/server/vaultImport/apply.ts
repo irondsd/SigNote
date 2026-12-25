@@ -2,6 +2,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
 import { autoTagColor } from '@/config/noteStyles';
+import { nextRev } from '@/db/changes';
 import type { Db } from '@/db/client';
 import { encryptionProfiles, fileAttachments, otpRecords, tags, type VaultImportTagPolicy } from '@/db/schema';
 import { TIER_TABLES } from '@/db/tierTables';
@@ -45,9 +46,10 @@ export async function applyPlan(db: Db, userId: string, operation: ImportOperati
     if (await destinationProfile(db, userId)) throw new VaultImportError('DESTINATION_CHANGED');
     await db.insert(encryptionProfiles).values({ userId, ...operation.profile });
   }
-  const tagIds = await resolveTags(db, userId, operation.tagPolicy ?? 'drop', plan.tags);
+  const rev = await nextRev(db, userId);
+  const tagIds = await resolveTags(db, userId, operation.tagPolicy ?? 'drop', plan.tags, rev);
   const copies: Copies = new Map();
-  for (const category of TIERS) await applyTier(db, userId, category, plan, tagIds, copies);
+  for (const category of TIERS) await applyTier(db, userId, category, plan, tagIds, copies, rev);
   await applyAuthenticators(db, userId, plan);
   await insertAttachments(db, userId, plan, copies);
   // The archive says which record each attachment came with. Which notes use it
@@ -62,6 +64,7 @@ async function applyTier(
   plan: Plan,
   tagIds: Map<string, string>,
   copies: Copies,
+  rev: number,
 ) {
   const staged = plan.tiers[category];
   if (!staged.length) return;
@@ -106,7 +109,7 @@ async function applyTier(
   const { heads } = TIER_TABLES[CATEGORY_KIND[category]];
   for (const ids of chunks(replacedIds, ROW_BATCH))
     await db.delete(heads).where(and(eq(heads.userId, userId), inArray(heads.id, ids)));
-  await insertTier(db, userId, category, records, tagIds);
+  await insertTier(db, userId, category, records, tagIds, rev);
 }
 
 /**
@@ -172,6 +175,7 @@ async function resolveTags(
   userId: string,
   policy: VaultImportTagPolicy,
   archived: PortableTag[],
+  rev: number,
 ): Promise<Map<string, string>> {
   const resolved = new Map<string, string>();
   if (policy === 'drop' || !archived.length) return resolved;
@@ -183,7 +187,7 @@ async function resolveTags(
     else if (policy === 'create') {
       const id = uuidv7();
       resolved.set(tag.sourceId, id);
-      missing.push({ id, userId, name: tag.normalizedName, color: autoTagColor(tag.normalizedName) });
+      missing.push({ id, userId, name: tag.normalizedName, color: autoTagColor(tag.normalizedName), rev });
     }
   }
   for (const rows of chunks(missing, ROW_BATCH)) await db.insert(tags).values(rows);
@@ -196,6 +200,7 @@ async function insertTier(
   category: Tier,
   records: PortableTierRecord[],
   tagIds: Map<string, string>,
+  rev: number,
 ) {
   const tables = TIER_TABLES[CATEGORY_KIND[category]];
   // The shared table views leave the content columns out of the types, not out
@@ -225,6 +230,8 @@ async function insertTier(
     burnAfterReading: row.burnAfterReading,
     // Only meaningful on an archived row; see `snoozedUntil` in schema.ts.
     snoozedUntil: row.archived ? dateOrNull(row.snoozedUntil) : null,
+    rev,
+    contentRev: rev,
   }));
   for (const rows of chunks(heads, RECORD_BATCH)) await db.insert(tables.heads).values(rows);
 

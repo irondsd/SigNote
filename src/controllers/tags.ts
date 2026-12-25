@@ -2,9 +2,19 @@ import { unionAll } from 'drizzle-orm/pg-core';
 import { and, asc, count, getTableColumns, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 
 import { autoTagColor, TAG_COLORS, type TagColor } from '@/config/noteStyles';
+import { leaveTombstones, nextRev } from '@/db/changes';
 import { getDb } from '@/db/client';
 import { VaultConflictError, withVaultRead, withVaultWrite } from '@/db/encryptionState';
-import { noteTags, notes, sealNoteTags, sealNotes, secretNoteTags, secretNotes, tags } from '@/db/schema';
+import {
+  noteTags,
+  notes,
+  sealNoteTags,
+  sealNotes,
+  secretNoteTags,
+  secretNotes,
+  syncTombstones,
+  tags,
+} from '@/db/schema';
 
 export type TagRow = {
   _id: string;
@@ -14,11 +24,12 @@ export type TagRow = {
   lastUsedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
+  rev: number;
 };
 
 type RawTag = typeof tags.$inferSelect;
 
-const mapTag = (row: RawTag): TagRow => ({
+export const mapTag = (row: RawTag): TagRow => ({
   _id: row.id,
   userId: row.userId,
   name: row.name,
@@ -26,6 +37,7 @@ const mapTag = (row: RawTag): TagRow => ({
   lastUsedAt: row.lastUsedAt,
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
+  rev: row.rev,
 });
 
 export function normalizeTagName(name: string): string {
@@ -103,7 +115,9 @@ export async function touchTags(userId: string, ids: string[]): Promise<void> {
   if (ids.length === 0) return;
   await withVaultWrite(userId, async () => {
     try {
-      await getDb().update(tags).set({ lastUsedAt: new Date() }).where(inArray(tags.id, ids));
+      const db = getDb();
+      const rev = await nextRev(db, userId);
+      await db.update(tags).set({ lastUsedAt: new Date(), rev }).where(inArray(tags.id, ids));
     } catch (err) {
       if (err instanceof VaultConflictError) throw err;
     }
@@ -148,18 +162,51 @@ const findTagByName = async (userId: string, name: string): Promise<TagRow | nul
   return row ? mapTag(row) : null;
 };
 
-// Create a tag, or return the existing one if the name is already taken (the
-// picker's "create" path is idempotent). Color defaults to the auto-assigned
-// hue when not supplied.
-export async function createTag(userId: string, rawName: string, color?: string | null): Promise<TagRow> {
+/** Whether a new tag may have this id: no tag has it, in any account, and none of this account's ever had. */
+async function isTagIdFree(userId: string, id: string): Promise<boolean> {
+  const db = getDb();
+  const [taken] = await db.select({ id: tags.id }).from(tags).where(eq(tags.id, id));
+  const [gone] = await db
+    .select({ id: syncTombstones.id })
+    .from(syncTombstones)
+    .where(and(eq(syncTombstones.userId, userId), eq(syncTombstones.kind, 'tag'), eq(syncTombstones.id, id)));
+  return !taken && !gone;
+}
+
+/**
+ * Create a tag, or return the existing one if the name is already taken (the
+ * picker's "create" path is idempotent). Color defaults to the auto-assigned
+ * hue when not supplied.
+ *
+ * `requestedId` is one the device made. The tag that comes back may have another:
+ * that of the existing tag, or a new one if the id cannot be had. Tag ids are
+ * unique across accounts, so refusing it instead would say that someone has it.
+ */
+export async function createTag(
+  userId: string,
+  rawName: string,
+  color?: string | null,
+  requestedId?: string,
+): Promise<TagRow> {
   return withVaultWrite(userId, async () => {
     const name = normalizeTagName(rawName);
     const existing = await findTagByName(userId, name);
     if (existing) return existing;
+    if (requestedId) {
+      // The same request again, for a tag that has been renamed since.
+      const [own] = await getDb()
+        .select()
+        .from(tags)
+        .where(and(eq(tags.id, requestedId), eq(tags.userId, userId)));
+      if (own) return mapTag(own);
+    }
+    const id = requestedId && (await isTagIdFree(userId, requestedId)) ? requestedId : undefined;
 
     const resolvedColor = isValidTagColor(color) ? color : autoTagColor(name);
     try {
-      const [inserted] = await getDb().insert(tags).values({ userId, name, color: resolvedColor }).returning();
+      const db = getDb();
+      const rev = await nextRev(db, userId);
+      const [inserted] = await db.insert(tags).values({ id, userId, name, color: resolvedColor, rev }).returning();
       return mapTag(inserted);
     } catch (err) {
       // Lost the race against a concurrent create of the same name — return the winner.
@@ -179,9 +226,11 @@ export async function updateTag(
   patch: { name?: string; color?: TagColor },
 ): Promise<TagRow | null> {
   return withVaultWrite(userId, async () => {
-    const [row] = await getDb()
+    const db = getDb();
+    const rev = await nextRev(db, userId);
+    const [row] = await db
       .update(tags)
-      .set({ ...patch, updatedAt: new Date() })
+      .set({ ...patch, updatedAt: new Date(), rev })
       .where(and(eq(tags.id, id), eq(tags.userId, userId)))
       .returning();
     return row ? mapTag(row) : null;
@@ -189,12 +238,18 @@ export async function updateTag(
 }
 
 // The join tables' ON DELETE CASCADE detaches the tag from every note, secret
-// and seal that carried it.
+// and seal that carried it. Those get no new `rev`: a device that hears the tag
+// is gone ignores its id wherever it still has it.
 export async function deleteTag(userId: string, id: string): Promise<void> {
   await withVaultWrite(userId, async () => {
-    await getDb()
+    const db = getDb();
+    const deleted = await db
       .delete(tags)
-      .where(and(eq(tags.id, id), eq(tags.userId, userId)));
+      .where(and(eq(tags.id, id), eq(tags.userId, userId)))
+      .returning({ id: tags.id });
+    if (deleted.length > 0) {
+      await leaveTombstones(db, userId, 'tag', [{ id, reason: 'deleted' }], await nextRev(db, userId));
+    }
   });
 }
 

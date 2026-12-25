@@ -55,10 +55,13 @@ async function main() {
       }
 
       const updates: { id: string; position: number }[] = [];
-      for (const bucket of byUser.values()) {
+      const owners = new Set<string>();
+      for (const [userId, bucket] of byUser) {
         bucket.forEach((row, i) => {
           const position = (bucket.length - i) * POSITION_STEP;
-          if (position !== row.position) updates.push({ id: row.id, position });
+          if (position === row.position) return;
+          updates.push({ id: row.id, position });
+          owners.add(userId);
         });
       }
 
@@ -80,6 +83,11 @@ async function main() {
         from unnest(${updates.map((u) => u.id)}::text[], ${updates.map((u) => u.position)}::double precision[])
           as v(id, position)
         where t.id = v.id`;
+      // Devices do not hear of the new positions one by one: they download everything again.
+      await sql`
+        update encryption_states
+        set change_seq = change_seq + 1, sync_floor = change_seq + 1
+        where user_id = any(${[...owners]}::text[])`;
       console.log(`${table}: rewrote ${updates.length}/${rows.length} positions`);
     }
     console.log(DRY_RUN ? '\nDone (dry run — nothing written).' : '\nDone.');
