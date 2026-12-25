@@ -1,8 +1,8 @@
-import { and, eq, inArray, isNotNull, isNull, lt, lte } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, lt, lte, notExists, or } from 'drizzle-orm';
 
-import { getDb } from '@/db/client';
+import { getDb, type Db } from '@/db/client';
 import { sweepByOwner } from '@/db/maintenance';
-import { fileAttachments, type NoteTier } from '@/db/schema';
+import { fileAttachments } from '@/db/schema';
 import { NOTE_TIERS, TIER_TABLES } from '@/db/tierTables';
 import { deleteFromS3 } from '@/server/storage/s3';
 
@@ -12,15 +12,26 @@ const MAX_DELETE_ATTEMPTS = 5;
 const total = <Key extends string>(results: Record<Key, number>[], key: Key) =>
   results.reduce((sum, result) => sum + result[key], 0);
 
-/** Which of these notes still exist, whatever state they are in. */
-async function existingNoteIds(userId: string, tier: NoteTier, noteIds: string[]): Promise<string[]> {
-  if (noteIds.length === 0) return [];
-  const { heads } = TIER_TABLES[tier];
-  const rows = await getDb()
-    .select({ id: heads.id })
-    .from(heads)
-    .where(and(eq(heads.userId, userId), inArray(heads.id, noteIds)));
-  return rows.map((row) => row.id);
+/**
+ * Live, linked files whose note row is physically gone from its tier's table.
+ * A note that is soft-deleted or expired but not yet purged still counts as
+ * there. Note ids are unique per account, so the owner is part of the match.
+ */
+function orphaned(db: Db) {
+  return and(
+    isNull(fileAttachments.deletedAt),
+    isNotNull(fileAttachments.noteId),
+    or(
+      ...NOTE_TIERS.map((tier) => {
+        const { heads } = TIER_TABLES[tier];
+        const parent = db
+          .select({ id: heads.id })
+          .from(heads)
+          .where(and(eq(heads.userId, fileAttachments.userId), eq(heads.id, fileAttachments.noteId)));
+        return and(eq(fileAttachments.noteTier, tier), notExists(parent));
+      }),
+    ),
+  );
 }
 
 /**
@@ -28,50 +39,28 @@ async function existingNoteIds(userId: string, tier: NoteTier, noteIds: string[]
  * corresponding tier table (typically because the note self-destructed and
  * the cleanup cron removed it) and soft-delete them. The regular
  * `cleanupDeletedFiles` pass will then remove them from S3.
+ *
+ * `batchSize` limits orphans, not files looked at; any beyond it are left for
+ * the next run. `scanned` counts the orphans picked up, `orphaned` those still
+ * orphaned once their account's fence was held.
  */
 export async function cleanupOrphanedFiles(batchSize = 500) {
-  const linked = and(
-    isNull(fileAttachments.deletedAt),
-    isNotNull(fileAttachments.noteId),
-    isNotNull(fileAttachments.noteTier),
-  );
-  const candidates = await getDb()
+  const db = getDb();
+  const candidates = await db
     .select({ id: fileAttachments.id, userId: fileAttachments.userId })
     .from(fileAttachments)
-    .where(linked)
+    .where(orphaned(db))
     .limit(batchSize);
 
   const results = await sweepByOwner(candidates, async (userId, files) => {
-    const db = getDb();
+    const fenced = getDb();
     const ids = files.map((file) => file.id);
-    const current = await db
-      .select({ id: fileAttachments.id, noteId: fileAttachments.noteId, noteTier: fileAttachments.noteTier })
-      .from(fileAttachments)
-      .where(and(inArray(fileAttachments.id, ids), eq(fileAttachments.userId, userId), linked));
-
-    const orphanIds: string[] = [];
-    for (const tier of NOTE_TIERS) {
-      const ofTier = current.flatMap(({ id, noteId, noteTier }) =>
-        noteTier === tier && noteId ? [{ id, noteId }] : [],
-      );
-      const noteIds = [...new Set(ofTier.map((file) => file.noteId))];
-      const existing = new Set(await existingNoteIds(userId, tier, noteIds));
-      orphanIds.push(...ofTier.filter((file) => !existing.has(file.noteId)).map((file) => file.id));
-    }
-
-    if (orphanIds.length > 0) {
-      await db
-        .update(fileAttachments)
-        .set({ deletedAt: new Date() })
-        .where(
-          and(
-            inArray(fileAttachments.id, orphanIds),
-            eq(fileAttachments.userId, userId),
-            isNull(fileAttachments.deletedAt),
-          ),
-        );
-    }
-    return { scanned: current.length, orphaned: orphanIds.length };
+    const deleted = await fenced
+      .update(fileAttachments)
+      .set({ deletedAt: new Date() })
+      .where(and(eq(fileAttachments.userId, userId), inArray(fileAttachments.id, ids), orphaned(fenced)))
+      .returning({ id: fileAttachments.id });
+    return { scanned: files.length, orphaned: deleted.length };
   });
 
   return { scanned: total(results, 'scanned'), orphaned: total(results, 'orphaned') };
