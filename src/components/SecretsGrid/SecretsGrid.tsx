@@ -1,6 +1,5 @@
 'use client';
 
-import { toast } from 'sonner';
 import { BaseGrid, type TierGridProps } from '@/components/BaseGrid/BaseGrid';
 import { EncryptedNoteCard } from '@/components/EncryptedNoteCard/EncryptedNoteCard';
 import { SortableEncryptedCard } from '@/components/EncryptedNoteCard/SortableEncryptedCard';
@@ -13,15 +12,10 @@ import { getStableKey } from '@/lib/stableKeyStore';
 import type { CachedSecretNote } from '@/lib/tiers';
 import { setNoteIdParam, clearNoteIdParam } from '@/utils/noteIdUrl';
 
-const handleUndecryptable = () => {
-  clearNoteIdParam();
-  toast.error('Could not decrypt this Secret. Lock and unlock your vault, then try again.');
-};
-
 export function SecretsGrid(props: TierGridProps<CachedSecretNote>) {
   const { mek, phase } = useEncryption();
   const previews = useDecryptedPreviews(props.notes, mek);
-  const { opened, open, close, passphraseDialog } = useOpenSecret({ onUndecryptable: handleUndecryptable });
+  const { opened, open, close, passphraseDialog } = useOpenSecret({ onUndecryptable: clearNoteIdParam });
 
   useInitialNoteId(props.notes, open, phase !== 'loading');
 

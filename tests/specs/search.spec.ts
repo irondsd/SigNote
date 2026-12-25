@@ -194,6 +194,26 @@ test.describe('search overlay - encrypted tiers', () => {
     await expect(page.getByTestId('tiptap-editor')).toContainText('search result body', { timeout: 10000 });
   });
 
+  test('a secret that cannot be decrypted shows an error instead of opening empty', async ({ page }) => {
+    const { account } = makeAccount();
+    await seedEncryptionProfile(account.address, SecretsPage.PASSPHRASE);
+    const tag = `undecryptable${Date.now()}`;
+    // Encrypted under a key this vault never had.
+    const foreignMek = crypto.getRandomValues(new Uint8Array(32));
+    await seedSecrets(account.address, foreignMek, [{ title: `${tag} secret`, content: 'unreadable body' }]);
+
+    const secretsPage = new SecretsPage(page);
+    await secretsPage.signInDirectly(account.address);
+    await secretsPage.unlock();
+
+    const dialog = await openSearch(page);
+    await searchInput(dialog).fill(tag);
+    await secretCardIn(dialog, `${tag} secret`).click();
+
+    await expect(page.getByText('Could not decrypt this Secret.')).toBeVisible();
+    await expect(page.getByTestId('tiptap-editor')).toHaveCount(0);
+  });
+
   test('finds seals by title', async ({ page }) => {
     const { account } = makeAccount();
     const { mekBytes } = await seedEncryptionProfile(account.address, SealsPage.PASSPHRASE);
