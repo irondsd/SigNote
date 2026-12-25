@@ -26,7 +26,7 @@ import type { CachedSecretNote } from '@/lib/tiers';
 import type { EncryptedPayload } from '@/types/crypto';
 
 const SecretPromotionDialog = dynamic(
-  () => import('@/components/PromotionDialog/PromotionDialog').then((module) => module.SecretPromotionDialog),
+  () => import('@/components/PromotionDialog/SecretPromotionDialog').then((module) => module.SecretPromotionDialog),
   { ssr: false },
 );
 

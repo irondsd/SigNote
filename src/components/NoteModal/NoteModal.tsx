@@ -18,7 +18,7 @@ import { isTempId } from '@/lib/tempId';
 import type { CachedNote } from '@/lib/tiers';
 
 const NotePromotionDialog = dynamic(
-  () => import('@/components/PromotionDialog/PromotionDialog').then((module) => module.NotePromotionDialog),
+  () => import('@/components/PromotionDialog/NotePromotionDialog').then((module) => module.NotePromotionDialog),
   { ssr: false },
 );
 
