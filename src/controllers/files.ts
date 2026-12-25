@@ -1,4 +1,4 @@
-import { and, eq, exists, gt, inArray, isNotNull, isNull, or, sum } from 'drizzle-orm';
+import { and, eq, exists, gt, gte, inArray, isNotNull, isNull, or, sum } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
 import { ALLOWED_MIME_TYPES, MAX_ENCRYPTED_FILE_SIZE, MAX_FILE_SIZE, MAX_USER_STORAGE } from '@/config/fileConstants';
@@ -219,24 +219,40 @@ export async function linkFilesToNote(
   });
 }
 
-// Note ids are unique per account, so the owner is part of the key.
-export async function softDeleteFilesByNoteId(noteId: string, userId: string): Promise<void> {
+/**
+ * Deletes a note's files along with it, under the note's own `deletedAt`. Note
+ * ids are unique per account, so the owner is part of the key.
+ */
+export async function softDeleteFilesByNoteId(noteId: string, userId: string, deletedAt: Date): Promise<void> {
   await withVaultWrite(userId, async () => {
     await getDb()
       .update(fileAttachments)
-      .set({ deletedAt: new Date() })
+      .set({ deletedAt })
       .where(
         and(eq(fileAttachments.noteId, noteId), eq(fileAttachments.userId, userId), isNull(fileAttachments.deletedAt)),
       );
   });
 }
 
-export async function restoreFilesByNoteId(noteId: string, userId: string): Promise<void> {
+/**
+ * Brings back the files that were deleted with their note at `noteDeletedAt`.
+ * A file removed from the note before that stays deleted, and so does one whose
+ * stored object is already gone. `>=` rather than `=` because files used to be
+ * stamped a moment after their note.
+ */
+export async function restoreFilesByNoteId(noteId: string, userId: string, noteDeletedAt: Date): Promise<void> {
   await withVaultWrite(userId, async () => {
     await getDb()
       .update(fileAttachments)
       .set({ deletedAt: null })
-      .where(and(eq(fileAttachments.noteId, noteId), eq(fileAttachments.userId, userId)));
+      .where(
+        and(
+          eq(fileAttachments.noteId, noteId),
+          eq(fileAttachments.userId, userId),
+          gte(fileAttachments.deletedAt, noteDeletedAt),
+          isNull(fileAttachments.storageDeletedAt),
+        ),
+      );
   });
 }
 
