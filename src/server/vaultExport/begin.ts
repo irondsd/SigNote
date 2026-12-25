@@ -10,9 +10,8 @@ import {
   type VaultExportCounts,
   type VaultExportSelection,
 } from '@/db/schema';
-import { ARCHIVE_PATH, CATEGORY_KIND } from '@/lib/vaultBackup/categories';
+import { ARCHIVE_PATH, CATEGORY_KIND, VAULT_CATEGORIES } from '@/lib/vaultBackup/categories';
 import {
-  VAULT_EXPORT_CATEGORIES,
   VAULT_EXPORT_FORMAT_VERSION,
   VAULT_EXPORT_MIN_READER_VERSION,
   type VaultExportBeginResult,
@@ -53,7 +52,7 @@ async function takeInventory(db: Db, userId: string, selection: VaultExportSelec
   const tagIds = new Set<string>();
   const addItem = (item: Omit<ExportItem, 'ordinal'>) => items.push({ ...item, ordinal: items.length });
 
-  for (const category of VAULT_EXPORT_CATEGORIES) {
+  for (const category of VAULT_CATEGORIES) {
     if (!selection[category]) continue;
     const rendered = await renderCategory(db, userId, category);
     const recordBytes = byteLength(rendered.records.map((record) => record.line));
@@ -108,7 +107,7 @@ function planEntries(operationId: string, selection: VaultExportSelection, inven
   });
   return [
     ...(entrySizes[ARCHIVE_PATH.profile] === undefined ? [] : [entry(ARCHIVE_PATH.profile, 'profile', 'profile', 1)]),
-    ...VAULT_EXPORT_CATEGORIES.filter((category) => selection[category]).map((category) =>
+    ...VAULT_CATEGORIES.filter((category) => selection[category]).map((category) =>
       entry(ARCHIVE_PATH.records(category), category, category, counts[category]),
     ),
     entry(ARCHIVE_PATH.tags, 'tags', 'tags', tagCount),
@@ -129,7 +128,7 @@ export async function beginVaultExport(
   userId: string,
   selection: VaultExportSelection,
 ): Promise<VaultExportBeginResult> {
-  if (!VAULT_EXPORT_CATEGORIES.some((category) => selection[category])) throw new VaultExportError('INVALID_SELECTION');
+  if (!VAULT_CATEGORIES.some((category) => selection[category])) throw new VaultExportError('INVALID_SELECTION');
   return withVaultRead(userId, async (state) => {
     const db = getDb();
     const now = new Date();
@@ -187,7 +186,7 @@ export async function beginVaultExport(
           encryptionGeneration: state.generation,
           vaultKeyId: profile?.vaultKeyId ?? null,
         },
-        selection: VAULT_EXPORT_CATEGORIES.filter((category) => selection[category]),
+        selection: VAULT_CATEGORIES.filter((category) => selection[category]),
         counts,
         categoryBytes,
         includesRetainedDeletedRecords: true,

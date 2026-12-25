@@ -2,6 +2,7 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { protectedProcedure, router } from '@/server/trpc';
 import {
+  ROTATION_LIMITS,
   RotationError,
   beginSchema,
   fileKindSchema,
@@ -87,11 +88,7 @@ export const rotationRouter = router({
         kind: fileKindSchema.default('file'),
         file: z
           .object({
-            bytes: z
-              .number()
-              .int()
-              .min(16)
-              .max(5 * 1024 * 1024),
+            bytes: z.number().int().min(16).max(ROTATION_LIMITS.maxFileSize),
             iv: z.string().length(16),
             checksum: z.string().length(44),
           })

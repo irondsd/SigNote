@@ -1,13 +1,8 @@
-import type {
-  VaultExportCategory,
-  VaultExportCounts,
-  VaultImportAction,
-  VaultImportMode,
-  VaultImportTagPolicy,
-} from '@/db/schema';
+import type { VaultExportCounts, VaultImportAction, VaultImportMode, VaultImportTagPolicy } from '@/db/schema';
 import type { NoteColor, NotePattern } from '@/config/noteStyles';
 import type { Tier } from '@/lib/tiers';
 import type { EncryptedPayload } from '@/types/crypto';
+import type { VaultCategory } from './categories';
 import type { VaultExportManifest } from './manifest';
 
 export type PortableEncryptionProfile = {
@@ -97,7 +92,7 @@ export type VaultImportReview = {
   createdAt: string;
   expiresAt: string;
   archiveCreatedAt: string;
-  selection: VaultExportCategory[];
+  selection: VaultCategory[];
   counts: VaultExportCounts;
   tagCount: number;
   /** Archive tags whose normalized name already exists in the destination. */
@@ -135,7 +130,7 @@ export type VaultImportLookupAttachment = {
   owner: { category: Tier; recordId: string } | null;
 };
 
-export type VaultImportLookupCategory = VaultExportCategory | 'attachments';
+export type VaultImportLookupCategory = VaultCategory | 'attachments';
 
 /** One record as the Worker stages it. */
 export type VaultImportStagedRecord<T = PortableTierRecord | PortableAuthenticator> = {

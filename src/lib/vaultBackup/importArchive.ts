@@ -1,10 +1,10 @@
 import sodium from 'libsodium-wrappers-sumo';
 
+import { MAX_ENCRYPTED_FILE_SIZE } from '@/config/fileConstants';
 import { TIERS } from '@/lib/tiers';
 import { readVaultBackupTarEntries } from './archive';
-import { ARCHIVE_PATH, isAttachmentPath } from './categories';
+import { ARCHIVE_PATH, VAULT_CATEGORIES, type VaultCategory, isAttachmentPath } from './categories';
 import { decryptVaultBackupStream } from './envelope';
-import { VAULT_EXPORT_CATEGORIES, type VaultExportCategory } from './exportTypes';
 import {
   VAULT_IMPORT_LIMITS,
   portableAttachmentSchema,
@@ -26,7 +26,7 @@ import { collectChunks, readableStreamValues, type VaultBackupChunkSource } from
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
 const encoder = new TextEncoder();
-const categoryPaths = new Map(VAULT_EXPORT_CATEGORIES.map((category) => [ARCHIVE_PATH.records(category), category]));
+const categoryPaths = new Map(VAULT_CATEGORIES.map((category) => [ARCHIVE_PATH.records(category), category]));
 
 export class VaultImportArchiveError extends Error {
   constructor(readonly code: 'INVALID_ARCHIVE' | 'WRONG_PASSWORD' | 'LIMIT' | 'CANCELLED') {
@@ -37,7 +37,7 @@ export class VaultImportArchiveError extends Error {
 
 export type ParsedVaultImport = {
   analysis: VaultImportAnalysis;
-  records: Record<VaultExportCategory, Array<PortableTierRecord | PortableAuthenticator>>;
+  records: Record<VaultCategory, Array<PortableTierRecord | PortableAuthenticator>>;
 };
 
 function sha256(bytes: Uint8Array) {
@@ -56,7 +56,7 @@ function parseJson(bytes: Uint8Array): unknown {
   }
 }
 
-function parseNdjson(bytes: Uint8Array, category: VaultExportCategory) {
+function parseNdjson(bytes: Uint8Array, category: VaultCategory) {
   const text = decoder.decode(bytes);
   if (!text) return [];
   if (!text.endsWith('\n')) throw new VaultImportArchiveError('INVALID_ARCHIVE');
@@ -228,7 +228,7 @@ export async function parseVaultImportArchive(
     ),
   );
   if (calculatedDigest !== manifest.digest) throw new VaultImportArchiveError('INVALID_ARCHIVE');
-  for (const category of VAULT_EXPORT_CATEGORIES) {
+  for (const category of VAULT_CATEGORIES) {
     const included = manifest.selection.includes(category);
     if (
       (included ? records[category].length : 0) !== manifest.counts[category] ||
@@ -249,7 +249,7 @@ export async function parseVaultImportArchive(
   // an attachment body with no index line — is refused here, before upload.
   const expectedPaths = [
     ...(profile ? [ARCHIVE_PATH.profile] : []),
-    ...VAULT_EXPORT_CATEGORIES.filter((category) => manifest.selection.includes(category)).map(ARCHIVE_PATH.records),
+    ...VAULT_CATEGORIES.filter((category) => manifest.selection.includes(category)).map(ARCHIVE_PATH.records),
     ARCHIVE_PATH.tags,
     ARCHIVE_PATH.attachmentIndex,
     ...attachments.map((attachment) => ARCHIVE_PATH.attachment(attachment.id)),
@@ -288,7 +288,7 @@ export async function visitVaultImportAttachments(
   for await (const entry of readableStreamValues(entries)) {
     if (isAttachmentPath(entry.path)) {
       const id = entry.path.slice(ARCHIVE_PATH.attachment('').length);
-      await visitor(id, await collectChunks(entry.body, MAX_USER_STORAGE_PER_OBJECT));
+      await visitor(id, await collectChunks(entry.body, MAX_ENCRYPTED_FILE_SIZE));
     } else {
       // Drain, don't cancel: modern-tar's decoder stalls on a cancelled entry
       // body once its input arrives in more than one chunk, and the next entry
@@ -297,5 +297,3 @@ export async function visitVaultImportAttachments(
     }
   }
 }
-
-const MAX_USER_STORAGE_PER_OBJECT = 5 * 1024 * 1024 + 16;

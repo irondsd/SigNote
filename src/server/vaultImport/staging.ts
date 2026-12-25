@@ -3,7 +3,7 @@ import { and, count, inArray } from 'drizzle-orm';
 import { withAccountLock } from '@/db/encryptionState';
 import { vaultImportItems } from '@/db/schema';
 import type { Tier } from '@/lib/tiers';
-import { CATEGORY_KIND } from '@/lib/vaultBackup/categories';
+import { CATEGORY_KIND, type VaultCategory } from '@/lib/vaultBackup/categories';
 import {
   VAULT_IMPORT_LIMITS,
   vaultImportHistorySchemas,
@@ -13,13 +13,13 @@ import {
 import type { PortableTierRecord, VaultImportStagedRecord } from '@/lib/vaultBackup/importTypes';
 import { digest, jsonBytes } from '@/server/rotation/contracts';
 import { VaultImportError } from './errors';
-import { findItem, itemIs, ofKind, owned, recountStaged, type Actor, type RecordCategory } from './operation';
+import { findItem, itemIs, ofKind, owned, recountStaged, type Actor } from './operation';
 
 /** Receiving the records a plan expects. Nothing here is visible in the vault until the commit. */
 
 const historyLength = (record: VaultImportStagedRecord['record']) => ('history' in record ? record.history.length : 0);
 
-function parseStagedRecords(category: RecordCategory, raw: unknown): VaultImportStagedRecord[] {
+function parseStagedRecords(category: VaultCategory, raw: unknown): VaultImportStagedRecord[] {
   if (!Array.isArray(raw) || raw.length < 1 || raw.length > VAULT_IMPORT_LIMITS.requestRecords)
     throw new VaultImportError('INVALID_ARCHIVE');
   if (jsonBytes(raw) > VAULT_IMPORT_LIMITS.requestBytes) throw new VaultImportError('LIMIT');
@@ -35,7 +35,7 @@ function parseStagedRecords(category: RecordCategory, raw: unknown): VaultImport
   return staged;
 }
 
-export async function stageRecords(actor: Actor, operationId: string, category: RecordCategory, raw: unknown) {
+export async function stageRecords(actor: Actor, operationId: string, category: VaultCategory, raw: unknown) {
   const staged = parseStagedRecords(category, raw);
   return withAccountLock(actor.userId, async (db, state) => {
     const operation = await owned(db, actor, operationId, ['staging']);

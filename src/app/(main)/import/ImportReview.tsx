@@ -3,7 +3,7 @@ import { ArchiveRestore, ShieldCheck } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import type { VaultExportCategory } from '@/lib/vaultBackup/exportTypes';
+import type { VaultCategory } from '@/lib/vaultBackup/categories';
 import { importDecisionKey, type ImportComparison, type ImportDecision } from '@/lib/vaultBackup/importMerge';
 import type { VaultImportReview, VaultImportTagPolicy } from '@/lib/vaultBackup/importTypes';
 import { formatBytes } from '@/utils/formatBytes';
@@ -11,7 +11,7 @@ import { ImportConflicts } from './ImportConflicts';
 import { TagPolicyCard } from './TagPolicyCard';
 import s from './page.module.scss';
 
-const CATEGORIES: Array<{ key: VaultExportCategory; label: string }> = [
+const CATEGORIES: Array<{ key: VaultCategory; label: string }> = [
   { key: 'notes', label: 'Notes' },
   { key: 'secrets', label: 'Secrets' },
   { key: 'seals', label: 'Seals' },

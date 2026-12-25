@@ -8,13 +8,11 @@ import {
   type VaultImportItemKind,
   type VaultImportPhase,
 } from '@/db/schema';
-import type { Tier } from '@/lib/tiers';
-import { CATEGORY_KIND } from '@/lib/vaultBackup/categories';
+import { CATEGORY_KIND, type VaultCategory } from '@/lib/vaultBackup/categories';
 import { VaultImportError } from './errors';
 
 /** An import belongs to one session of one account. */
 export type Actor = { userId: string; sid: string };
-export type RecordCategory = Tier | 'authenticators';
 export type ImportOperation = typeof vaultImports.$inferSelect;
 export type ImportItem = typeof vaultImportItems.$inferSelect;
 
@@ -76,7 +74,7 @@ export async function findItem(
 
 /** A category's staged count covers whole records only: a split record's
  * head does not count until the last of its history arrives. */
-export async function recountStaged(db: Db, operationId: string, category: RecordCategory) {
+export async function recountStaged(db: Db, operationId: string, category: VaultCategory) {
   const [complete] = await db
     .select({ count: sql<number>`count(*)::int` })
     .from(vaultImportItems)

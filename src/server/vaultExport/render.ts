@@ -1,6 +1,6 @@
 import type { Db } from '@/db/client';
-import type { encryptionProfiles, VaultExportCategory } from '@/db/schema';
-import { CATEGORY_KIND } from '@/lib/vaultBackup/categories';
+import type { encryptionProfiles } from '@/db/schema';
+import { CATEGORY_KIND, type VaultCategory } from '@/lib/vaultBackup/categories';
 import { digest } from '@/server/rotation/contracts';
 import { groupBy } from '@/utils/collections';
 import { captureAuthenticators, captureTier, type AttachmentSource } from './capture';
@@ -19,7 +19,7 @@ export type RenderedRecord = { id: string; line: Uint8Array; sourceDigest: strin
 export async function renderCategory(
   db: Db,
   userId: string,
-  category: VaultExportCategory,
+  category: VaultCategory,
   ids?: string[],
 ): Promise<{ records: RenderedRecord[]; tagIds: string[]; attachments: AttachmentSource[] }> {
   if (category === 'authenticators') {

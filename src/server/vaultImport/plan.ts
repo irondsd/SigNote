@@ -1,6 +1,6 @@
 import type { VaultImportAction, VaultImportCounts } from '@/db/schema';
 import { TIERS, type Tier } from '@/lib/tiers';
-import { KIND_CATEGORY } from '@/lib/vaultBackup/categories';
+import { KIND_CATEGORY, type VaultCategory } from '@/lib/vaultBackup/categories';
 import { portableAttachmentSchema, portableTagSchema, vaultImportRecordSchemas } from '@/lib/vaultBackup/importSchemas';
 import type {
   PortableAttachment,
@@ -11,7 +11,7 @@ import type {
 } from '@/lib/vaultBackup/importTypes';
 import { digest } from '@/server/rotation/contracts';
 import { VaultImportError } from './errors';
-import { countKeys, type ImportItem, type ImportOperation, type RecordCategory } from './operation';
+import { countKeys, type ImportItem, type ImportOperation } from './operation';
 
 /** Everything a commit writes, read back from the staged items. */
 export type Plan = {
@@ -22,7 +22,7 @@ export type Plan = {
   attachments: Map<string, { value: PortableAttachment; item: ImportItem }>;
   /** Staged (uploaded and verified) attachment ids. */
   uploaded: Set<string>;
-  summary: Record<RecordCategory, Record<VaultImportAction, number>>;
+  summary: Record<VaultCategory, Record<VaultImportAction, number>>;
 };
 
 function tally(staged: VaultImportStagedRecord[]) {

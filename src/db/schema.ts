@@ -18,6 +18,7 @@ import {
 import { v7 as uuidv7 } from 'uuid';
 
 import type { NoteColor, NotePattern } from '@/config/noteStyles';
+import type { VaultCategory } from '@/lib/vaultBackup/categories';
 import type { VaultImportItemPayload } from '@/lib/vaultBackup/importTypes';
 import type { VaultExportManifest } from '@/lib/vaultBackup/manifest';
 import type { EncryptedPayload, KdfParams } from '@/types/crypto';
@@ -789,10 +790,9 @@ export const encryptionRotations = pgTable(
 // ---------------------------------------------------------------------------
 // Portable vault exports
 
-export type VaultExportCategory = 'notes' | 'secrets' | 'seals' | 'authenticators';
-export type VaultExportSelection = Record<VaultExportCategory, boolean>;
+export type VaultExportSelection = Record<VaultCategory, boolean>;
 export type VaultExportStatus = 'active' | 'completed' | 'cancelled';
-export type VaultExportCounts = Record<VaultExportCategory, number> & { attachments: number };
+export type VaultExportCounts = Record<VaultCategory, number> & { attachments: number };
 
 /** A short-lived snapshot fence. It stores no archive password and no archive
  * bytes; the browser produces the encrypted file directly. */

@@ -3,15 +3,8 @@ import { and, asc, eq, inArray } from 'drizzle-orm';
 
 import { getDb } from '@/db/client';
 import { withVaultRead } from '@/db/encryptionState';
-import {
-  encryptionProfiles,
-  fileAttachments,
-  vaultExportItems,
-  type VaultExportCategory,
-  type VaultExportItemKind,
-} from '@/db/schema';
-import { ARCHIVE_PATH, CATEGORY_KIND } from '@/lib/vaultBackup/categories';
-import { VAULT_EXPORT_CATEGORIES } from '@/lib/vaultBackup/exportTypes';
+import { encryptionProfiles, fileAttachments, vaultExportItems, type VaultExportItemKind } from '@/db/schema';
+import { ARCHIVE_PATH, CATEGORY_KIND, VAULT_CATEGORIES, type VaultCategory } from '@/lib/vaultBackup/categories';
 import { chunkSource, readableStreamFromChunks } from '@/lib/vaultBackup/stream';
 import { digest } from '@/server/rotation/contracts';
 import { streamFromS3 } from '@/server/storage/s3';
@@ -63,7 +56,7 @@ function unchanged<T>(page: ExportItem[], current: Map<string, T>, currentDigest
 
 const resourceIds = (page: ExportItem[]) => page.map((item) => item.resourceId);
 
-async function* recordLines(userId: string, operationId: string, category: VaultExportCategory) {
+async function* recordLines(userId: string, operationId: string, category: VaultCategory) {
   for await (const page of itemPages(userId, operationId, CATEGORY_KIND[category])) {
     const { records } = await withVaultRead(userId, () => renderCategory(getDb(), userId, category, resourceIds(page)));
     const lines = unchanged(
@@ -160,7 +153,7 @@ export async function getVaultExportEntry(userId: string, operationId: string, e
     return body;
   }
 
-  const category = VAULT_EXPORT_CATEGORIES.find((candidate) => candidate === entry);
+  const category = VAULT_CATEGORIES.find((candidate) => candidate === entry);
   if (!category || !operation.selection[category]) throw new VaultExportError('NOT_FOUND');
   // Render the first page before answering. A change caught there is then a
   // 409 the reader can explain, not a connection dropped before any headers.

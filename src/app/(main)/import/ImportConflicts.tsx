@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
-import type { VaultExportCategory } from '@/lib/vaultBackup/exportTypes';
+import type { VaultCategory } from '@/lib/vaultBackup/categories';
 import {
   importDecisionKey,
   type ImportConflict,
@@ -12,7 +12,7 @@ import {
 } from '@/lib/vaultBackup/importMerge';
 import s from './page.module.scss';
 
-const LABELS: Record<VaultExportCategory, string> = {
+const LABELS: Record<VaultCategory, string> = {
   notes: 'Notes',
   secrets: 'Secrets',
   seals: 'Seals',
@@ -42,7 +42,7 @@ function name(conflict: ImportConflict, summary: ImportRecordSummary) {
   return summary.title || 'Untitled';
 }
 
-const ROUTES: Partial<Record<VaultExportCategory, string>> = { notes: '', secrets: '/secrets', seals: '/seals' };
+const ROUTES: Partial<Record<VaultCategory, string>> = { notes: '', secrets: '/secrets', seals: '/seals' };
 
 /** Where the existing item opens (`?id=` reopens it in its grid). Encrypted
  * items unlock in the ordinary vault, in that tab — this page never holds the
@@ -83,7 +83,7 @@ export function ImportConflicts({
   onChange: (next: Map<string, ImportDecision>) => void;
 }) {
   const groups = useMemo(() => {
-    const map = new Map<VaultExportCategory, ImportConflict[]>();
+    const map = new Map<VaultCategory, ImportConflict[]>();
     for (const conflict of conflicts) {
       const list = map.get(conflict.category) ?? [];
       list.push(conflict);

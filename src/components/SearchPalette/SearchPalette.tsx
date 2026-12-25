@@ -12,6 +12,7 @@ import { Tag } from '@/components/Tag/Tag';
 import { Button } from '@/components/ui/button';
 import { useRecentSearches } from '@/hooks/useRecentSearches';
 import { useTags } from '@/hooks/useTags';
+import { TIERS } from '@/lib/tiers';
 import { cn } from '@/utils/cn';
 import s from './SearchPalette.module.scss';
 
@@ -21,7 +22,7 @@ const SearchResults = dynamic(() => import('@/components/SearchResults/SearchRes
   ssr: false,
 });
 
-const ALL_TIERS: TierSet = new Set(['notes', 'secrets', 'seals']);
+const ALL_TIERS: TierSet = new Set(TIERS);
 const MAX_POPULAR_TAGS = 8;
 
 export function SearchPalette() {
