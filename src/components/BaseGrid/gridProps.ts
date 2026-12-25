@@ -6,6 +6,7 @@ export type TierListQuery<T> = {
   isLoading: boolean;
   isFetchingNextPage: boolean;
   hasNextPage: boolean;
+  isFetchNextPageError: boolean;
   fetchNextPage: () => unknown;
 };
 
@@ -14,5 +15,6 @@ export const gridProps = <T>(query: TierListQuery<T>) =>
     notes: query.data?.pages.flat() ?? [],
     onLoadMore: () => query.fetchNextPage(),
     hasMore: query.hasNextPage,
+    moreFailed: query.isFetchNextPageError,
     isLoadingMore: query.isFetchingNextPage,
   }) satisfies TierGridProps<T>;

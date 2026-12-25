@@ -36,6 +36,9 @@ import {
 
 const freshMek = () => importMEK(crypto.getRandomValues(new Uint8Array(32)));
 
+// Derives several keys at full strength, which takes long on a busy machine.
+jest.setTimeout(30_000);
+
 it('restarts with the same passphrase and production KDF, with independently replaced material', async () => {
   const old = await createRotationMaterial('same passphrase');
   const next = await createRotationMaterial('same passphrase');

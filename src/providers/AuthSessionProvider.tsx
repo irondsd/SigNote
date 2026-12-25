@@ -13,6 +13,7 @@ import { removeAllVaults } from '@/lib/otpStore';
 import { forgetMaterialInUse } from '@/lib/encryptionMaterial';
 import { checkSession } from '@/lib/sessionCheck';
 import { clearMaterialAfterSignOut } from '@/lib/sync/client';
+import { replica } from '@/lib/sync/stores';
 import { SteadySession } from './SteadySession';
 
 type AuthSessionProviderProps = {
@@ -48,6 +49,7 @@ async function purgeAccountCaches(): Promise<void> {
  */
 function purgeAccountData(): void {
   void queryCacheStorage.removeItem('signote-query-cache').catch(() => undefined);
+  void replica.clear().catch(() => undefined);
   void removeAllVaults().catch(() => undefined);
   void purgeAccountCaches();
   forgetMaterialInUse();

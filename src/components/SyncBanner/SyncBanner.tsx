@@ -15,6 +15,7 @@ import { isInArchive } from '@/lib/snooze';
 import { pushChanges } from '@/lib/sync/client';
 import { REVIEW_CHANGES_EVENT } from '@/lib/sync/notices';
 import { knownNote } from '@/lib/sync/queryLists';
+import { recentDays } from '@/lib/sync/recentDays';
 
 const changes = (count: number) => (count === 1 ? '1 change' : `${count} changes`);
 
@@ -65,6 +66,7 @@ export function SyncBanner() {
               <p className="max-w-xs">
                 You can keep writing and changing your notes. Changes are kept on this device and sent when you&apos;re
                 back online.
+                {recentDays() !== undefined && ` Only notes from the last ${recentDays()} days are here.`}
               </p>
             </TooltipOrPopover>
           </>

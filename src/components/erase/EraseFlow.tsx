@@ -7,7 +7,7 @@ import { toast } from 'sonner';
 import posthog from '@/lib/analytics';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { forgetChanges } from '@/lib/sync/client';
+import { forgetChanges, pullChanges } from '@/lib/sync/client';
 import { trpcClient } from '@/lib/trpcClient';
 import { StepRow } from './StepRow';
 import type { EraseStep, Phase } from './types';
@@ -112,6 +112,7 @@ export function EraseFlow({
       }
     }
     posthog.capture('account_erased', { flow: title });
+    void pullChanges();
     setPhase('done');
   };
 

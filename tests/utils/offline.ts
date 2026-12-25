@@ -1,5 +1,6 @@
 import { expect, type BrowserContext, type Page } from '@playwright/test';
-import { seedNotes, type SeedNote } from '../fixtures/seedNotes';
+import type { Address } from 'viem';
+import { seedNotes, type SeedNote, type SeededNote } from '../fixtures/seedNotes';
 import { createTestSession } from './createTestSession';
 import { injectSession } from './injectSession';
 import { makeAccount } from './makeAccount';
@@ -20,13 +21,17 @@ export async function setupOnline(
   page: Page,
   seeds: SeedNote[] = [{ title: 'First note', content: '<p>First body</p>' }],
   visible = seeds[0].title!,
+  /** Adds to what was seeded, before the app has seen it. */
+  prepare?: (seeded: SeededNote[], address: Address) => Promise<unknown>,
+  { waitForCopy = true } = {},
 ) {
   const { account } = makeAccount();
   const seeded = await seedNotes(account.address, seeds);
+  await prepare?.(seeded, account.address);
   await injectSession(page, await createTestSession(account.address));
   await openWithServiceWorker(page);
   await expect(card(page, visible)).toBeVisible();
-  await waitForOfflineCopy(page, visible);
+  if (waitForCopy) await waitForOfflineCopy(page, visible);
   return { address: account.address, seeded };
 }
 
@@ -38,30 +43,46 @@ export async function openWithServiceWorker(page: Page, path = '/'): Promise<voi
   await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
 }
 
-/** Resolves once the text is in the copy of the account's data that survives a reload. */
+/** Resolves once this device's copy of the account is complete and holds the text. */
 export async function waitForOfflineCopy(page: Page, text: string): Promise<void> {
-  await expect.poll(() => offlineCopyHolds(page, text)).toBe(true);
+  await expect.poll(() => offlineCopyHolds(page, text, { complete: true })).toBe(true);
 }
 
-export function offlineCopyHolds(page: Page, text: string): Promise<boolean> {
+/** Whether the text is anywhere in what this device keeps of the account: its notes, or other data. */
+export function offlineCopyHolds(page: Page, text: string, { complete = false } = {}): Promise<boolean> {
   return page.evaluate(
-    (needle) =>
-      new Promise<boolean>((resolve) => {
-        const open = indexedDB.open('signote-offline');
-        open.onerror = () => resolve(false);
-        open.onsuccess = () => {
-          const db = open.result;
-          const done = (found: boolean) => {
-            db.close();
-            resolve(found);
+    async ([needle, mustBeComplete]) => {
+      const read = (database: string, store: string) =>
+        new Promise<unknown[]>((resolve) => {
+          const open = indexedDB.open(database);
+          open.onerror = () => resolve([]);
+          open.onsuccess = () => {
+            const db = open.result;
+            const done = (found: unknown[]) => {
+              db.close();
+              resolve(found);
+            };
+            if (!db.objectStoreNames.contains(store)) return done([]);
+            const request = db.transaction(store, 'readonly').objectStore(store).getAll();
+            request.onerror = () => done([]);
+            request.onsuccess = () => done(request.result);
           };
-          if (!db.objectStoreNames.contains('query-cache')) return done(false);
-          const request = db.transaction('query-cache', 'readonly').objectStore('query-cache').getAll();
-          request.onerror = () => done(false);
-          request.onsuccess = () => done(request.result.join('').includes(needle));
-        };
-      }),
-    text,
+        });
+      // Databases are not created by looking for them.
+      const names = (await indexedDB.databases()).map(({ name }) => name);
+      const stored = async (database: string, store: string) => (names.includes(database) ? read(database, store) : []);
+      if (mustBeComplete) {
+        const copies = (await stored('signote-sync', 'copies')) as { complete: boolean }[];
+        if (!copies.some((copy) => copy.complete)) return false;
+      }
+      const found = [
+        ...(await stored('signote-sync', 'notes')),
+        ...(await stored('signote-sync', 'tags')),
+        ...(await stored('signote-offline', 'query-cache')),
+      ];
+      return JSON.stringify(found).includes(needle);
+    },
+    [text, complete] as const,
   );
 }
 

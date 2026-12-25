@@ -398,24 +398,36 @@ another device still has unsent Secrets of the erased vault, they arrive and nob
 
 ### Phase 4: everything on device
 
-- [ ] **4.1 Local store.** `signote-sync` gets `notes`, `tags` and `meta` (cursor). Filled by
-      `sync.pull` when idle and kept current after start, focus, reconnect and sending. One record per
-      note, instead of one string for the entire cache.
-- [ ] **4.2 Lists from the local store**: active, archived, tags, in the order of `buildListQuery`,
-      including snoozed notes that are due. Behind a flag for one release, compared with the server's
-      answer in the tests.
-- [ ] **4.3 Search offline**: titles of all tiers and text of Notes, by the beginning of words, titles
-      first. Online search stays with Postgres. Results will differ slightly: Postgres also matches
+- [x] **4.1 Local store.** `signote-sync` has `notes`, `tags` and `copies` (cursor and state). Filled by
+      `sync.pull` when idle and kept current after start, focus, reconnect and sending (`replica.ts`,
+      `pull.ts`). One record per note, instead of one string for the entire cache.
+- [x] **4.2 Lists from the local store**: active, archived, tags, in the order of `buildListQuery`,
+      including snoozed notes that are due (`localLists.ts`).
+- [x] **4.3 Search offline**: titles of all tiers and text of Notes, by the beginning of words, titles
+      first. Online search stays with Postgres. Results differ slightly: Postgres also matches
       word forms ("running" finds "run").
-- [ ] **4.4 Clean up locally**: expired, burned and deleted notes, by the device's own clock.
-- [ ] **4.5 A setting** under Security to keep only recent notes on this device, and the space used.
-- [ ] **4.6 Remove what it replaces**: note lists in `QueryPersister`, and `notes.` responses in the
-      service worker's cache, which are a second copy nobody looks after.
+- [x] **4.4 Clean up locally**: expired, burned and deleted notes, by the device's own clock.
+- [x] **4.5 A setting** under Security to keep only recent notes on this device, and the space used.
+- [x] **4.6 Remove what it replaces**: note lists in `QueryPersister`, and `notes.` responses in the
+      service worker's cache, which were a second copy nobody looked after.
 
-**Tests.** Unit: one set of notes and filters, run through Postgres and the local lists, gives the same
-order; pull interrupted anywhere and continued; a cursor below the floor. E2E: open the archive, a tag
-filter, a note far down the list and a search offline without having seen them before; a note deleted
-elsewhere disappears; a real sign-out leaves nothing. Measure start-up with 5,000 notes before and after.
+**Tests.** Unit: `localLists` runs one set of notes and filters through Postgres and the device and wants
+the same order; `replica` interrupts the feed anywhere, with a cursor below the floor too; the convergence
+test now follows the real feed and compares every device with the server. E2E in `offline.spec.ts`.
+
+**What turned out differently**
+
+- **The device is a second server, not the source of the lists.** Online a list is still asked of the
+  server; it only starts with what the device has (`startWithLocalPage`). Offline the same query is answered
+  from the copy. Everything above it stayed as it was, and no flag was needed.
+- **The copy holds only what the server said**, like the query cache. An answer moves a change from the
+  outbox into the copy in one transaction (`outbox.update(…, answer)`), or the change would be nowhere for a
+  moment.
+- **A page of the feed can be overtaken** by an answer or a deletion while it is on its way. The copy has a
+  version, and a page asked for under an earlier one is asked for again.
+- **An incomplete copy shows what it has but never says that there is nothing.** The same goes for a device
+  that keeps only recent notes.
+- After a key change, the whole copy is dropped and fetched again.
 
 ### Phase 5: tags
 

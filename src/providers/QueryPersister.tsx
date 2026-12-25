@@ -8,9 +8,9 @@ import { defaultShouldDehydrateQuery, useQueryClient } from '@tanstack/react-que
 import { useSession } from 'next-auth/react';
 import { persistQueryClient } from '@tanstack/react-query-persist-client';
 import { createAsyncStoragePersister } from '@tanstack/query-async-storage-persister';
-import { confirmedQueryState } from '@/lib/confirmedQueryState';
 import { queryCacheStorage } from '@/lib/idb';
 import { setOfflineCopyRead } from '@/lib/offlineCopy';
+import { isTier } from '@/lib/tiers';
 
 const MAX_AGE = 7 * 24 * 60 * 60 * 1000; // 7 days — matches session maxAge
 
@@ -51,21 +51,18 @@ export default function QueryPersister() {
 
     const [unsubscribe, restoredPromise] = persistQueryClient({
       queryClient,
-      persister: {
-        ...persister,
-        persistClient: (client) =>
-          persister.persistClient({
-            ...client,
-            clientState: confirmedQueryState(queryClient, client.clientState),
-          }),
-      },
+      persister,
       maxAge: MAX_AGE,
       // A single browser can sign into accounts that legitimately own the same
       // portable ids. Never hydrate one account's snapshot into another.
       buster: `${QUERY_DATA_VERSION}:${session.user.id}`,
       // The app also dehydrates pending queries for React rendering. Only
       // successful reads belong in the persistent JSON snapshot.
-      dehydrateOptions: { shouldDehydrateMutation: () => false, shouldDehydrateQuery: defaultShouldDehydrateQuery },
+      // Lists of notes have a copy of their own, see `lib/sync/replica.ts`.
+      dehydrateOptions: {
+        shouldDehydrateMutation: () => false,
+        shouldDehydrateQuery: (query) => !isTier(query.queryKey[0]) && defaultShouldDehydrateQuery(query),
+      },
       // NOTE Phase 3: if a TanStack Query key for encryption material is added,
       // add a shouldDehydrateQuery filter here to exclude it from IDB.
     });

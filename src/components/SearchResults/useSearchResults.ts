@@ -6,6 +6,7 @@ import type { TierCount, TierSet } from '@/components/TierToggle/TierToggle';
 import { useEncryption } from '@/contexts/EncryptionContext';
 import { useAvailability } from '@/hooks/useAvailability';
 import { useNotes, useSeals, useSecrets } from '@/hooks/useNotes';
+import { isOnline } from '@/lib/connectivity';
 
 type SearchParams = {
   /** Already trimmed. */
@@ -47,7 +48,8 @@ function useTierResults<T>(
     count,
     isLoading: shown && isLoading,
     unavailable: shown && unavailable,
-    hasMore: query.hasNextPage,
+    // Offline this device answers. If it cannot, asking again changes nothing.
+    hasMore: query.hasNextPage && !(query.isFetchNextPageError && !isOnline()),
     isLoadingMore: query.isFetchingNextPage,
     loadMore: () => void query.fetchNextPage(),
   };

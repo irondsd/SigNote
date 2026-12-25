@@ -3,6 +3,7 @@ import '@/test/idb';
 
 import { applyOps, showNote } from '../applyPending';
 import { createSync, type SyncDeps } from '../engine';
+import { openSyncDatabase } from '../database';
 import { openOutbox, type Outbox } from '../outbox';
 import { addOp, recreate, rewrite, settle, supersede } from '../queue';
 import type { Answer, Change, NoteQueue, PendingOp, Row } from '../types';
@@ -141,7 +142,7 @@ describe('the engine', () => {
   let names = 0;
   let outbox: Outbox;
   beforeEach(() => {
-    outbox = openOutbox(`keys-${++names}`);
+    outbox = openOutbox(openSyncDatabase(`keys-${++names}`));
   });
   afterEach(() => outbox.close());
 

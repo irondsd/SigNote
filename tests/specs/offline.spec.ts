@@ -15,7 +15,12 @@ import {
   waitForOfflineCopy,
 } from '../utils/offline';
 import { seedEncryptionProfile } from '../fixtures/seedEncryptionProfile';
+import type { SeedNote } from '../fixtures/seedNotes';
 import { seedSecrets } from '../fixtures/seedSecrets';
+import { seedTags } from '../fixtures/seedTags';
+import { testDb } from '../fixtures/db';
+import { noteTags } from '../../src/db/schema';
+import { trpcPost } from '../utils/trpc';
 
 test.describe.configure({ mode: 'parallel' });
 test.use({ serviceWorkers: 'allow' });
@@ -73,9 +78,101 @@ test.describe('opening the app offline', () => {
   });
 });
 
+test.describe('without having looked at it before', () => {
+  const many = Array.from({ length: 45 }, (_, i) => ({ title: `Note ${i + 1} of many` }));
+
+  test('the archive, a tag, the end of a long list and a search open offline', async ({ page, context }) => {
+    await setup(
+      page,
+      [{ title: 'Archived one', archived: true }, { title: 'Recipe', content: '<p>Two cups of flour</p>' }, ...many],
+      'Note 45 of many',
+      async (seeded, address) => {
+        const [tag] = await seedTags(address, [{ name: 'cooking' }]);
+        const recipe = seeded.find(({ title }) => title === 'Recipe')!;
+        await testDb()
+          .insert(noteTags)
+          .values({ userId: recipe.userId, noteId: recipe.id, tagId: tag.id, sortOrder: 0 });
+      },
+    );
+    await goOffline(context);
+    await page.reload();
+
+    await expect(card(page, 'Note 45 of many')).toBeVisible();
+    await expect(card(page, 'Recipe')).toHaveCount(0);
+    await expect(async () => {
+      await page.mouse.wheel(0, 5_000);
+      await expect(card(page, 'Recipe')).toBeVisible({ timeout: 500 });
+    }).toPass();
+
+    await page.goto('/archive');
+    await expect(card(page, 'Archived one')).toBeVisible();
+
+    await page.goto('/search?q=flour');
+    await expect(card(page, 'Recipe')).toBeVisible();
+    await expect(card(page, 'Note 1 of many')).toHaveCount(0);
+    await page.goto('/search?q=nothing-like-this');
+    await expect(page.getByText('No results found')).toBeVisible();
+
+    await page.goto('/tags');
+    await page.getByText('cooking').first().click();
+    await expect(card(page, 'Recipe')).toBeVisible();
+    await expect(card(page, 'Note 1 of many')).toHaveCount(0);
+  });
+
+  test('an empty archive says so', async ({ page, context }) => {
+    await setup(page);
+    await goOffline(context);
+    await page.goto('/archive');
+    await expect(page.getByText('Your archive is empty')).toBeVisible();
+  });
+});
+
+test('a note deleted on another device is gone here too', async ({ page, context }) => {
+  const { seeded } = await setup(page, [{ title: 'First note' }, { title: 'Deleted elsewhere' }]);
+  await trpcPost(page.request, 'notes.delete', { id: seeded[1]._id });
+  // Coming back to the app is what makes it look.
+  await page.reload();
+  await expect.poll(() => offlineCopyHolds(page, 'Deleted elsewhere')).toBe(false);
+  await goOffline(context);
+  await page.reload();
+  await expect(card(page, 'First note')).toBeVisible();
+  await expect(card(page, 'Deleted elsewhere')).toHaveCount(0);
+});
+
+test('a device can keep only recent notes', async ({ page, context }) => {
+  const longAgo = new Date(Date.now() - 200 * 24 * 60 * 60 * 1000);
+  await setup(page, [{ title: 'First note' }, { title: 'Old one', updatedAt: longAgo }]);
+  expect(await offlineCopyHolds(page, 'Old one')).toBe(true);
+  await page.goto('/profile');
+  await page.getByTestId('pref-recent-only').click();
+  await expect.poll(() => offlineCopyHolds(page, 'Old one')).toBe(false);
+  expect(await offlineCopyHolds(page, 'First note')).toBe(true);
+
+  // Online nothing changes.
+  await page.goto('/');
+  await expect(card(page, 'Old one')).toBeVisible();
+  await goOffline(context);
+  await page.reload();
+  await expect(card(page, 'First note')).toBeVisible();
+  await expect(card(page, 'Old one')).toHaveCount(0);
+  await page.goto('/search?q=old');
+  await expect(notAvailable(page)).toContainText('Not all of your notes are here');
+
+  await goOnline(context);
+  await page.goto('/profile');
+  await page.getByTestId('pref-recent-only').click();
+  await waitForOfflineCopy(page, 'Old one');
+});
+
 test.describe('what is not on this device', () => {
+  /** Signed in, but the copy for offline use never arrives. */
+  const setupWithoutCopy = async (page: Page, seeds: SeedNote[], visible?: string) => {
+    await loseRequests(page, '**/api/trpc/sync.pull**');
+    return setup(page, seeds, visible, undefined, { waitForCopy: false });
+  };
+
   test('the archive is "not downloaded", not empty, and arrives with the connection', async ({ page, context }) => {
-    await setup(page, [{ title: 'First note' }, { title: 'Archived one', archived: true }]);
+    await setupWithoutCopy(page, [{ title: 'First note' }, { title: 'Archived one', archived: true }]);
     await goOffline(context);
 
     await page.getByRole('link', { name: 'Archive' }).click();
@@ -85,18 +182,6 @@ test.describe('what is not on this device', () => {
     await goOnline(context);
     await expect(card(page, 'Archived one')).toBeVisible({ timeout: 15_000 });
     await expect(notAvailable(page)).toBeHidden();
-  });
-
-  test('an archive that really is empty still says so', async ({ page, context }) => {
-    await setup(page);
-    await page.goto('/archive');
-    await expect(page.getByText('Your archive is empty')).toBeVisible();
-    // The end of that list's key, which marks its answer as stored.
-    await waitForOfflineCopy(page, '"archived",""]');
-
-    await goOffline(context);
-    await page.reload();
-    await expect(page.getByText('Your archive is empty')).toBeVisible();
   });
 
   test('Secrets does not offer to set up encryption that may exist', async ({ page, context }) => {
@@ -114,11 +199,11 @@ test.describe('what is not on this device', () => {
   });
 
   test('search does not claim there is nothing', async ({ page, context }) => {
-    await setup(page);
+    await setupWithoutCopy(page, [{ title: 'First note' }]);
     await goOffline(context);
 
     await page.goto('/search?q=first');
-    await expect(page.getByRole('heading', { name: "Can't search right now" })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Not found on this device' })).toBeVisible();
     await expect(page.getByText('No results found')).toBeHidden();
 
     await goOnline(context);
@@ -126,14 +211,13 @@ test.describe('what is not on this device', () => {
   });
 
   test('a longer list says that the rest is still to come', async ({ page, context }) => {
-    await setup(
-      page,
-      Array.from({ length: 45 }, (_, i) => ({ title: `Note ${i + 1} of many` })),
-      'Note 45 of many',
-    );
+    const seeds = Array.from({ length: 45 }, (_, i) => ({ title: `Note ${i + 1} of many` }));
+    await setupWithoutCopy(page, seeds, 'Note 45 of many');
     await goOffline(context);
-    await page.reload();
-    await expect(page.getByText(/You have more notes/)).toBeVisible();
+    await expect(async () => {
+      await page.mouse.wheel(0, 5_000);
+      await expect(page.getByText(/You have more notes/)).toBeVisible({ timeout: 500 });
+    }).toPass();
   });
 });
 

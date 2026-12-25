@@ -31,6 +31,7 @@ function readTagFilter(filter: string) {
 export function readTierQueryKey([, , view, search, tagFilter]: QueryKey) {
   return {
     view: view as TierView,
+    search: typeof search === 'string' ? search : '',
     /** Ordered by relevance rather than by pin and position. */
     isSearch: !!search,
     /** Shows a subset of its view, which only the server can decide. */

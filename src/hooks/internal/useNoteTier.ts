@@ -1,6 +1,7 @@
 import { hashKey, useInfiniteQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 import { useSession } from 'next-auth/react';
+import { isOnline } from '@/lib/connectivity';
 import { useTierQueues } from '@/hooks/usePendingChanges';
 import { layPendingOver } from '@/lib/sync/applyPending';
 import { hasMorePages } from '@/lib/sync/queryLists';
@@ -25,7 +26,10 @@ export const useNoteTier = <T extends Tier>(tier: T, params: TierListParams) => 
     return () => clearTimeout(timeout);
   }, [search]);
 
-  const refreshWhenIdle = (): 'always' | false => (client.isMutating({ mutationKey: [tier] }) === 0 ? 'always' : false);
+  // The device has nothing newer to say than what it already showed.
+  const refreshWhenOnline = (): 'always' | false => (isOnline() ? 'always' : false);
+  const refreshWhenIdle = (): 'always' | false =>
+    client.isMutating({ mutationKey: [tier] }) === 0 ? refreshWhenOnline() : false;
 
   const options = tierQueryOptions(tier, userId, { ...filters, search: debouncedSearch });
   const { queryKey } = options;
@@ -44,6 +48,7 @@ export const useNoteTier = <T extends Tier>(tier: T, params: TierListParams) => 
   return useInfiniteQuery({
     ...options,
     select,
+    refetchOnMount: refreshWhenOnline,
     // Another device can change a fresh list. During an optimistic write,
     // let its settled handler refresh instead of overwriting local edits.
     refetchOnWindowFocus: refreshWhenIdle,

@@ -11,13 +11,17 @@ import { encryptionStates, notes, noteVersions, secretNotes, secretNoteVersions,
 import { ENCRYPTION_GENERATION_HEADER } from '@/lib/encryptionGeneration';
 import { notesRouter } from '@/server/routers/notes';
 import { secretsRouter } from '@/server/routers/secrets';
+import { syncRouter } from '@/server/routers/sync';
 import { tagsRouter } from '@/server/routers/tags';
 import { advance, useManualClock } from '@/test/clock';
 import { resetTestDb, setupTestDb, teardownTestDb } from '@/test/db';
 import { randomFrom } from '@/test/random';
 import { showNote } from '../applyPending';
 import { createSync, type AddInput, type SyncEngine } from '../engine';
+import { openSyncDatabase } from '../database';
 import { openOutbox, type Outbox } from '../outbox';
+import { createPuller, type Puller } from '../pull';
+import { openReplica, type Replica } from '../replica';
 import { sendOp } from '../transport';
 import type { Change, NoteText, PendingOp, Row, TextSource } from '../types';
 
@@ -122,12 +126,14 @@ class Crash extends Error {}
 function makeDevice(tier: Tier, name: string, clockError: number, random: () => number, network: { bad: boolean }) {
   const pick = <T>(items: T[]): T | undefined => items[Math.floor(random() * items.length)];
   let outbox: Outbox;
+  let replica: Replica;
+  let pull: Puller;
   let engine: SyncEngine;
   let crashIn = Infinity;
   /** The generation this device is at. */
   let known = 0;
   const api = apiFor(tier, () => known);
-  /** What the lists hold: the server's answers, without anything pending. */
+  /** What this device's copy holds: what the server said, without anything pending. */
   let rows = new Map<string, Row>();
   let editors: Editor[] = [];
 
@@ -141,8 +147,13 @@ function makeDevice(tier: Tier, name: string, clockError: number, random: () => 
     }
   };
 
+  const readCopy = async () => {
+    rows = new Map((await replica.rows(OWNER, tier)).map((note) => [note._id, note]));
+  };
+
   const start = async () => {
-    const opened = openOutbox(`convergence-${tier}-${name}`);
+    const database = openSyncDatabase(`convergence-${tier}-${name}`);
+    const opened = openOutbox(database);
     /** The app can disappear between any two accesses to the disk. */
     const mayCrash =
       <A extends unknown[], R>(work: (...args: A) => Promise<R>) =>
@@ -152,6 +163,16 @@ function makeDevice(tier: Tier, name: string, clockError: number, random: () => 
         return work(...args);
       };
     outbox = { ...opened, all: mayCrash(opened.all), update: mayCrash(opened.update) as Outbox['update'] };
+    const copy = openReplica(database);
+    replica = { ...copy, apply: mayCrash(copy.apply) };
+    pull = createPuller({
+      userId: OWNER,
+      replica,
+      fetchPage: async (cursor) => {
+        if (network.bad && random() < 0.2) throw new Error('request lost');
+        return overTheWire(await syncRouter.createCaller(ctx(known) as never).pull({ cursor })) as never;
+      },
+    });
     engine = createSync({
       userId: OWNER,
       outbox,
@@ -164,15 +185,12 @@ function makeDevice(tier: Tier, name: string, clockError: number, random: () => 
         if (luck < 0.4) throw new Error('answer lost');
         return answer;
       },
-      onEvent: (event) => {
-        if (event.type !== 'answered') return;
-        const { noteId, answer } = event;
-        const listed = rows.get(noteId);
-        if (!answer.note) rows.delete(noteId);
-        else if ((answer.note.rev ?? 0) >= (listed?.rev ?? -1)) rows.set(noteId, answer.note);
+      onEvent: async (event) => {
+        if (event.type === 'answered') await readCopy();
       },
     });
     await engine.reload();
+    await readCopy();
   };
 
   const stuck = () => engine.queues().filter(({ ops }) => ops[0].state === 'blocked');
@@ -203,15 +221,12 @@ function makeDevice(tier: Tier, name: string, clockError: number, random: () => 
       editors = [];
       await start();
     },
-    /** Learns of a key change, as every request would tell it, and reads the lists. */
+    /** Learns of a key change, as every request would tell it, and follows the change feed. */
     async refresh() {
+      if (known !== generation) await replica.clear(OWNER);
       known = generation;
-      const caller = callerFor(tier, known);
-      const all = overTheWire([
-        ...(await caller.list({ archived: false, limit: 100 })),
-        ...(await caller.list({ archived: true, limit: 100 })),
-      ]) as unknown as Row[];
-      rows = new Map(all.map((note) => [note._id, note]));
+      await pull().catch(ignoreCrash);
+      await readCopy();
     },
     push: () => engine.push().catch(ignoreCrash),
     crashSoon() {
@@ -460,6 +475,13 @@ it.each(CASES)('nothing is lost and everyone agrees in the end (%s, seed %i)', a
   const inQuestion = new Set(shown.flatMap((rows) => rows.filter(({ pending }) => pending).map(({ _id }) => _id)));
   const [first, ...others] = shown.map((rows) => rows.filter(({ _id }) => !inQuestion.has(_id)));
   for (const other of others) expect(other).toEqual(first);
+  const server = callerFor(tier, generation);
+  const listed = overTheWire([
+    ...(await server.list({ archived: false, limit: 500 })),
+    ...(await server.list({ archived: true, limit: 500 })),
+  ]) as unknown as Row[];
+  const onServer = listed.filter(({ _id }) => !inQuestion.has(_id)).sort((a, b) => (a._id < b._id ? -1 : 1));
+  expect(first).toEqual(onServer);
 
   // Nothing lost.
   const heads = await db.select().from(headTable);

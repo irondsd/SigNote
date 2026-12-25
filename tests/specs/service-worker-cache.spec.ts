@@ -16,28 +16,30 @@ import { injectSession } from '../utils/injectSession';
 import { seedNotes } from '../fixtures/seedNotes';
 import { seedEncryptionProfile } from '../fixtures/seedEncryptionProfile';
 import { SecretsPage } from '../pages/SecretsPage';
-import { trpcQuery } from '../utils/trpc';
+import { trpcPost, trpcQuery } from '../utils/trpc';
 import { setSecurityPreference } from '../utils/securityPreference';
 
 test.describe.configure({ mode: 'parallel' });
 
+const NAME_URL = '/api/trpc/profile.displayName';
 const NOTES_URL = '/api/trpc/notes.list?input=%7B%7D';
 
 test.describe('service worker cache', () => {
   test.use({ serviceWorkers: 'allow' });
 
   test('sign-out purges cached account data from Cache Storage', async ({ page, context }) => {
-    const sentinel = `SW_CACHE_PROBE_${crypto.randomUUID()}`;
+    const sentinel = `probe ${crypto.randomUUID().slice(0, 8)}`;
     const account = makeAccount().account;
-    await seedNotes(account.address, [{ title: 'Cache probe', content: sentinel }]);
+    await seedNotes(account.address, [{ title: 'Cache probe', content: 'NOTE_PROBE' }]);
     await injectSession(page, await createTestSession(account.address));
+    await trpcPost(page.request, 'profile.setDisplayName', { displayName: sentinel });
 
     // Install and take control, then prime the runtime cache.
     await page.goto('/');
     await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
     await page.reload();
     await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
-    await page.evaluate(async (url) => (await fetch(url)).json(), NOTES_URL);
+    for (const url of [NAME_URL, NOTES_URL]) await page.evaluate(async (url) => (await fetch(url)).json(), url);
 
     const cacheHolds = (needle: string) =>
       page.evaluate(async (probe) => {
@@ -52,6 +54,8 @@ test.describe('service worker cache', () => {
       }, needle);
 
     await expect.poll(() => cacheHolds(sentinel)).toBe(true);
+    // Notes have a copy of their own, which hears of deletions. This one would not.
+    expect(await cacheHolds('NOTE_PROBE')).toBe(false);
 
     const { csrfToken } = await (await page.request.get('/api/auth/csrf')).json();
     await page.request.post('/api/auth/signout', { form: { csrfToken, json: 'true' } });
@@ -72,7 +76,7 @@ test.describe('service worker cache', () => {
       } catch {
         return null;
       }
-    }, NOTES_URL);
+    }, NAME_URL);
     await context.setOffline(false);
 
     expect(offlineBody ?? '').not.toContain(sentinel);

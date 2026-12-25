@@ -161,9 +161,14 @@ destroyed itself.
 Notes are changed on the device first and sent from there, online or not (`src/lib/sync/`, without React):
 `outbox` (IndexedDB, one record per note), `queue` (what a new change or an answer does to that record),
 `applyPending` (what a list shows meanwhile), `engine` (sending), `client` (the app's one engine).
+The same database holds this device's copy of the account: `replica`, filled from the change feed by `pull`,
+and read by `localLists` when there is no connection.
 
 - **The query cache holds only what the server said.** `useNoteTier` lays pending changes on top. Don't write
   optimistic values into the cache: they would be shown twice or survive a refusal.
+- **So does the copy.** `outbox.update` with the server's answer moves a change into it in one step. A write for
+  an account without a `CopyState` is ignored, so that nothing comes back after signing out.
+- **`localLists.ts` must agree with `buildListQuery`** in `src/db/tierSearch.ts`; `localLists.test.ts` compares them.
 - **A mutation succeeds once the change is on disk.** Work the server does with a note, such as restoring a
   version or moving it up a tier, first waits for `settleNote`.
 - **A change that was sent is never altered or dropped before its answer**: the server may have applied it.

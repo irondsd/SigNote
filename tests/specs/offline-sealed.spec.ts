@@ -103,15 +103,17 @@ test('write and edit offline, close the app, unlock it again, and send everythin
   expect(await decryptSealHead(seal._id, mekBytes)).toContain('sealed on a train');
 });
 
-test('a locked vault can still be sorted and cleared up offline', async ({ page, context }) => {
+test('a Seal is deleted offline while the vault is locked', async ({ page, context }) => {
   await setup(page);
   await new SecretsPage(page).lock();
+  await goTo(page, '/seals');
+  await expect(card(page, 'Will')).toBeVisible();
   await goOffline(context);
-  await card(page, 'Bank').click();
+  await card(page, 'Will').click();
   await clickModalButton(page, 'delete-btn');
-  await expect(card(page, 'Bank')).toHaveCount(0);
+  await expect(card(page, 'Will')).toHaveCount(0);
   await goOnline(context);
-  await expect.poll(() => listed(page, 'secrets')).toEqual([]);
+  await expect.poll(() => listed(page, 'seals')).toEqual([]);
 });
 
 /** Another device of the account. */
@@ -150,8 +152,8 @@ test('an edit made before the keys were replaced elsewhere is opened with the ol
   await expect(change).toContainText('Bank');
   await expect(change).not.toContainText('written with');
   await change.getByRole('button', { name: 'Open with the old passphrase' }).click();
-  await change.getByLabel('Passphrase before the key change').fill(RotationPage.PASSPHRASE);
-  await change.getByLabel('Passphrase now').fill(RotationPage.NEW_PASSPHRASE);
+  await change.getByLabel('Passphrase before the key change', { exact: true }).fill(RotationPage.PASSPHRASE);
+  await change.getByLabel('Passphrase now', { exact: true }).fill(RotationPage.NEW_PASSPHRASE);
   await change.getByRole('button', { name: 'Encrypt and send' }).click();
   await expect(change).toHaveCount(0, { timeout: 30_000 });
   await page.getByTestId('changes-dialog').getByRole('button', { name: 'Close' }).click();
@@ -164,12 +166,16 @@ test('an edit made before the keys were replaced elsewhere is opened with the ol
 test('a Secret edited on two devices keeps both texts', async ({ page, context }) => {
   const { secret, mekBytes } = await setup(page);
   await goOffline(context);
-  // Any ciphertext the server has not seen will do: what the other device wrote.
-  await trpcPost(page.request, 'secrets.update', { id: secret.id, encryptedBody: secret.encryptedBody });
+  // What the other device wrote, encrypted under the same key by way of another account's Secret.
+  const phone = '<p>from the phone</p>';
+  const [{ encryptedBody }] = await seedSecrets(makeAccount().account.address, mekBytes, [{ content: phone }]);
+  const sent = await trpcPost(page.request, 'secrets.update', { id: secret.id, encryptedBody });
+  expect(sent.ok()).toBe(true);
   await edit(page, 'Bank', 'from the laptop');
   await goOnline(context);
   await expect(page.getByText('“Bank” was also edited on another device')).toBeVisible({ timeout: 20_000 });
   expect(await decryptSecretHead(secret.id, mekBytes)).toContain('from the laptop');
   const versions = await (await trpcGet(page.request, 'secrets.versions.list', { id: secret.id })).json();
-  expect(await decryptSecretVersion(versions[0]._id, mekBytes)).toContain('old secret');
+  const texts = await Promise.all(versions.map(({ _id }: { _id: string }) => decryptSecretVersion(_id, mekBytes)));
+  expect(texts.join()).toContain('from the phone');
 });

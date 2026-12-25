@@ -2,13 +2,16 @@ import { activeAccountScope } from '@/lib/accountScope';
 import { clearAllStoredMaterial, type StoredMaterial } from '@/lib/encryptionMaterialStore';
 import { isOnline, subscribeConnectivity } from '@/lib/connectivity';
 import { requestPersistentStorage } from '@/lib/otpStore';
+import { scheduleIdle } from '@/lib/scheduleIdle';
 import { TIERS, type Tier } from '@/lib/tiers';
 import { trpcClient } from '@/lib/trpcClient';
 import { getQueryClient } from '@/utils/getQueryClient';
 import { createSync, type AddInput, type SyncDeps, type SyncEngine, type TabMessage } from './engine';
-import { openOutbox } from './outbox';
+import { createPuller, type Puller } from './pull';
 import { knownNote, showAnswer } from './queryLists';
 import { everyOp } from './queue';
+import { recentDays, setRecentOnly } from './recentDays';
+import { outbox, replica, SYNC_NAME as NAME } from './stores';
 import { sendOp } from './transport';
 import { vaultGeneration } from './sealed';
 import { tellUser } from './notices';
@@ -16,11 +19,12 @@ import type { NoteQueue, NoteText } from './types';
 
 /** The app's one engine: that of the signed-in account. */
 
-const NAME = 'signote-sync';
+/** The least time between two looks at the change feed that nothing in particular calls for. */
+const PULL_INTERVAL_MS = 15_000;
 
-const outbox = openOutbox(NAME);
 const listeners = new Set<() => void>();
 let engine: SyncEngine | null = null;
+let puller: { userId: string; pull: Puller; at: number } | null = null;
 
 const exclusively =
   (userId: string): SyncDeps['exclusively'] =>
@@ -57,6 +61,7 @@ function engineFor(userId: string): SyncEngine {
       const queryClient = getQueryClient();
       if (event.type === 'answered') await showAnswer(queryClient, userId, event);
       if (event.type === 'caughtUp') {
+        void pullChanges();
         for (const tier of TIERS) void queryClient.invalidateQueries({ queryKey: [tier] });
       }
       tellUser(event);
@@ -67,18 +72,73 @@ function engineFor(userId: string): SyncEngine {
   return next;
 }
 
-/** Reads what is waiting for this account and keeps sending it. Returns how to stop. */
+const isActive = (userId: string) => activeAccountScope().userId === userId;
+
+function pullerFor(userId: string) {
+  if (puller?.userId === userId) return puller;
+  puller = {
+    userId,
+    at: 0,
+    pull: createPuller({
+      userId,
+      replica,
+      fetchPage: (cursor) => trpcClient.sync.pull.query({ cursor }),
+      isOnline,
+      isActive: () => isActive(userId),
+      recentDays,
+      async unlessBusy(work) {
+        // Without locks two tabs may both ask. The copy takes each page only once.
+        if (typeof navigator === 'undefined' || !navigator.locks) return work();
+        await navigator.locks.request(`${NAME}:pull:${userId}`, { ifAvailable: true }, (lock) =>
+          lock ? work() : undefined,
+        );
+      },
+    }),
+  };
+  return puller;
+}
+
+/** Brings this device's copy up to date. What cannot be fetched now is fetched on the next occasion. */
+export async function pullChanges(): Promise<void> {
+  const { userId } = activeAccountScope();
+  if (!userId) return;
+  const current = pullerFor(userId);
+  current.at = Date.now();
+  await current.pull().catch(() => undefined);
+}
+
+/** Changes how much this device keeps, and makes it so at once. */
+export async function keepRecentOnly(only: boolean): Promise<void> {
+  setRecentOnly(only);
+  await pullChanges();
+}
+
+function pullIfDue(): void {
+  const { userId } = activeAccountScope();
+  if (userId && Date.now() - pullerFor(userId).at >= PULL_INTERVAL_MS) void pullChanges();
+}
+
+/**
+ * Keeps this device and the account the same: sends what is waiting, and gets
+ * what is new. Returns how to stop.
+ */
 export function startSync(userId: string): () => void {
   const current = engineFor(userId);
   const push = () => void current.push().catch(() => undefined);
-  const onVisible = () => {
-    if (document.visibilityState === 'visible') push();
+  const onReturn = () => {
+    if (document.visibilityState !== 'visible') return;
+    push();
+    pullIfDue();
   };
   const unsubscribe = subscribeConnectivity(() => {
-    if (isOnline()) push();
+    if (!isOnline()) return;
+    push();
+    void pullChanges();
   });
-  document.addEventListener('visibilitychange', onVisible);
-  window.addEventListener('focus', push);
+  document.addEventListener('visibilitychange', onReturn);
+  window.addEventListener('focus', onReturn);
+  // What is on screen comes first.
+  const cancelFirstPull = scheduleIdle(() => void pullChanges());
   void current
     .reload()
     .catch(() => undefined)
@@ -86,8 +146,9 @@ export function startSync(userId: string): () => void {
 
   return () => {
     unsubscribe();
-    document.removeEventListener('visibilitychange', onVisible);
-    window.removeEventListener('focus', push);
+    cancelFirstPull();
+    document.removeEventListener('visibilitychange', onReturn);
+    window.removeEventListener('focus', onReturn);
     current.stop();
     if (engine === current) {
       engine = null;
@@ -140,8 +201,9 @@ export async function discardChange(queue: NoteQueue, opId: string): Promise<voi
   await dropUnusedKeys(queue.userId);
 }
 
-/** Everything unsent of this account, or of some tiers, for good. */
+/** Everything unsent of this account, or of some tiers, for good. The copy goes too, and is fetched again if there is a use for it. */
 export async function forgetChanges(userId: string, tiers?: readonly Tier[]): Promise<void> {
+  await replica.clear(userId);
   if (engine?.userId === userId) await engine.clear(tiers);
   else await outbox.clear(userId, tiers);
 }

@@ -1,3 +1,4 @@
+import type { TagColor } from '@/config/noteStyles';
 import type { RouterOutputs } from './routerOutputs';
 
 /**
@@ -41,3 +42,6 @@ export type TierNotes = { [T in Tier]: Cached<T> };
 export type CachedNote = TierNotes['notes'];
 export type CachedSecretNote = TierNotes['secrets'];
 export type CachedSealNote = TierNotes['seals'];
+
+/** What the client uses of a tag. */
+export type ClientTag = { _id: string; name: string; color: TagColor; createdAt: string };

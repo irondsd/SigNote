@@ -4,10 +4,9 @@ import { useCallback, useMemo } from 'react';
 import { useSession } from 'next-auth/react';
 import { trpc } from '@/lib/trpc';
 import { useAvailability } from '@/hooks/useAvailability';
-import type { TagColor } from '@/config/noteStyles';
+import type { ClientTag } from '@/lib/tiers';
 
-/** What the client uses of a tag. */
-export type ClientTag = { _id: string; name: string; color: TagColor; createdAt: string };
+export type { ClientTag };
 
 const EMPTY_TAGS: ClientTag[] = [];
 const EMPTY_COUNTS: Record<string, number> = {};

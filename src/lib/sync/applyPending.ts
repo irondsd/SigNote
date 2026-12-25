@@ -3,6 +3,7 @@ import type { InfiniteData, QueryKey } from '@tanstack/react-query';
 import { belongsInView, sortTierList } from '@/lib/queryCache';
 import { readTierQueryKey } from '@/lib/tierQueryKey';
 import type { PendingMark } from '@/lib/tiers';
+import { hasTags, isOver, searchRank } from './localLists';
 import type { NoteQueue, PendingOp, Row } from './types';
 
 /**
@@ -84,9 +85,6 @@ export function markOf(ops: PendingOp[]): PendingMark {
   return ops.some((op) => op.failures > 0) ? 'waiting' : 'sending';
 }
 
-const isOver = ({ deletedAt, expiresAt }: Row, now: number) =>
-  deletedAt !== null || (expiresAt !== null && new Date(expiresAt).getTime() <= now);
-
 /** The later of two states the server reported. */
 const later = (a: Row | undefined, b: Row | null): Row | null =>
   a && b ? ((b.rev ?? -1) > (a.rev ?? -1) ? b : a) : (a ?? b);
@@ -97,15 +95,12 @@ export function showNote({ noteId, confirmed, ops }: NoteQueue, listed?: Row, no
   return row && !isOver(row, now) ? { ...row, pending: markOf(ops) } : null;
 }
 
-/** Whether the list under `queryKey` shows the note, as far as can be told here: only the server can search. */
+/** Whether the list under `queryKey` shows the note. The server finds more than a search here can. */
 function belongsInList(queryKey: QueryKey, note: Row, isListed: boolean): boolean {
   if (!belongsInView(queryKey, note)) return false;
-  const { isSearch, tagFilter } = readTierQueryKey(queryKey);
-  if (isSearch) return isListed;
-  if (!tagFilter) return true;
-  return tagFilter.mode === 'and'
-    ? tagFilter.tags.every((id) => note.tags.includes(id))
-    : tagFilter.tags.some((id) => note.tags.includes(id));
+  const { isSearch, search, tagFilter } = readTierQueryKey(queryKey);
+  if (tagFilter && !hasTags(note, tagFilter)) return false;
+  return !isSearch || isListed || searchRank(note, search) > 0;
 }
 
 type List = InfiniteData<Row[]>;
@@ -135,7 +130,12 @@ export function placeNotes(
   const added = [...notes.values()].filter(
     (note): note is Row => !!note && !listed.has(note._id) && belongsInList(queryKey, note, false),
   );
-  if (readTierQueryKey(queryKey).isSearch) return { ...list, pages };
+  if (readTierQueryKey(queryKey).isSearch) {
+    // Ordered by relevance, which only the server knows. What was just written goes first.
+    return added.length === 0
+      ? { ...list, pages }
+      : { ...list, pages: [[...added, ...(pages[0] ?? [])], ...pages.slice(1)] };
+  }
   if (added.length === 0) return sortTierList({ ...list, pages });
 
   const isAdded = new Set(added.map(({ _id }) => _id));

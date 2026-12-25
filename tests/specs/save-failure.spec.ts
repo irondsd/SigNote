@@ -37,6 +37,13 @@ const setupEncrypted = async (page: Page, startUrl?: string) => {
   return { account, mekBytes };
 };
 
+/** The app also tries again by itself, and may have been faster: then the button is gone. */
+const tryNow = (page: Page) =>
+  page
+    .getByRole('button', { name: 'Try now' })
+    .click({ timeout: 5_000 })
+    .catch(() => undefined);
+
 // PBKDF2 at 600k iterations is slow — 20s timeout on the lock button assertion
 const unlock = async (page: Page) => {
   await page.getByRole('button', { name: 'Unlock', exact: true }).click();
@@ -83,7 +90,7 @@ test.describe('a note the server failed to save', () => {
     expect(await saved(page)).toEqual([]);
 
     await recover();
-    await page.getByRole('button', { name: 'Try now' }).click();
+    await tryNow(page);
     await expect(page.getByTestId('sync-banner')).toBeHidden();
     await expect(waiting(page, 'Kept note')).toBeHidden();
     expect(await saved(page)).toEqual([
@@ -109,7 +116,7 @@ test.describe('a note the server failed to save', () => {
     expect(await saved(page)).toEqual([expect.objectContaining({ title: 'Before' })]);
 
     await recover();
-    await page.getByRole('button', { name: 'Try now' }).click();
+    await tryNow(page);
     await expect(waiting(page, 'After')).toBeHidden();
     expect(await saved(page)).toEqual([expect.objectContaining({ title: 'After' })]);
   });
@@ -158,7 +165,7 @@ for (const tier of ['secret', 'seal'] as const) {
       expect(await saved(page)).toEqual([]);
 
       await recover();
-      await page.getByRole('button', { name: 'Try now' }).click();
+      await tryNow(page);
       await expect(waiting(page, 'Kept')).toBeHidden();
       const [note, ...others] = await saved(page);
       expect(others).toEqual([]);
@@ -188,7 +195,7 @@ for (const tier of ['secret', 'seal'] as const) {
       expect(await saved(page)).toEqual([expect.objectContaining({ title: 'Before' })]);
 
       await recover();
-      await page.getByRole('button', { name: 'Try now' }).click();
+      await tryNow(page);
       await expect(waiting(page, 'After')).toBeHidden();
       const [note] = await saved(page);
       expect(note.title).toBe('After');

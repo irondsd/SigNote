@@ -32,6 +32,8 @@ export type TierGridProps<T> = {
   notes: T[];
   onLoadMore?: () => void;
   hasMore?: boolean;
+  /** The next page could not be had. */
+  moreFailed?: boolean;
   isLoadingMore?: boolean;
   showArchivedBadge?: boolean;
   isDragDisabled?: boolean;
@@ -60,6 +62,7 @@ export function BaseGrid<T extends BaseItem>({
   renderOverlayCard,
   onLoadMore,
   hasMore = false,
+  moreFailed = false,
   isLoadingMore = false,
   showArchivedBadge = false,
   isDragDisabled = false,
@@ -71,7 +74,9 @@ export function BaseGrid<T extends BaseItem>({
   const gridRef = useRef<HTMLDivElement>(null);
   const [naturalHeights, setNaturalHeights] = useState<number[] | null>(null);
   const isOnline = useOnlineStatus();
-  const sentinelRef = useLoadMoreSentinel({ onLoadMore, hasMore: hasMore && isOnline, isLoadingMore });
+  // Offline this device answers. If it cannot, asking again changes nothing.
+  const moreIsElsewhere = !isOnline && moreFailed;
+  const sentinelRef = useLoadMoreSentinel({ onLoadMore, hasMore: hasMore && !moreIsElsewhere, isLoadingMore });
   const reorder = useReorder(tier);
 
   const pointerSensor = useSensor(PointerSensor, { activationConstraint: { distance: 8 } });
@@ -158,7 +163,7 @@ export function BaseGrid<T extends BaseItem>({
 
       {hasMore && <div ref={sentinelRef} style={{ height: '1px', visibility: 'hidden', marginTop: '20px' }} />}
 
-      {hasMore && !isOnline && (
+      {hasMore && moreIsElsewhere && (
         <p className={s.moreOnline}>You have more notes. They will load when you&apos;re back online.</p>
       )}
 

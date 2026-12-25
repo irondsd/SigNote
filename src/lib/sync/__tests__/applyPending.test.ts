@@ -96,11 +96,16 @@ describe('which list shows a note', () => {
     expect(lay(ACTIVE, [queue('b', rows[1], burnt)])).toEqual(['c', 'a']);
   });
 
-  it('tag filters are applied here, searches are not', () => {
+  it('tag filters are applied here', () => {
     const tagged = [queue('b', rows[1], { kind: 'tags', tags: ['x'] })];
     expect(lay({ tags: ['x', 'y'] }, tagged, {}, [])).toEqual(['b']);
     expect(lay({ tags: ['x', 'y'], tagMode: 'and' }, tagged, {}, [])).toEqual([]);
-    expect(lay({ search: 'b' }, [queue('n', null, creation(9))], {}, [rows[2], rows[1]])).toEqual(['a', 'b']);
+  });
+
+  it('a search keeps the order of the server, and what was just written goes first', () => {
+    const search = (text: string) => lay({ search: text }, [queue('n', null, creation(9))], {}, [rows[2], rows[1]]);
+    expect(search('b')).toEqual(['a', 'b']);
+    expect(search('ne')).toEqual(['n', 'a', 'b']);
   });
 
   it('one that belongs into the part not loaded yet does not appear at the end', () => {

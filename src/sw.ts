@@ -27,11 +27,11 @@ declare const self: ServiceWorkerGlobalScope;
  * `sync.` is the change feed: an old answer would pass for "nothing new".
  *
  * `secrets.`/`seals.` also cover their `versions` sub-routers, which travel as
- * `secrets.versions.list`. The plaintext `notes.` tier is deliberately absent:
- * its rows hold no ciphertext, so a stale cached page is merely out of date
- * rather than undecryptable, and offline reading of Notes is worth keeping.
+ * `secrets.versions.list`. `notes.` hold no ciphertext, but are here for another
+ * reason: the app has its own copy of them for offline use (`lib/sync/replica.ts`),
+ * which hears of deletions. A second one in this cache would not.
  */
-const ROTATION_SENSITIVE_PROCEDURES = ['rotation.', 'encryption.', 'secrets.', 'seals.', 'otp.', 'sync.'];
+const UNCACHED_PROCEDURES = ['rotation.', 'encryption.', 'notes.', 'secrets.', 'seals.', 'otp.', 'sync.'];
 
 type VaultDownload = {
   stream: ReadableStream<Uint8Array>;
@@ -204,7 +204,7 @@ const serwist: Serwist = new Serwist({
       matcher: ({ url, sameOrigin }) =>
         sameOrigin &&
         url.pathname.startsWith('/api/trpc') &&
-        ROTATION_SENSITIVE_PROCEDURES.some((name) => url.pathname.includes(name)),
+        UNCACHED_PROCEDURES.some((name) => url.pathname.includes(name)),
       handler: new NetworkOnly(),
     },
     // Encrypted file bodies and the upload/delete routes. The offline behaviour
@@ -268,8 +268,7 @@ workerScope.addEventListener('activate', (event) => {
             pathname.includes('/rotation/') ||
             pathname.startsWith('/api/files') ||
             pathname.startsWith('/api/vault-export') ||
-            (pathname.startsWith('/api/trpc') &&
-              ROTATION_SENSITIVE_PROCEDURES.some((procedure) => pathname.includes(procedure)));
+            (pathname.startsWith('/api/trpc') && UNCACHED_PROCEDURES.some((procedure) => pathname.includes(procedure)));
           if (stale) await cache.delete(request);
         }
       }

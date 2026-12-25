@@ -21,6 +21,7 @@ import { SOFT_LOCK_TS_KEY } from '@/config/constants';
 import { forgetMaterialInUse, materialInUse } from '@/lib/encryptionMaterial';
 import { clearStoredMaterial } from '@/lib/encryptionMaterialStore';
 import { keepKeysForChanges } from '@/lib/sync/client';
+import { replica } from '@/lib/sync/stores';
 import { announceVaultRemoval, removeVault } from '@/lib/otpStore';
 import { loadDrafts, clearDraft } from '@/lib/draft';
 import { queryCacheStorage } from '@/lib/idb';
@@ -131,6 +132,9 @@ export async function reconcileToGeneration({
       ok = false;
     }
   }
+
+  // This device's copy of the Secrets and Seals is ciphertext of the old keys. It is fetched again.
+  await step(replica.clear(userId));
 
   // The persisted query cache holds whole decrypted list pages under a key with
   // no account or generation in it, so it is dropped wholesale rather than

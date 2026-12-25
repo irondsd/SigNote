@@ -2,6 +2,7 @@
 import '@/test/idb';
 
 import { createSync, PendingChangesError, type SyncDeps, type SyncEvent, type TabMessage } from '../engine';
+import { openSyncDatabase } from '../database';
 import { openOutbox, type Outbox } from '../outbox';
 import type { Answer, Change, PendingOp, Row } from '../types';
 
@@ -37,7 +38,7 @@ let names = 0;
 let outbox: Outbox;
 const engines: { stop: () => void }[] = [];
 beforeEach(() => {
-  outbox = openOutbox(`test-${++names}`);
+  outbox = openOutbox(openSyncDatabase(`test-${++names}`));
 });
 afterEach(async () => {
   for (const engine of engines.splice(0)) engine.stop();

@@ -231,10 +231,11 @@ export function createSync({
   const takeIn = async (queue: NoteQueue, op: PendingOp, answer: Answer) => {
     const { tier, noteId } = queue;
     let result = settle(queue, op.id, answer, uuidv7);
-    await outbox.update(queue, (now) => {
+    const take = (now: NoteQueue) => {
       result = settle(now, op.id, answer, uuidv7);
       return result.queue;
-    });
+    };
+    await outbox.update(queue, take, answer);
     await tell({ type: 'answered', tier, noteId, op, answer, landed: result.landed });
     const [next] = result.queue.ops;
     if (answer.outcome === 'gone' && next?.problem)
