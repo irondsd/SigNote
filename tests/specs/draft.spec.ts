@@ -7,6 +7,7 @@ import { SealsPage } from '../pages/SealsPage';
 import { clearSession } from '../utils/clearSession';
 import { trpcMutationOf } from '../utils/trpc';
 import { clickModalButton } from '../utils/settleModal';
+import { decryptDraftBody } from '../utils/vaultCrypto';
 
 test.describe.configure({ mode: 'parallel' });
 
@@ -23,6 +24,19 @@ const getDraft = (page: Page) =>
         .sort((a, b) => b.savedAt - a.savedAt)[0] ?? null
     );
   }, DRAFT_KEY);
+
+/**
+ * The stored draft's body, decrypted for a Secret or Seal.
+ *
+ * Wait for this, not for the title or for "some ciphertext": the title is typed
+ * first, so a checkpoint that lands before the body is a draft with the right
+ * title and an empty paragraph.
+ */
+const getDraftBody = async (page: Page, mekBytes?: Uint8Array): Promise<string> => {
+  const draft = await getDraft(page);
+  if (draft?.enc && mekBytes) return decryptDraftBody(draft.enc, mekBytes);
+  return draft?.content ?? '';
+};
 
 /** The whole slot as one string, so an assertion cannot miss a stray copy. */
 const readLocalStorage = (page: Page) => page.evaluate(() => JSON.stringify(localStorage));
@@ -48,7 +62,7 @@ test.describe('draft saving', () => {
     await page.keyboard.type('Draft body here');
 
     // Saving is debounced, so wait for the finished text rather than a fixed time.
-    await expect.poll(async () => (await getDraft(page))?.content ?? '').toContain('Draft body here');
+    await expect.poll(() => getDraftBody(page)).toContain('Draft body here');
 
     const draft = await getDraft(page);
     expect(draft).not.toBeNull();
@@ -85,6 +99,7 @@ test.describe('draft saving', () => {
       .toMatchObject({
         title: 'First draft',
         type: 'note',
+        content: expect.stringContaining('Content A'),
       });
 
     // Close modal (without saving) — confirm discard, then open a new one
@@ -102,16 +117,19 @@ test.describe('draft saving', () => {
       .toMatchObject({
         title: 'Second draft',
         type: 'note',
+        content: expect.stringContaining('Content B'),
       });
 
     const draft = await getDraft(page);
     expect(draft?.content).toContain('Content B');
     expect(draft?.content).not.toContain('Content A');
+    // Each editor has its own slot, so look past the newest one too.
+    await expect(readLocalStorage(page)).resolves.not.toContain('Content A');
   });
 
   test('saves draft for secrets', async ({ page }) => {
     const secretsPage = new SecretsPage(page);
-    await secretsPage.signInDirectly();
+    const { mekBytes } = await secretsPage.signInDirectly();
     await secretsPage.unlock();
 
     await page.getByRole('button', { name: 'New Secret' }).click();
@@ -120,7 +138,7 @@ test.describe('draft saving', () => {
     await page.getByTestId('note-title-input').fill('Secret Draft');
     await page.getByTestId('tiptap-editor').click();
     await page.keyboard.type('My private secret body');
-    await expect.poll(() => getDraft(page).then((d) => d?.enc?.ciphertext ?? null)).not.toBeNull();
+    await expect.poll(() => getDraftBody(page, mekBytes)).toContain('My private secret body');
 
     const draft = await getDraft(page);
     expect(draft.type).toBe('secret');
@@ -135,7 +153,7 @@ test.describe('draft saving', () => {
 
   test('saves draft for seals', async ({ page }) => {
     const sealsPage = new SealsPage(page);
-    await sealsPage.signInDirectly();
+    const { mekBytes } = await sealsPage.signInDirectly();
     await sealsPage.unlock();
 
     await page.getByRole('button', { name: 'New Seal' }).click();
@@ -144,7 +162,7 @@ test.describe('draft saving', () => {
     await page.getByTestId('note-title-input').fill('Seal Draft');
     await page.getByTestId('tiptap-editor').click();
     await page.keyboard.type('My private seal body');
-    await expect.poll(() => getDraft(page).then((d) => d?.enc?.ciphertext ?? null)).not.toBeNull();
+    await expect.poll(() => getDraftBody(page, mekBytes)).toContain('My private seal body');
 
     const draft = await getDraft(page);
     expect(draft.type).toBe('seal');
@@ -169,7 +187,7 @@ test.describe('discard clears draft', () => {
     await page.keyboard.type('Some content');
 
     // Wait for debounce to save the draft
-    await expect.poll(() => getDraft(page), { timeout: 5000 }).not.toBeNull();
+    await expect.poll(() => getDraftBody(page), { timeout: 5000 }).toContain('Some content');
 
     // Cancel → confirm dialog → Discard
     await page.getByRole('button', { name: 'Cancel' }).click();
@@ -410,21 +428,21 @@ test.describe('vault draft restore', () => {
  */
 test.describe('encrypted drafts', () => {
   /** Opens the New Secret modal and types a body, returning once it is on disk. */
-  async function typeSecretDraft(page: Page, title: string, body: string) {
+  async function typeSecretDraft(page: Page, mekBytes: Uint8Array, title: string, body: string) {
     await page.getByRole('button', { name: 'New Secret' }).click();
     await expect(page.getByTestId('note-title-input')).toBeVisible();
     await page.getByTestId('note-title-input').fill(title);
     await page.getByTestId('tiptap-editor').click();
     await page.keyboard.type(body);
-    await expect.poll(() => getDraft(page).then((d) => d?.enc?.ciphertext ?? null)).not.toBeNull();
+    await expect.poll(() => getDraftBody(page, mekBytes)).toContain(body);
   }
 
   test('a Secret draft stays ciphertext across a lock and a reload', async ({ page }) => {
     const body = 'AUDIT_ONLY_PLAINTEXT_DRAFT_85901';
     const secretsPage = new SecretsPage(page);
-    await secretsPage.signInDirectly();
+    const { mekBytes } = await secretsPage.signInDirectly();
     await secretsPage.unlock();
-    await typeSecretDraft(page, 'Draft probe', body);
+    await typeSecretDraft(page, mekBytes, 'Draft probe', body);
 
     // Hard lock, then reload: exactly the state the audit probe ended in.
     await page.evaluate(() => sessionStorage.clear());
@@ -438,7 +456,7 @@ test.describe('encrypted drafts', () => {
   test('keeps the draft encrypted while locked and resumes checkpointing after unlock', async ({ page }) => {
     const body = 'TYPED_AFTER_UNLOCK_PROBE';
     const secretsPage = new SecretsPage(page);
-    await secretsPage.signInDirectly();
+    const { mekBytes } = await secretsPage.signInDirectly();
     await secretsPage.unlock();
 
     await page.getByRole('button', { name: 'New Secret' }).click();
@@ -446,8 +464,7 @@ test.describe('encrypted drafts', () => {
     await page.getByTestId('note-title-input').fill('Locked mid-edit');
     await page.getByTestId('tiptap-editor').click();
     await page.keyboard.type('before lock');
-    await expect.poll(() => getDraft(page).then((d) => d?.enc?.ciphertext ?? null)).not.toBeNull();
-    const before = (await getDraft(page)).enc.ciphertext;
+    await expect.poll(() => getDraftBody(page, mekBytes)).toContain('before lock');
 
     // Hard lock preserves the draft, but the covered editor cannot be used
     // until the passphrase has unlocked it again.
@@ -468,16 +485,16 @@ test.describe('encrypted drafts', () => {
     await page.getByTestId('tiptap-editor').click();
     await page.keyboard.type(body);
 
-    await expect.poll(() => getDraft(page).then((d) => d?.enc?.ciphertext)).not.toBe(before);
+    await expect.poll(() => getDraftBody(page, mekBytes)).toContain(body);
     await expect(readLocalStorage(page)).resolves.not.toContain(body);
   });
 
   test('recovering after a soft lock asks for nothing', async ({ page }) => {
     const body = 'SOFT_LOCK_RECOVERY_BODY';
     const secretsPage = new SecretsPage(page);
-    await secretsPage.signInDirectly();
+    const { mekBytes } = await secretsPage.signInDirectly();
     await secretsPage.unlock();
-    await typeSecretDraft(page, 'Soft locked draft', body);
+    await typeSecretDraft(page, mekBytes, 'Soft locked draft', body);
 
     // A reload with the device share intact is a soft lock: the MEK rebuilds
     // itself, so recovery costs the user nothing it did not cost before.
@@ -493,9 +510,9 @@ test.describe('encrypted drafts', () => {
   test('recovering after a hard lock asks for the passphrase, then opens', async ({ page }) => {
     const body = 'HARD_LOCK_RECOVERY_BODY';
     const secretsPage = new SecretsPage(page);
-    await secretsPage.signInDirectly();
+    const { mekBytes } = await secretsPage.signInDirectly();
     await secretsPage.unlock();
-    await typeSecretDraft(page, 'Hard locked draft', body);
+    await typeSecretDraft(page, mekBytes, 'Hard locked draft', body);
 
     // No device share left: the same passphrase the content would need anyway.
     await page.evaluate(() => sessionStorage.clear());
