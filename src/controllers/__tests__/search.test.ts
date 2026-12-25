@@ -1,9 +1,9 @@
 import { v7 as uuidv7 } from 'uuid';
 
 import type { Db } from '@/db/client';
-import { createNote, getNotesByUserId } from '@/controllers/notes';
-import { createSecret, getSecretsByUserId } from '@/controllers/secrets';
-import { buildPrefixTsQuery } from '@/db/tier';
+import { noteTier, secretTier } from '@/db/tiers';
+
+import { buildPrefixTsQuery } from '@/db/tierSearch';
 import { resetTestDb, setupTestDb, teardownTestDb } from '@/test/db';
 
 let db: Db;
@@ -40,59 +40,59 @@ describe('buildPrefixTsQuery', () => {
 
 describe('tier search', () => {
   it('matches a word prefix, the way the old regex search did', async () => {
-    await createNote(userId, 'Groceries', '<p>milk and eggs</p>');
-    await createNote(userId, 'Unrelated', '<p>nothing here</p>');
+    await noteTier.create(userId, { title: 'Groceries', content: '<p>milk and eggs</p>' });
+    await noteTier.create(userId, { title: 'Unrelated', content: '<p>nothing here</p>' });
 
-    expect(titles(await getNotesByUserId(userId, undefined, 30, 0, 'groc'))).toEqual(['Groceries']);
+    expect(titles(await noteTier.list(userId, { search: 'groc' }))).toEqual(['Groceries']);
   });
 
   it('ranks a title hit above a body-only hit', async () => {
-    await createNote(userId, 'Shopping', '<p>we are out of milk</p>');
-    await createNote(userId, 'Milk', '<p>unrelated body</p>');
+    await noteTier.create(userId, { title: 'Shopping', content: '<p>we are out of milk</p>' });
+    await noteTier.create(userId, { title: 'Milk', content: '<p>unrelated body</p>' });
 
-    expect(titles(await getNotesByUserId(userId, undefined, 30, 0, 'milk'))).toEqual(['Milk', 'Shopping']);
+    expect(titles(await noteTier.list(userId, { search: 'milk' }))).toEqual(['Milk', 'Shopping']);
   });
 
   it('ignores the HTML tags that tier-1 content is stored as', async () => {
-    await createNote(userId, 'Note', '<p class="x"><strong>visible</strong></p>');
+    await noteTier.create(userId, { title: 'Note', content: '<p class="x"><strong>visible</strong></p>' });
 
-    expect(await getNotesByUserId(userId, undefined, 30, 0, 'strong')).toHaveLength(0);
-    expect(titles(await getNotesByUserId(userId, undefined, 30, 0, 'visible'))).toEqual(['Note']);
+    expect(await noteTier.list(userId, { search: 'strong' })).toHaveLength(0);
+    expect(titles(await noteTier.list(userId, { search: 'visible' }))).toEqual(['Note']);
   });
 
   it('stems, so a search for one form finds the other', async () => {
-    await createNote(userId, 'Running', '<p>a jog</p>');
+    await noteTier.create(userId, { title: 'Running', content: '<p>a jog</p>' });
 
-    expect(titles(await getNotesByUserId(userId, undefined, 30, 0, 'run'))).toEqual(['Running']);
+    expect(titles(await noteTier.list(userId, { search: 'run' }))).toEqual(['Running']);
   });
 
   it('requires every term to match', async () => {
-    await createNote(userId, 'Milk', '<p>dairy</p>');
-    await createNote(userId, 'Bread', '<p>bakery</p>');
+    await noteTier.create(userId, { title: 'Milk', content: '<p>dairy</p>' });
+    await noteTier.create(userId, { title: 'Bread', content: '<p>bakery</p>' });
 
-    expect(await getNotesByUserId(userId, undefined, 30, 0, 'milk bread')).toHaveLength(0);
-    expect(titles(await getNotesByUserId(userId, undefined, 30, 0, 'milk dairy'))).toEqual(['Milk']);
+    expect(await noteTier.list(userId, { search: 'milk bread' })).toHaveLength(0);
+    expect(titles(await noteTier.list(userId, { search: 'milk dairy' }))).toEqual(['Milk']);
   });
 
   it('searches a secret by its plaintext title only — never the ciphertext', async () => {
     const body = { alg: 'A256GCM' as const, iv: 'aXY=', ciphertext: 'c2VjcmV0' };
-    await createSecret(userId, 'Passport', body);
+    await secretTier.create(userId, { title: 'Passport', encryptedBody: body });
 
-    expect(titles(await getSecretsByUserId(userId, undefined, 30, 0, 'passp'))).toEqual(['Passport']);
-    expect(await getSecretsByUserId(userId, undefined, 30, 0, 'c2VjcmV0')).toHaveLength(0);
+    expect(titles(await secretTier.list(userId, { search: 'passp' }))).toEqual(['Passport']);
+    expect(await secretTier.list(userId, { search: 'c2VjcmV0' })).toHaveLength(0);
   });
 
   it('matches nothing when the search reduces to no searchable terms', async () => {
-    await createNote(userId, 'Anything', '<p>body</p>');
+    await noteTier.create(userId, { title: 'Anything', content: '<p>body</p>' });
 
-    expect(await getNotesByUserId(userId, undefined, 30, 0, '!!!')).toHaveLength(0);
+    expect(await noteTier.list(userId, { search: '!!!' })).toHaveLength(0);
   });
 
   it('keeps pinned notes on top regardless of relevance', async () => {
-    const shopping = await createNote(userId, 'Shopping', '<p>out of milk</p>');
-    await createNote(userId, 'Milk', '<p>unrelated</p>');
-    await import('@/controllers/notes').then((m) => m.noteOps.applyPatch(userId, shopping._id, { pinned: true }));
+    const shopping = await noteTier.create(userId, { title: 'Shopping', content: '<p>out of milk</p>' });
+    await noteTier.create(userId, { title: 'Milk', content: '<p>unrelated</p>' });
+    await noteTier.setMeta(userId, shopping._id, { pinned: true });
 
-    expect(titles(await getNotesByUserId(userId, undefined, 30, 0, 'milk'))).toEqual(['Shopping', 'Milk']);
+    expect(titles(await noteTier.list(userId, { search: 'milk' }))).toEqual(['Shopping', 'Milk']);
   });
 });

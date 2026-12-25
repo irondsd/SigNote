@@ -1,7 +1,7 @@
 import { v7 as uuidv7 } from 'uuid';
 
 import type { Db } from '@/db/client';
-import { createNote, getNoteById, getNotesByUserId, noteOps } from '@/controllers/notes';
+import { noteTier } from '@/db/tiers';
 import { resetTestDb, setupTestDb, teardownTestDb } from '@/test/db';
 
 // Snoozing: a note is archived with a date, and reappears among the active
@@ -27,55 +27,55 @@ beforeEach(async () => {
 });
 
 const titles = (rows: { title: string }[]) => rows.map((r) => r.title);
-const active = async () => titles(await getNotesByUserId(userId, false));
-const archive = async () => titles(await getNotesByUserId(userId, true));
+const active = async () => titles(await noteTier.list(userId, { archived: false }));
+const archive = async () => titles(await noteTier.list(userId, { archived: true }));
 
 describe('snooze', () => {
   it('keeps a snoozed note in the archive until its date', async () => {
-    const note = await createNote(userId, 'Later', '');
-    await createNote(userId, 'Now', '');
-    await noteOps.snooze(userId, note._id, future());
+    const note = await noteTier.create(userId, { title: 'Later', content: '' });
+    await noteTier.create(userId, { title: 'Now', content: '' });
+    await noteTier.snooze(userId, note._id, future());
 
     expect(await active()).toEqual(['Now']);
     expect(await archive()).toEqual(['Later']);
   });
 
   it('lists a note whose date has passed as active, still archived in storage', async () => {
-    const note = await createNote(userId, 'Back', '');
-    await noteOps.snooze(userId, note._id, past());
+    const note = await noteTier.create(userId, { title: 'Back', content: '' });
+    await noteTier.snooze(userId, note._id, past());
 
     expect(await active()).toEqual(['Back']);
     expect(await archive()).toEqual([]);
-    const stored = await getNoteById(userId, note._id);
+    const stored = await noteTier.getById(userId, note._id);
     expect(stored?.archived).toBe(true);
     expect(stored?.snoozedUntil).toBeInstanceOf(Date);
   });
 
   it('puts a returned note ahead of newer notes, but below pinned ones', async () => {
-    const back = await createNote(userId, 'Back', '');
-    await createNote(userId, 'Newer', '');
-    const pinned = await createNote(userId, 'Pinned', '');
-    await noteOps.applyPatch(userId, pinned._id, { pinned: true });
-    await noteOps.snooze(userId, back._id, past());
+    const back = await noteTier.create(userId, { title: 'Back', content: '' });
+    await noteTier.create(userId, { title: 'Newer', content: '' });
+    const pinned = await noteTier.create(userId, { title: 'Pinned', content: '' });
+    await noteTier.setMeta(userId, pinned._id, { pinned: true });
+    await noteTier.snooze(userId, back._id, past());
 
     expect(await active()).toEqual(['Pinned', 'Back', 'Newer']);
   });
 
   it('still finds a snoozed note when searching across both views', async () => {
-    const note = await createNote(userId, 'Nocturne', '');
-    await noteOps.snooze(userId, note._id, future());
+    const note = await noteTier.create(userId, { title: 'Nocturne', content: '' });
+    await noteTier.snooze(userId, note._id, future());
 
-    expect(titles(await getNotesByUserId(userId, undefined, 30, 0, 'noct'))).toEqual(['Nocturne']);
+    expect(titles(await noteTier.list(userId, { search: 'noct' }))).toEqual(['Nocturne']);
   });
 });
 
 describe('wake', () => {
   it('turns a returned note into an ordinary active one at the top', async () => {
-    const note = await createNote(userId, 'Back', '');
-    await createNote(userId, 'Newer', '');
-    await noteOps.snooze(userId, note._id, past());
+    const note = await noteTier.create(userId, { title: 'Back', content: '' });
+    await noteTier.create(userId, { title: 'Newer', content: '' });
+    await noteTier.snooze(userId, note._id, past());
 
-    const woken = await noteOps.wake(userId, note._id);
+    const woken = await noteTier.wake(userId, note._id);
 
     expect(woken?.archived).toBe(false);
     expect(woken?.snoozedUntil).toBeNull();
@@ -83,29 +83,29 @@ describe('wake', () => {
   });
 
   it('wakes a note early, before its date', async () => {
-    const note = await createNote(userId, 'Early', '');
-    await noteOps.snooze(userId, note._id, future());
+    const note = await noteTier.create(userId, { title: 'Early', content: '' });
+    await noteTier.snooze(userId, note._id, future());
 
-    await noteOps.wake(userId, note._id);
+    await noteTier.wake(userId, note._id);
 
     expect(await active()).toEqual(['Early']);
     expect(await archive()).toEqual([]);
   });
 
   it('does not count as an edit', async () => {
-    const note = await createNote(userId, 'Back', '');
-    await noteOps.snooze(userId, note._id, past());
+    const note = await noteTier.create(userId, { title: 'Back', content: '' });
+    await noteTier.snooze(userId, note._id, past());
 
-    const woken = await noteOps.wake(userId, note._id);
+    const woken = await noteTier.wake(userId, note._id);
 
     expect(woken?.updatedAt).toEqual(note.updatedAt);
   });
 
   it('leaves a plainly archived note alone', async () => {
-    const note = await createNote(userId, 'Archived', '');
-    await noteOps.archive(userId, note._id);
+    const note = await noteTier.create(userId, { title: 'Archived', content: '' });
+    await noteTier.setArchived(userId, note._id, true);
 
-    const result = await noteOps.wake(userId, note._id);
+    const result = await noteTier.wake(userId, note._id);
 
     expect(result?.archived).toBe(true);
     expect(result?.position).toBe(note.position);
@@ -115,10 +115,10 @@ describe('wake', () => {
 
 describe('archiving by hand', () => {
   it('ends a snooze when a returned note is archived again', async () => {
-    const note = await createNote(userId, 'Back', '');
-    await noteOps.snooze(userId, note._id, past());
+    const note = await noteTier.create(userId, { title: 'Back', content: '' });
+    await noteTier.snooze(userId, note._id, past());
 
-    const archived = await noteOps.archive(userId, note._id);
+    const archived = await noteTier.setArchived(userId, note._id, true);
 
     expect(archived?.snoozedUntil).toBeNull();
     expect(await active()).toEqual([]);
@@ -126,10 +126,10 @@ describe('archiving by hand', () => {
   });
 
   it('ends a snooze when a snoozed note is unarchived', async () => {
-    const note = await createNote(userId, 'Later', '');
-    await noteOps.snooze(userId, note._id, future());
+    const note = await noteTier.create(userId, { title: 'Later', content: '' });
+    await noteTier.snooze(userId, note._id, future());
 
-    const unarchived = await noteOps.unarchive(userId, note._id);
+    const unarchived = await noteTier.setArchived(userId, note._id, false);
 
     expect(unarchived?.archived).toBe(false);
     expect(unarchived?.snoozedUntil).toBeNull();

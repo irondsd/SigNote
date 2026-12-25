@@ -40,16 +40,9 @@ import {
   eraseSeals,
   eraseSecrets,
 } from '@/controllers/erase';
-import {
-  createSecret,
-  getSecretById,
-  getSecretVersions,
-  secretOps,
-  updateSecret,
-  updateSecretColor,
-} from '@/controllers/secrets';
-import { createSeal, getSealById, getSealVersions, sealOps, updateSeal, updateSealColor } from '@/controllers/seals';
-import { createTag, deleteTagAndDetach, listTagsWithCounts, updateTag } from '@/controllers/tags';
+import { sealTier, secretTier } from '@/db/tiers';
+
+import { createTag, deleteTag, listTagsWithCounts, updateTag } from '@/controllers/tags';
 import { isSessionEpochAllowed } from '@/controllers/authSessions';
 import type { Db } from '@/db/client';
 import { withRequestGeneration } from '@/db/encryptionState';
@@ -162,20 +155,26 @@ describe('ordinary encrypted tier writes are fenced', () => {
   });
 
   it('freezes secret and seal metadata, history, burn, and reads during rotation', async () => {
-    const secret = await createSecret(USER, 'secret', payload('secret-1'));
-    const seal = await createSeal(USER, 'seal', payload('seal-1'), payload('wrapped'));
+    const secret = await secretTier.create(USER, { title: 'secret', encryptedBody: payload('secret-1') });
+    const seal = await sealTier.create(USER, {
+      title: 'seal',
+      encryptedBody: payload('seal-1'),
+      wrappedNoteKey: payload('wrapped'),
+    });
     await activate();
 
-    await expectConflict(updateSecretColor(USER, secret._id, 'red'));
-    await expectConflict(updateSealColor(USER, seal._id, 'blue'));
-    await expectConflict(updateSecret(USER, secret._id, 'secret-2', payload('secret-2')));
-    await expectConflict(updateSeal(USER, seal._id, { title: 'seal-2', encryptedBody: payload('seal-2') }));
-    await expectConflict(secretOps.applyPatch(USER, secret._id, { burnAfterReading: true }));
-    await expectConflict(sealOps.applyPatch(USER, seal._id, { burnAfterReading: true }));
-    expect(await getSecretById(USER, secret._id)).toMatchObject({ _id: secret._id, generation: 0 });
-    expect(await getSealById(USER, seal._id)).toMatchObject({ _id: seal._id, generation: 0 });
-    expect(await getSecretVersions(USER, secret._id)).toMatchObject({ userId: USER, versions: [] });
-    expect(await getSealVersions(USER, seal._id)).toMatchObject({ userId: USER, versions: [] });
+    await expectConflict(secretTier.setColor(USER, secret._id, 'red'));
+    await expectConflict(sealTier.setColor(USER, seal._id, 'blue'));
+    await expectConflict(
+      secretTier.update(USER, secret._id, { title: 'secret-2', encryptedBody: payload('secret-2') }),
+    );
+    await expectConflict(sealTier.update(USER, seal._id, { title: 'seal-2', encryptedBody: payload('seal-2') }));
+    await expectConflict(secretTier.setMeta(USER, secret._id, { burnAfterReading: true }));
+    await expectConflict(sealTier.setMeta(USER, seal._id, { burnAfterReading: true }));
+    expect(await secretTier.getById(USER, secret._id)).toMatchObject({ _id: secret._id, generation: 0 });
+    expect(await sealTier.getById(USER, seal._id)).toMatchObject({ _id: seal._id, generation: 0 });
+    expect(await secretTier.getVersions(USER, secret._id)).toMatchObject({ userId: USER, versions: [] });
+    expect(await sealTier.getVersions(USER, seal._id)).toMatchObject({ userId: USER, versions: [] });
 
     const [storedSecret] = await db.select().from(secretNotes).where(eq(secretNotes.id, secret._id));
     const [storedSeal] = await db.select().from(sealNotes).where(eq(sealNotes.id, seal._id));
@@ -195,8 +194,8 @@ describe('ordinary encrypted tier writes are fenced', () => {
 
     expect((await listTagsWithCounts(USER)).tags).toHaveLength(1);
     await expectConflict(createTag(USER, 'blocked'));
-    await expectConflict(updateTag(tag._id, { name: 'renamed' }));
-    await expectConflict(deleteTagAndDetach(tag._id));
+    await expectConflict(updateTag(USER, tag._id, { name: 'renamed' }));
+    await expectConflict(deleteTag(USER, tag._id));
 
     expect(await listOtpRecords(USER)).toHaveLength(1);
     await expectConflict(
@@ -318,13 +317,13 @@ describe('generation fencing and response labels', () => {
   it('rejects legacy and stale generation requests after commit', async () => {
     await addUser(USER);
     await addProfile();
-    const secret = await createSecret(USER, 'secret', payload());
+    const secret = await secretTier.create(USER, { title: 'secret', encryptedBody: payload() });
     await createOtpRecord(USER, { id: uuidv7(), payload: payload('otp'), payloadVersion: 1, position: 1 });
     const file = await addFile(USER);
     await setState(USER, { generation: 1, activeRotationId: null });
 
     await expectConflict(getProfileByUserId(USER), 'GENERATION_MISMATCH');
-    await expectConflict(getSecretById(USER, secret._id), 'GENERATION_MISMATCH');
+    await expectConflict(secretTier.getById(USER, secret._id), 'GENERATION_MISMATCH');
     await expectConflict(listOtpRecords(USER), 'GENERATION_MISMATCH');
     await expectConflict(getFileAttachment(file.id, USER), 'GENERATION_MISMATCH');
     await expectConflict(createTag(USER, 'stale-write'), 'GENERATION_MISMATCH');
@@ -337,17 +336,17 @@ describe('generation fencing and response labels', () => {
   it('returns the locked current generation on ordinary snapshots and writes', async () => {
     await addUser(USER);
     await addProfile();
-    const secret = await createSecret(USER, 'secret', payload());
+    const secret = await secretTier.create(USER, { title: 'secret', encryptedBody: payload() });
     const otp = await createOtpRecord(USER, { id: uuidv7(), payload: payload('otp'), payloadVersion: 1, position: 1 });
     const file = await addFile(USER);
     await setState(USER, { generation: 3, activeRotationId: null });
 
     await withRequestGeneration('3', async () => {
       expect((await getProfileByUserId(USER))?.generation).toBe(3);
-      expect((await getSecretById(USER, secret._id))?.generation).toBe(3);
+      expect((await secretTier.getById(USER, secret._id))?.generation).toBe(3);
       expect((await listOtpRecords(USER)).find((row) => row.id === otp.id)?.generation).toBe(3);
       expect((await getFileAttachment(file.id, USER))?.generation).toBe(3);
-      expect((await updateSecretColor(USER, secret._id, 'red'))?.generation).toBe(3);
+      expect((await secretTier.setColor(USER, secret._id, 'red'))?.generation).toBe(3);
     });
   });
 });

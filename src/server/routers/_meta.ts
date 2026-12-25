@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { objectId } from '@/server/schemas/common';
 
 // Pure pin/expiry/burn logic, kept free of the trpc/db import chain so it can be
-// unit-tested in isolation. Consumed by `_commonTier.ts`'s `setMeta` procedure.
+// unit-tested in isolation. Consumed by `_tier.ts`'s `setMeta` procedure.
 
 export const metaInput = z
   .object({
@@ -22,9 +22,8 @@ export const metaInput = z
 export type MetaUpdate = { pinned?: boolean; expiresAt?: Date | null; burnAfterReading?: boolean };
 
 /**
- * Pin / expiry / burn mutex. Rule (preserved from the old REST
- * `handleCommonPatch`): turning burnAfterReading on clears expiresAt and vice
- * versa, EXCEPT when both fields are sent explicitly (the arming path), where
+ * Pin / expiry / burn mutex: turning burnAfterReading on clears expiresAt and
+ * vice versa, EXCEPT when both fields are sent explicitly (the arming path), where
  * the caller's values win.
  */
 export function resolveMetaUpdate(input: MetaUpdate): MetaUpdate {

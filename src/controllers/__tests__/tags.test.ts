@@ -5,7 +5,7 @@ import { notes, tags } from '@/db/schema';
 import { resetTestDb, setupTestDb, teardownTestDb } from '@/test/db';
 import {
   createTag,
-  deleteTagAndDetach,
+  deleteTag,
   getOwnedTagIds,
   isDuplicateKeyError,
   listTagsWithCounts,
@@ -14,9 +14,7 @@ import {
   touchTags,
   updateTag,
 } from '@/controllers/tags';
-import { createNote, getNoteById, getNotesByUserId } from '@/controllers/notes';
-import { createSecret } from '@/controllers/secrets';
-import { createSeal } from '@/controllers/seals';
+import { noteTier, sealTier, secretTier } from '@/db/tiers';
 
 let db: Db;
 
@@ -90,15 +88,15 @@ describe('normalizeTagName', () => {
 describe('updateTag / uniqueness', () => {
   it('renames and recolors', async () => {
     const tag = await createTag(userId, 'draft', 'gray');
-    const renamed = await updateTag(tag._id.toString(), { name: 'final' });
+    const renamed = await updateTag(userId, tag._id, { name: 'final' });
     expect(renamed?.name).toBe('final');
-    const recolored = await updateTag(tag._id.toString(), { color: 'green' });
+    const recolored = await updateTag(userId, tag._id, { color: 'green' });
     expect(recolored?.color).toBe('green');
   });
 
   it('applies name and color together in one write', async () => {
     const tag = await createTag(userId, 'draft', 'gray');
-    const updated = await updateTag(tag._id.toString(), { name: 'shipped', color: 'blue' });
+    const updated = await updateTag(userId, tag._id, { name: 'shipped', color: 'blue' });
     expect(updated?.name).toBe('shipped');
     expect(updated?.color).toBe('blue');
   });
@@ -108,7 +106,7 @@ describe('updateTag / uniqueness', () => {
     const play = await createTag(userId, 'play');
     let caught: unknown;
     try {
-      await updateTag(play._id.toString(), { name: 'work' });
+      await updateTag(userId, play._id, { name: 'work' });
     } catch (err) {
       caught = err;
     }
@@ -164,14 +162,14 @@ describe('listTagsWithCounts / touchTags ordering', () => {
   it('stamps lastUsedAt on the given tags', async () => {
     const tag = await createTag(userId, 'work');
     expect(tag.lastUsedAt).toBeNull();
-    await touchTags([tag._id.toString()]);
+    await touchTags(userId, [tag._id]);
     const fresh = await db.select().from(tags).where(eq(tags.id, tag._id.toString()));
     expect(fresh[0]?.lastUsedAt).toBeInstanceOf(Date);
   });
 
   it('ignores unknown ids and never throws', async () => {
-    await expect(touchTags(['not-a-real-id'])).resolves.toBeUndefined();
-    await expect(touchTags([])).resolves.toBeUndefined();
+    await expect(touchTags(userId, ['not-a-real-id'])).resolves.toBeUndefined();
+    await expect(touchTags(userId, [])).resolves.toBeUndefined();
   });
 });
 
@@ -182,12 +180,12 @@ describe('tag usage counts', () => {
     const wid = work._id.toString();
     const hid = home._id.toString();
 
-    await createNote(userId, 'n1', '', undefined, undefined, [wid, hid]);
-    await createNote(userId, 'n2', '', undefined, undefined, [wid]);
-    await createSecret(userId, 's1', null, undefined, undefined, [wid]);
-    await createSeal(userId, 'l1', null, null, undefined, undefined, [hid]);
+    await noteTier.create(userId, { title: 'n1', content: '', tags: [wid, hid] });
+    await noteTier.create(userId, { title: 'n2', content: '', tags: [wid] });
+    await secretTier.create(userId, { title: 's1', encryptedBody: null, tags: [wid] });
+    await sealTier.create(userId, { title: 'l1', encryptedBody: null, wrappedNoteKey: null, tags: [hid] });
     // soft-deleted note should not count
-    const gone = await createNote(userId, 'gone', '', undefined, undefined, [wid]);
+    const gone = await noteTier.create(userId, { title: 'gone', content: '', tags: [wid] });
     await db.update(notes).set({ deletedAt: new Date() }).where(eq(notes.id, gone._id.toString()));
 
     const { counts } = await listTagsWithCounts(userId);
@@ -199,13 +197,13 @@ describe('tag usage counts', () => {
     const work = await createTag(userId, 'work');
     const wid = work._id.toString();
 
-    await createNote(userId, 'live', '', undefined, undefined, [wid]);
-    const expired = await createNote(userId, 'expired', '', undefined, undefined, [wid]);
+    await noteTier.create(userId, { title: 'live', content: '', tags: [wid] });
+    const expired = await noteTier.create(userId, { title: 'expired', content: '', tags: [wid] });
     await db
       .update(notes)
       .set({ expiresAt: new Date(Date.now() - 60_000) })
       .where(eq(notes.id, expired._id.toString()));
-    const later = await createNote(userId, 'expires later', '', undefined, undefined, [wid]);
+    const later = await noteTier.create(userId, { title: 'expires later', content: '', tags: [wid] });
     await db
       .update(notes)
       .set({ expiresAt: new Date(Date.now() + 60 * 60_000) })
@@ -216,23 +214,22 @@ describe('tag usage counts', () => {
   });
 });
 
-describe('deleteTagAndDetach', () => {
+describe('deleteTag', () => {
   it('deletes the tag and detaches its id from every tier', async () => {
     const work = await createTag(userId, 'work');
     const keep = await createTag(userId, 'keep');
     const wid = work._id.toString();
     const kid = keep._id.toString();
 
-    const note = await createNote(userId, 'n', '', undefined, undefined, [wid, kid]);
-    const secret = await createSecret(userId, 's', null, undefined, undefined, [wid]);
+    const note = await noteTier.create(userId, { title: 'n', content: '', tags: [wid, kid] });
+    const secret = await secretTier.create(userId, { title: 's', encryptedBody: null, tags: [wid] });
 
-    await deleteTagAndDetach(wid);
+    await deleteTag(userId, wid);
 
     const goneRows = await db.select().from(tags).where(eq(tags.id, wid));
     expect(goneRows).toHaveLength(0);
-    expect((await getNoteById(userId, note._id.toString()))?.tags).toEqual([kid]);
-    const { getSecretById } = await import('../secrets');
-    expect((await getSecretById(userId, secret._id.toString()))?.tags).toEqual([]);
+    expect((await noteTier.getById(userId, note._id.toString()))?.tags).toEqual([kid]);
+    expect((await secretTier.getById(userId, secret._id.toString()))?.tags).toEqual([]);
   });
 });
 
@@ -241,12 +238,18 @@ describe('list tag filtering (via getNotesByUserId)', () => {
     const first = await createTag(userId, 'first');
     const second = await createTag(userId, 'second');
     const tagIds = [second._id, first._id];
-    await createNote(userId, 'untagged', '');
-    await createNote(userId, 'tagged', '', undefined, undefined, tagIds);
+    await noteTier.create(userId, { title: 'untagged', content: '' });
+    await noteTier.create(userId, { title: 'tagged', content: '', tags: tagIds });
 
-    expect(await getNotesByUserId(userId, false, 1, 0)).toMatchObject([{ title: 'tagged', tags: tagIds }]);
-    expect(await getNotesByUserId(userId, false, 1, 1)).toMatchObject([{ title: 'untagged', tags: [] }]);
-    expect(await getNotesByUserId(userId, false, 1, 0, '', [first._id])).toMatchObject([{ tags: tagIds }]);
+    expect(await noteTier.list(userId, { archived: false, limit: 1 })).toMatchObject([
+      { title: 'tagged', tags: tagIds },
+    ]);
+    expect(await noteTier.list(userId, { archived: false, limit: 1, offset: 1 })).toMatchObject([
+      { title: 'untagged', tags: [] },
+    ]);
+    expect(await noteTier.list(userId, { archived: false, limit: 1, tagIds: [first._id] })).toMatchObject([
+      { tags: tagIds },
+    ]);
   });
 
   it('filters with OR (any) and AND (all) semantics', async () => {
@@ -255,14 +258,14 @@ describe('list tag filtering (via getNotesByUserId)', () => {
     const aid = a._id.toString();
     const bid = b._id.toString();
 
-    await createNote(userId, 'none', '');
-    await createNote(userId, 'onlyA', '', undefined, undefined, [aid]);
-    await createNote(userId, 'both', '', undefined, undefined, [aid, bid]);
+    await noteTier.create(userId, { title: 'none', content: '' });
+    await noteTier.create(userId, { title: 'onlyA', content: '', tags: [aid] });
+    await noteTier.create(userId, { title: 'both', content: '', tags: [aid, bid] });
 
-    const or = await getNotesByUserId(userId, undefined, 30, 0, '', [aid, bid], 'or');
+    const or = await noteTier.list(userId, { tagIds: [aid, bid], tagMode: 'or' });
     expect(or.map((n) => n.title).sort()).toEqual(['both', 'onlyA']);
 
-    const and = await getNotesByUserId(userId, undefined, 30, 0, '', [aid, bid], 'and');
+    const and = await noteTier.list(userId, { tagIds: [aid, bid], tagMode: 'and' });
     expect(and.map((n) => n.title)).toEqual(['both']);
   });
 });

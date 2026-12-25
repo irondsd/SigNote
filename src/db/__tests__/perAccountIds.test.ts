@@ -7,8 +7,8 @@ import { fileAttachments, noteTags, noteVersions, notes, sealNotes, sealNoteTags
 import { resetTestDb, setupTestDb, teardownTestDb } from '@/test/db';
 import { type EncryptedPayload } from '@/types/crypto';
 import { createTag } from '@/controllers/tags';
-import { getNoteById, getNoteVersions, noteOps, updateNote } from '@/controllers/notes';
-import { createSeal, getSealById, getSealVersions, sealOps, updateSeal } from '@/controllers/seals';
+import { noteTier, sealTier } from '@/db/tiers';
+
 import { deleteFileAttachment, getFileAttachment } from '@/controllers/files';
 
 /**
@@ -48,15 +48,31 @@ async function sameNoteInBothAccounts(id: string) {
 describe('per-account record ids', () => {
   it('lets two accounts hold the same Seal id and keeps every write apart', async () => {
     const id = uuidv7();
-    await createSeal(alice, 'alice seal', pay('a0'), pay('wrap'), null, null, [], id);
-    await createSeal(bob, 'bob seal', pay('b0'), pay('wrap'), null, null, [], id);
+    await sealTier.create(alice, {
+      title: 'alice seal',
+      encryptedBody: pay('a0'),
+      wrappedNoteKey: pay('wrap'),
+      color: null,
+      pattern: null,
+      tags: [],
+      id,
+    });
+    await sealTier.create(bob, {
+      title: 'bob seal',
+      encryptedBody: pay('b0'),
+      wrappedNoteKey: pay('wrap'),
+      color: null,
+      pattern: null,
+      tags: [],
+      id,
+    });
     await db.update(sealNotes).set({ updatedAt: aged() });
 
-    await updateSeal(bob, id, { title: 'bob edited', encryptedBody: pay('b1') });
-    await sealOps.updateColor(bob, id, 'red');
-    await sealOps.softDelete(bob, id);
+    await sealTier.update(bob, id, { title: 'bob edited', encryptedBody: pay('b1') });
+    await sealTier.setColor(bob, id, 'red');
+    await sealTier.softDelete(bob, id);
 
-    expect(await getSealById(alice, id)).toMatchObject({
+    expect(await sealTier.getById(alice, id)).toMatchObject({
       _id: id,
       userId: alice,
       title: 'alice seal',
@@ -64,9 +80,9 @@ describe('per-account record ids', () => {
       color: null,
       deletedAt: null,
     });
-    expect(await getSealById(bob, id)).toMatchObject({ userId: bob, title: 'bob edited', color: 'red' });
-    expect((await getSealVersions(alice, id))?.versions).toHaveLength(0);
-    expect((await getSealVersions(bob, id))?.versions).toEqual([expect.objectContaining({ title: 'bob seal' })]);
+    expect(await sealTier.getById(bob, id)).toMatchObject({ userId: bob, title: 'bob edited', color: 'red' });
+    expect((await sealTier.getVersions(alice, id))?.versions).toHaveLength(0);
+    expect((await sealTier.getVersions(bob, id))?.versions).toEqual([expect.objectContaining({ title: 'bob seal' })]);
   });
 
   it('scopes history and tags to the owning account', async () => {
@@ -75,23 +91,23 @@ describe('per-account record ids', () => {
     const aliceTag = await createTag(alice, 'alice-only');
     const bobTag = await createTag(bob, 'bob-only');
 
-    await noteOps.updateTags(alice, id, [aliceTag._id.toString()]);
-    await noteOps.updateTags(bob, id, [bobTag._id.toString()]);
-    await updateNote(alice, id, 'alice v1', 'v1');
+    await noteTier.setTags(alice, id, [aliceTag._id.toString()]);
+    await noteTier.setTags(bob, id, [bobTag._id.toString()]);
+    await noteTier.update(alice, id, { title: 'alice v1', content: 'v1' });
 
-    expect((await getNoteById(alice, id))?.tags).toEqual([aliceTag._id.toString()]);
-    expect((await getNoteById(bob, id))?.tags).toEqual([bobTag._id.toString()]);
-    expect((await getNoteVersions(alice, id))?.versions).toHaveLength(1);
-    expect((await getNoteVersions(bob, id))?.versions).toHaveLength(0);
+    expect((await noteTier.getById(alice, id))?.tags).toEqual([aliceTag._id.toString()]);
+    expect((await noteTier.getById(bob, id))?.tags).toEqual([bobTag._id.toString()]);
+    expect((await noteTier.getVersions(alice, id))?.versions).toHaveLength(1);
+    expect((await noteTier.getVersions(bob, id))?.versions).toHaveLength(0);
   });
 
   it('cascades a physical delete only to the deleted account’s children', async () => {
     const id = uuidv7();
     await sameNoteInBothAccounts(id);
     for (const userId of [alice, bob]) {
-      await updateNote(userId, id, 'edited', 'v1');
+      await noteTier.update(userId, id, { title: 'edited', content: 'v1' });
       const tag = await createTag(userId, 'shared-name');
-      await noteOps.updateTags(userId, id, [tag._id.toString()]);
+      await noteTier.setTags(userId, id, [tag._id.toString()]);
     }
 
     await db.delete(notes).where(and(eq(notes.userId, bob), eq(notes.id, id)));
@@ -106,11 +122,19 @@ describe('per-account record ids', () => {
 
   it('cascades history and tag ownership when a validated owner move rewrites a note', async () => {
     const id = uuidv7();
-    await createSeal(bob, 'moving', pay('m0'), pay('wrap'), null, null, [], id);
+    await sealTier.create(bob, {
+      title: 'moving',
+      encryptedBody: pay('m0'),
+      wrappedNoteKey: pay('wrap'),
+      color: null,
+      pattern: null,
+      tags: [],
+      id,
+    });
     await db.update(sealNotes).set({ updatedAt: aged() });
-    await updateSeal(bob, id, { encryptedBody: pay('m1') });
+    await sealTier.update(bob, id, { encryptedBody: pay('m1') });
     const tag = await createTag(bob, 'kept');
-    await sealOps.updateTags(bob, id, [tag._id.toString()]);
+    await sealTier.setTags(bob, id, [tag._id.toString()]);
 
     await db.update(sealNotes).set({ userId: alice }).where(eq(sealNotes.userId, bob));
 
@@ -120,8 +144,26 @@ describe('per-account record ids', () => {
 
   it('still rejects a duplicate id within one account', async () => {
     const id = uuidv7();
-    await createSeal(alice, 'first', null, null, null, null, [], id);
-    await expect(createSeal(alice, 'second', null, null, null, null, [], id)).rejects.toThrow();
+    await sealTier.create(alice, {
+      title: 'first',
+      encryptedBody: null,
+      wrappedNoteKey: null,
+      color: null,
+      pattern: null,
+      tags: [],
+      id,
+    });
+    await expect(
+      sealTier.create(alice, {
+        title: 'second',
+        encryptedBody: null,
+        wrappedNoteKey: null,
+        color: null,
+        pattern: null,
+        tags: [],
+        id,
+      }),
+    ).rejects.toThrow();
   });
 
   it('keeps attachment rows with the same portable id isolated by account', async () => {

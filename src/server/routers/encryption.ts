@@ -35,9 +35,7 @@ const keyCheck = z.object({
 const kdf = z.object({
   name: z.literal('PBKDF2'),
   // The client only ever derives with SHA-256 (lib/crypto.ts) and the stored
-  // KdfParams type assumes it. The old REST route's SHA-512 allowance was
-  // defensive dead code that bypassed the type via a cast — intentionally
-  // tightened here so create input matches what the system actually supports.
+  // KdfParams type assumes it.
   hash: z.literal('SHA-256'),
   iterations: z.number().int().min(100_000, 'kdf.iterations must be an integer ≥ 100000'),
   length: z.number().positive(),
@@ -68,7 +66,7 @@ export const encryptionRouter = router({
     };
   }),
 
-  // GET /api/encryption/material — server share + KDF params for unlock.
+  // Server share + KDF params for unlock.
   material: protectedProcedure.query(async ({ ctx }) => {
     const material = await getMaterialByUserId(ctx.userId);
     if (!material) throw new TRPCError({ code: 'NOT_FOUND', message: 'Encryption profile not found' });
@@ -82,7 +80,7 @@ export const encryptionRouter = router({
     };
   }),
 
-  // GET /api/encryption/profile — public-ish profile shape (no serverShare).
+  // Public-ish profile shape (no serverShare).
   profile: protectedProcedure.query(async ({ ctx }) => {
     const profile = await getProfileByUserId(ctx.userId);
     if (!profile) return { exists: false as const };
