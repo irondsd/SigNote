@@ -5,8 +5,8 @@ import { getDb } from '@/db/client';
 import { emailSignInCodes } from '@/db/schema';
 import { normalizeEmail } from './userEmail';
 
-export const CODE_LENGTH = 6;
-export const CODE_TTL_MINUTES = 10;
+const CODE_LENGTH = 6;
+const CODE_TTL_MINUTES = 10;
 /** Wrong guesses allowed against one code before it is dead. */
 const MAX_ATTEMPTS = 5;
 /**

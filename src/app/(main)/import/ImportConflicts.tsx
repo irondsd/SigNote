@@ -20,12 +20,12 @@ const LABELS: Record<VaultCategory, string> = {
 };
 const PAGE = 50;
 
-export const BOUND_TO_ID =
+const BOUND_TO_ID =
   'This encrypted item is cryptographically bound to its original ID. Unlocking and re-encrypting it would be required to create a second copy.';
 const ATTACHMENT_IN_USE =
   'An attachment of this item already exists here as a different file, and the item refers to its attachments by ID.';
 
-export const RECENTLY_DELETED =
+const RECENTLY_DELETED =
   'An attachment of this item was deleted here recently, and its ID is released by the daily storage cleanup. Try this import again tomorrow.';
 
 function when(value: string) {

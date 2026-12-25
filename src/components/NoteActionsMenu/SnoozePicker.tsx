@@ -17,7 +17,7 @@ type PresetId = 'tomorrow' | 'week' | 'month' | 'quarter';
  * A snooze ends at the start of a local day, not at a time of day: the note
  * should simply be there the first time the app is opened on that date.
  */
-export function startOfDayFromNow(offset: { days?: number; months?: number }, now: Date = new Date()): Date {
+function startOfDayFromNow(offset: { days?: number; months?: number }, now: Date = new Date()): Date {
   const d = new Date(now);
   d.setHours(0, 0, 0, 0);
   if (offset.months) d.setMonth(d.getMonth() + offset.months);

@@ -6,7 +6,9 @@ import s from './TierToggle.module.scss';
 import { InlineSvg } from '@irondsd/inline-svg';
 
 export type TierSet = Set<Tier>;
-export type TierCounts = Partial<Record<Tier, { count: number; more: boolean }>>;
+/** `more` marks the count as a lower bound: the API reports no total. */
+export type TierCount = { count: number; more: boolean };
+export type TierCounts = Partial<Record<Tier, TierCount>>;
 
 const SEGMENTS = [
   { key: 'notes', label: 'Notes', icon: 'notes.svg' },

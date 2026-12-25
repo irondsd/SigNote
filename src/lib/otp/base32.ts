@@ -70,7 +70,7 @@ export function encodeBase32(bytes: Uint8Array): string {
 }
 
 /** RFC 4226 asks for ≥128-bit seeds; plenty of real services ship less. */
-export const MIN_RECOMMENDED_SECRET_BYTES = 16;
+const MIN_RECOMMENDED_SECRET_BYTES = 16;
 
 export function isWeakSecret(bytes: Uint8Array): boolean {
   return bytes.length < MIN_RECOMMENDED_SECRET_BYTES;

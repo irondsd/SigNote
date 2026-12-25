@@ -180,9 +180,15 @@ describe('recoveryBackup', () => {
   });
 
   describe('buildRotationBackup', () => {
-    it('supports the positional writer while retaining the v1 writer', () => {
+    it('binds the file to its operation, alongside the v1 writer', () => {
       const ds = randomBytes(32);
-      const backup = buildRotationBackup(USER_ID, 'profile-1', 7, 'operation-1', ds);
+      const backup = buildRotationBackup({
+        userId: USER_ID,
+        profileId: 'profile-1',
+        generation: 7,
+        operationId: 'operation-1',
+        deviceShare: ds,
+      });
       expect(backup).toMatchObject({
         type: RECOVERY_BACKUP_TYPE,
         version: ROTATION_RECOVERY_BACKUP_VERSION,

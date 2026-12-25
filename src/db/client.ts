@@ -23,7 +23,7 @@ const globalForDb = globalThis as typeof globalThis & {
  * The schema is NOT synced here — a serverless invocation is the wrong place
  * to run DDL. Run `bun run db:push` deliberately instead.
  */
-export function connectToDatabase(): Db {
+function connectToDatabase(): Db {
   if (globalForDb._signoteDb) return globalForDb._signoteDb;
 
   const url = process.env.DATABASE_URL;
@@ -49,7 +49,7 @@ export function connectToDatabase(): Db {
 
 /** The app-wide database handle, connecting lazily on first use. */
 export function getDb(): Db {
-  return accountTransaction.getStore()?.db ?? globalForDb._signoteDb ?? connectToDatabase();
+  return accountTransaction.getStore()?.db ?? connectToDatabase();
 }
 
 /** Test hook: inject a PGlite-backed drizzle instance in place of a real pool. */
@@ -64,9 +64,3 @@ export async function disconnectDatabase(): Promise<void> {
   globalForDb._signoteDbClose = undefined;
   if (close) await close();
 }
-
-export function isDatabaseConnected(): boolean {
-  return globalForDb._signoteDb !== undefined;
-}
-
-export default connectToDatabase;

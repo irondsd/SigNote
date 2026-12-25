@@ -41,7 +41,7 @@ export const HKDF_INFO_DRAFT = 'draft:v1';
 export const HKDF_INFO_VAULT_KEY_ID = 'signote:vault-key-id:v1';
 export const KEY_CHECK_PLAINTEXT = 'notes-key-check:v1';
 
-export const SEAL_FILE_AAD_PREFIX = 'seal-file:v1';
+const SEAL_FILE_AAD_PREFIX = 'seal-file:v1';
 
 export function getSealKeyString(sealId: string) {
   return `${HKDF_INFO_SEAL_WRAP_PREFIX}:${sealId}`;
@@ -53,7 +53,7 @@ export function getSealFileAad(sealId: string) {
 }
 
 // Authenticator (TOTP)
-export const OTP_AAD_PREFIX = 'otp-record:v1';
+const OTP_AAD_PREFIX = 'otp-record:v1';
 
 /** AAD binding a ciphertext to its row. Without it a stale or malicious server
  *  could move one record's payload onto another id, or replay it. */

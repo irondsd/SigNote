@@ -97,7 +97,7 @@ export async function deriveSecretBodyKey(mek: CryptoKey): Promise<CryptoKey> {
   return hkdfDeriveAesKey(mek, HKDF_INFO_SECRET_BODY);
 }
 
-export async function deriveVerifyKey(mek: CryptoKey): Promise<CryptoKey> {
+async function deriveVerifyKey(mek: CryptoKey): Promise<CryptoKey> {
   return hkdfDeriveAesKey(mek, HKDF_INFO_VERIFY_KEY);
 }
 

@@ -38,7 +38,7 @@ export const materialSchema = z
       }),
   })
   .strict();
-export const kindSchema = z.enum([
+const kindSchema = z.enum([
   'secret',
   'secret-version',
   'seal',

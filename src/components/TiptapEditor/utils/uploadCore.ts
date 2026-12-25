@@ -27,7 +27,7 @@ export function makeAttrs(file: File) {
   };
 }
 
-export function findUploadingNode(state: EditorState, nodeType: string, filename: string, size: number): number | null {
+function findUploadingNode(state: EditorState, nodeType: string, filename: string, size: number): number | null {
   let targetPos: number | null = null;
   state.doc.descendants((n, p) => {
     if (

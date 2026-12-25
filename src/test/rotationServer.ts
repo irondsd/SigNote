@@ -43,7 +43,7 @@ type Row = {
   fileVerified: boolean;
 };
 
-export class FakeRotationError extends Error {
+class FakeRotationError extends Error {
   constructor(readonly code: string) {
     super(code);
     this.name = 'FakeRotationError';

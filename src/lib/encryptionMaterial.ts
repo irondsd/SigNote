@@ -1,7 +1,7 @@
 import { trpcClient } from '@/lib/trpcClient';
 import { resolveMaterial, type MaterialCachePolicy, type StoredMaterial } from '@/lib/encryptionMaterialStore';
 
-export const UNLOCK_MATERIAL_PRELOAD_TTL_MS = 60_000;
+const UNLOCK_MATERIAL_PRELOAD_TTL_MS = 60_000;
 
 export class EncryptionMaterialUnavailableError extends Error {
   constructor(cause?: unknown) {

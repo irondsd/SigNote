@@ -55,8 +55,6 @@ const toWire = (row: OtpRecordRow) => ({
   generation: row.generation,
 });
 
-export type OtpWireRecord = ReturnType<typeof toWire>;
-
 /** Re-throws a repository conflict as a 409 carrying the current row. */
 function rethrow(err: unknown): never {
   if (err instanceof OtpConflictError) {

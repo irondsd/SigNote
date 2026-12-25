@@ -3,7 +3,7 @@ import { and, count, eq, gt, isNull } from 'drizzle-orm';
 import { getDb } from '@/db/client';
 import { passkeyChallenges, type PasskeyChallengeKind } from '@/db/schema';
 
-export const PASSKEY_CHALLENGE_TTL_MS = 5 * 60_000;
+const PASSKEY_CHALLENGE_TTL_MS = 5 * 60_000;
 const RATE_LIMIT_WINDOW_MS = 5 * 60_000;
 const RATE_LIMIT_MAX = Number(process.env.PASSKEY_CHALLENGE_MAX_PER_IP ?? 10);
 

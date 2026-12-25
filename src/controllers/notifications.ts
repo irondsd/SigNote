@@ -63,6 +63,3 @@ export const setNotificationPreferences = async (
 
   return next;
 };
-
-export const eraseNotificationPreferences = (userId: string) =>
-  getDb().delete(notificationPreferences).where(eq(notificationPreferences.userId, userId));

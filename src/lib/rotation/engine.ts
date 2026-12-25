@@ -176,7 +176,7 @@ const SEAL_BODY_KINDS: RotationKind[] = ['seal', 'seal-file', 'seal-version'];
 const isPayload = (value: RotationCipherValue): value is EncryptedPayload =>
   value !== null && 'ciphertext' in value && 'iv' in value;
 
-export const defaultTransfer: RotationTransfer = {
+const defaultTransfer: RotationTransfer = {
   async download(url) {
     // The read-back must come from the private origin object, uncached, or it
     // proves nothing about what was actually stored.

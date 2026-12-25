@@ -22,7 +22,7 @@ export async function* readableStreamValues<T>(stream: ReadableStream<T>): Async
   }
 }
 
-export async function* readableStreamChunks(stream: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
+async function* readableStreamChunks(stream: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
   for await (const value of readableStreamValues(stream)) if (value.length > 0) yield value;
 }
 

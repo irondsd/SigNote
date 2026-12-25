@@ -11,9 +11,19 @@ import s from './DesktopGoogleSignInButton.module.scss';
 
 type BrowserLoginState = 'idle' | 'opening' | 'waiting' | 'exchanging' | 'error';
 
+const LABELS: Record<BrowserLoginState, string> = {
+  idle: 'Continue with Google',
+  opening: 'Opening browser…',
+  waiting: 'Waiting for browser…',
+  exchanging: 'Completing sign-in…',
+  error: 'Try opening browser again',
+};
+
+const BROWSER_FAILED = "SigNote couldn't open your browser. Please try again.";
+
 export function DesktopGoogleSignInButton({ isLastUsed = false }: { isLastUsed?: boolean }) {
   const [state, setState] = useState<BrowserLoginState>('idle');
-  const [errorMessage, setErrorMessage] = useState("SigNote couldn't open your browser. Please try again.");
+  const [errorMessage, setErrorMessage] = useState(BROWSER_FAILED);
 
   useEffect(
     () =>
@@ -43,24 +53,12 @@ export function DesktopGoogleSignInButton({ isLastUsed = false }: { isLastUsed?:
       setState('waiting');
     } catch (error) {
       posthog.capture('sign_in_failed', { method: 'google', client: 'desktop', reason: 'browser_open_failed' });
-      setErrorMessage(
-        error instanceof DesktopAuthError ? error.message : "SigNote couldn't open your browser. Please try again.",
-      );
+      setErrorMessage(error instanceof DesktopAuthError ? error.message : BROWSER_FAILED);
       setState('error');
     }
   };
 
   const isPending = state === 'opening' || state === 'waiting' || state === 'exchanging';
-  const label =
-    state === 'opening'
-      ? 'Opening browser…'
-      : state === 'waiting'
-        ? 'Waiting for browser…'
-        : state === 'exchanging'
-          ? 'Completing sign-in…'
-          : state === 'error'
-            ? 'Try opening browser again'
-            : 'Continue with Google';
 
   return (
     <div className={s.container} aria-busy={isPending}>
@@ -72,7 +70,7 @@ export function DesktopGoogleSignInButton({ isLastUsed = false }: { isLastUsed?:
         icon={<GoogleIcon />}
         isLastUsed={isLastUsed}
       >
-        {label}
+        {LABELS[state]}
       </SignInMethodButton>
 
       {state === 'waiting' && (

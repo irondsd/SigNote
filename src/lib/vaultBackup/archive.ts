@@ -32,20 +32,20 @@ export type VaultBackupArchiveReadLimits = {
   maxTotalBytes: number;
 };
 
-export const DEFAULT_VAULT_BACKUP_ARCHIVE_LIMITS: VaultBackupArchiveReadLimits = {
+const DEFAULT_VAULT_BACKUP_ARCHIVE_LIMITS: VaultBackupArchiveReadLimits = {
   maxEntries: 1_000_000,
   maxEntryBytes: 1024 ** 4,
   maxTotalBytes: 4 * 1024 ** 4,
 };
 
-export class VaultBackupArchivePathError extends Error {
+class VaultBackupArchivePathError extends Error {
   constructor(path: string) {
     super(`Unsafe or invalid vault archive path: ${path}`);
     this.name = 'VaultBackupArchivePathError';
   }
 }
 
-export class VaultBackupArchiveEntryError extends Error {
+class VaultBackupArchiveEntryError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'VaultBackupArchiveEntryError';

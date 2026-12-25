@@ -46,7 +46,7 @@ export function isDuplicateKeyError(err: unknown): boolean {
   return false;
 }
 
-export function isValidTagColor(color: unknown): color is TagColor {
+function isValidTagColor(color: unknown): color is TagColor {
   return typeof color === 'string' && (TAG_COLORS as readonly string[]).includes(color);
 }
 

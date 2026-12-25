@@ -11,7 +11,7 @@ export type SecurityPreferences = RouterOutputs['security']['get'];
 
 export type SecurityPatch = Partial<SecurityPreferences>;
 
-export const securityPreferencesKey = (userId: string | undefined) => ['security-preferences', userId];
+const securityPreferencesKey = (userId: string | undefined) => ['security-preferences', userId];
 
 export const useSecurityPreferences = () => {
   const { data: session } = useSession();

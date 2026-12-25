@@ -98,51 +98,8 @@ export function buildBackup(userId: string, deviceShare: Uint8Array): RecoveryBa
  * Build a recovery file for a pending rotation. The operation binding is
  * deliberately part of the serialized file, and `pending: true` prevents a
  * cancelled operation's file from being mistaken for an active-vault backup.
- *
- * The object form is the preferred API. The positional form is retained for
- * small callers that already pass the five values separately.
  */
-export function buildRotationBackup(input: RotationBackupInput): RecoveryBackupV2;
-export function buildRotationBackup(
-  userId: string,
-  profileId: string,
-  generation: RecoveryGeneration,
-  operationId: string,
-  deviceShare: Uint8Array,
-): RecoveryBackupV2;
-export function buildRotationBackup(
-  userId: string,
-  deviceShare: Uint8Array,
-  profileId: string,
-  generation: RecoveryGeneration,
-  operationId: string,
-): RecoveryBackupV2;
-export function buildRotationBackup(
-  inputOrUserId: RotationBackupInput | string,
-  profileIdOrDeviceShare?: string | Uint8Array,
-  generationOrProfileId?: RecoveryGeneration | string,
-  operationIdOrGeneration?: string | RecoveryGeneration,
-  deviceShareOrOperationId?: Uint8Array | string,
-): RecoveryBackupV2 {
-  const input: RotationBackupInput =
-    typeof inputOrUserId === 'string'
-      ? profileIdOrDeviceShare instanceof Uint8Array
-        ? {
-            userId: inputOrUserId,
-            deviceShare: profileIdOrDeviceShare,
-            profileId: generationOrProfileId as string,
-            generation: operationIdOrGeneration as RecoveryGeneration,
-            operationId: deviceShareOrOperationId as string,
-          }
-        : {
-            userId: inputOrUserId,
-            profileId: profileIdOrDeviceShare as string,
-            generation: generationOrProfileId as RecoveryGeneration,
-            operationId: operationIdOrGeneration as string,
-            deviceShare: deviceShareOrOperationId as Uint8Array,
-          }
-      : inputOrUserId;
-
+export function buildRotationBackup(input: RotationBackupInput): RecoveryBackupV2 {
   assertNonEmptyString(input.userId, 'userId');
   assertNonEmptyString(input.profileId, 'profileId');
   assertGeneration(input.generation);
@@ -161,9 +118,6 @@ export function buildRotationBackup(
     deviceShare: toBase64(input.deviceShare),
   };
 }
-
-/** Explicit alias for call sites that want to name the v2 format. */
-export const buildRotationRecoveryBackup = buildRotationBackup;
 
 export function backupFilename(userId: string, date: Date = new Date()): string {
   const idShort = userId.slice(0, 6);

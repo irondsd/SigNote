@@ -27,7 +27,7 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '0.0.0.0', '::1', '[::1]'
  * these scripts destroy data, and there must be no argument, flag, or exported
  * variable that can aim them at production.
  */
-export function resolveLocalDatabaseUrl(): { url: string; host: string } {
+function resolveLocalDatabaseUrl(): { url: string; host: string } {
   const envFile = path.join(repoRoot, '.env.local');
   const parsed = config({ path: envFile, override: true });
   if (parsed.error) throw new Error(`Could not read ${envFile}: ${parsed.error.message}`);

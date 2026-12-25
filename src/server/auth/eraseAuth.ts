@@ -16,7 +16,7 @@ export function issueEraseToken(userId: string, scope: string): string {
 }
 
 /** Verifies an erase token's signature/expiry. Returns the payload or null. */
-export function verifyEraseToken(token: string): EraseTokenPayload | null {
+function verifyEraseToken(token: string): EraseTokenPayload | null {
   try {
     return jwt.verify(token, process.env.NEXTAUTH_SECRET!) as EraseTokenPayload;
   } catch {

@@ -1,4 +1,4 @@
-import { and, count, desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 
 import { getDb } from '@/db/client';
 import { passkeyCredentials, users, type PasskeyDeviceType } from '@/db/schema';
@@ -25,14 +25,6 @@ export async function listPasskeys(userId: string): Promise<PasskeyRow[]> {
     .from(passkeyCredentials)
     .where(eq(passkeyCredentials.userId, userId))
     .orderBy(desc(passkeyCredentials.createdAt));
-}
-
-export async function countPasskeys(userId: string): Promise<number> {
-  const rows = await getDb()
-    .select({ n: count() })
-    .from(passkeyCredentials)
-    .where(eq(passkeyCredentials.userId, userId));
-  return Number(rows[0].n);
 }
 
 export async function insertPasskey(input: PasskeyInsert): Promise<PasskeyRow> {

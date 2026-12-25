@@ -33,7 +33,7 @@ const isResolved = (value: unknown): value is ResolvedGeneration => {
 /** One in-flight request per burst: a batch of refused calls asks once. */
 const inFlight = new Map<string | null, Promise<ResolvedGeneration | null>>();
 
-export function fetchGeneration(): Promise<ResolvedGeneration | null> {
+function fetchGeneration(): Promise<ResolvedGeneration | null> {
   const userId = boundGenerationUser();
   const existing = inFlight.get(userId);
   if (existing) return existing;

@@ -1,7 +1,5 @@
 import { FileAttachmentView } from '../FileAttachmentView';
-import { createAttachmentNode, type AttachmentAttrs } from './createAttachmentNode';
-
-export type FileAttachmentAttrs = AttachmentAttrs;
+import { createAttachmentNode } from './createAttachmentNode';
 
 export const FileAttachmentNode = createAttachmentNode({
   name: 'fileAttachment',
