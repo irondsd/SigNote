@@ -2,7 +2,8 @@ import { count, eq, isNull, and } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
 import type { Db } from '@/db/client';
-import { fileAttachments, notes, sealNotes, secretNotes } from '@/db/schema';
+import * as maintenance from '@/db/maintenance';
+import { fileAttachments, notes, sealNotes, secretNotes, type NoteTier } from '@/db/schema';
 import { resetTestDb, setupTestDb, teardownTestDb } from '@/test/db';
 import { cleanupOrphanedFiles } from '@/controllers/fileCleanup';
 
@@ -21,9 +22,13 @@ beforeEach(async () => {
 });
 
 const userId = '0xabc';
+const { sweepByOwner } = maintenance;
 
-async function seedNote() {
-  const rows = await db.insert(notes).values({ userId, title: 't', content: 'c', position: 1 }).returning();
+async function seedNote(values: Partial<typeof notes.$inferInsert> = {}) {
+  const rows = await db
+    .insert(notes)
+    .values({ userId, title: 't', content: 'c', position: 1, ...values })
+    .returning();
   return rows[0];
 }
 async function seedSecret(id?: string) {
@@ -41,7 +46,7 @@ async function seedSeal() {
   return rows[0];
 }
 
-async function seedFile(noteId: string, noteTier: 'note' | 'secret' | 'seal') {
+async function seedFile(noteId: string | null, noteTier: NoteTier | null) {
   const rows = await db
     .insert(fileAttachments)
     .values({
@@ -135,7 +140,7 @@ describe('cleanupOrphanedFiles', () => {
     await db.delete(sealNotes).where(eq(sealNotes.id, deadSeal.id));
 
     const result = await cleanupOrphanedFiles();
-    expect(result.scanned).toBe(3);
+    expect(result.scanned).toBe(2); // only files whose note is gone are picked up
     expect(result.orphaned).toBe(2);
 
     const aliveStill = await db
@@ -147,5 +152,68 @@ describe('cleanupOrphanedFiles', () => {
 
     expect((await getFile(orphanA.id))?.deletedAt).toBeInstanceOf(Date);
     expect((await getFile(orphanB.id))?.deletedAt).toBeInstanceOf(Date);
+  });
+
+  it('finds an orphan behind more healthy files than one batch holds', async () => {
+    const note = await seedNote();
+    for (let i = 0; i < 3; i++) await seedFile(note.id, 'note');
+    const orphan = await seedFile(uuidv7(), 'note');
+
+    expect(await cleanupOrphanedFiles(2)).toEqual({ scanned: 1, orphaned: 1 });
+    expect((await getFile(orphan.id))?.deletedAt).toBeInstanceOf(Date);
+
+    const alive = await db.select().from(fileAttachments).where(isNull(fileAttachments.deletedAt));
+    expect(alive.map((file) => file.noteId)).toEqual([note.id, note.id, note.id]);
+  });
+
+  it('drains more orphans than one batch holds over several runs', async () => {
+    for (const tier of ['note', 'secret', 'seal', 'note', 'secret'] as const) await seedFile(uuidv7(), tier);
+
+    expect(await cleanupOrphanedFiles(2)).toEqual({ scanned: 2, orphaned: 2 });
+    expect(await cleanupOrphanedFiles(2)).toEqual({ scanned: 2, orphaned: 2 });
+    expect(await cleanupOrphanedFiles(2)).toEqual({ scanned: 1, orphaned: 1 });
+    expect(await cleanupOrphanedFiles(2)).toEqual({ scanned: 0, orphaned: 0 });
+  });
+
+  it('leaves files of soft-deleted and expired notes that are not purged yet', async () => {
+    const past = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const deleted = await seedNote({ deletedAt: past });
+    const expired = await seedNote({ expiresAt: past });
+    const files = [await seedFile(deleted.id, 'note'), await seedFile(expired.id, 'note')];
+
+    expect(await cleanupOrphanedFiles()).toEqual({ scanned: 0, orphaned: 0 });
+    for (const file of files) expect((await getFile(file.id))?.deletedAt).toBeNull();
+  });
+
+  it("does not take another account's note with the same id for the file's own", async () => {
+    const theirs = await seedNote({ userId: '0xdef' });
+    const file = await seedFile(theirs.id, 'note');
+
+    expect(await cleanupOrphanedFiles()).toEqual({ scanned: 1, orphaned: 1 });
+    expect((await getFile(file.id))?.deletedAt).toBeInstanceOf(Date);
+  });
+
+  it('ignores files that were never linked to a note', async () => {
+    const file = await seedFile(null, null);
+
+    expect(await cleanupOrphanedFiles()).toEqual({ scanned: 0, orphaned: 0 });
+    expect((await getFile(file.id))?.deletedAt).toBeNull();
+  });
+
+  it('checks a candidate again once it holds the account fence', async () => {
+    const noteId = uuidv7();
+    const file = await seedFile(noteId, 'note');
+    // The note appears after the scan picked the file, before the fence is held.
+    const sweep = jest.spyOn(maintenance, 'sweepByOwner').mockImplementationOnce(async (rows, work) => {
+      await seedNote({ id: noteId });
+      return sweepByOwner(rows, work);
+    });
+
+    try {
+      expect(await cleanupOrphanedFiles()).toEqual({ scanned: 1, orphaned: 0 });
+      expect((await getFile(file.id))?.deletedAt).toBeNull();
+    } finally {
+      sweep.mockRestore();
+    }
   });
 });
