@@ -19,6 +19,7 @@ import {
   toBase64,
 } from '@/lib/crypto';
 import { getOtpRecordAad, getSealKeyString } from '@/config/constants';
+import { MAX_FILE_SIZE } from '@/config/fileConstants';
 import { codeForRecord, decryptOtpRecord, encryptOtpRecord, toOtpSecrets } from '@/lib/otp/record';
 import {
   createRotationMaterial,
@@ -148,7 +149,7 @@ it('preserves Auth tombstones and rejects unknown decrypted formats without leak
   }
 });
 
-it.each([0, 5 * 1024 * 1024 - 16])('rotates and verifies binary file bytes at size %i', async (size) => {
+it.each([0, MAX_FILE_SIZE])('rotates and verifies binary file bytes at size %i', async (size) => {
   const old = await freshMek();
   const next = await freshMek();
   const bytes = Uint8Array.from({ length: size }, (_, i) => i % 251);

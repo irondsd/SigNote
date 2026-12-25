@@ -1,5 +1,6 @@
 import { and, eq } from 'drizzle-orm';
 
+import { MAX_ENCRYPTED_FILE_SIZE, MAX_FILE_SIZE } from '@/config/fileConstants';
 import type { Db } from '@/db/client';
 import {
   encryptionStates,
@@ -1263,6 +1264,47 @@ describe('rotation service against the real schema in PGlite', () => {
   ])('refuses to begin with a Seal-keyed attachment %s', async (_, values) => {
     const fixture = await seedFixture(db);
     await db.update(fileAttachments).set(values).where(eq(fileAttachments.id, SEAL_FILE_ID));
+
+    await expect(begin(fixture)).rejects.toMatchObject({ code: 'SOURCE_CORRUPT' });
+  });
+
+  it('rotates attachments of the largest size the upload route accepts, from begin to commit', async () => {
+    const fixture = await seedFixture(db);
+    const plain = new Uint8Array(MAX_FILE_SIZE).fill(37);
+    const files = {
+      [ENCRYPTED_FILE_ID]: { ...(await encryptFileBytes(fixture.old.mek, plain)), plain },
+      [LEGACY_SEAL_FILE_ID]: { ...(await encryptFileBytes(fixture.old.mek, plain)), plain, scope: 'vault' as const },
+    };
+    for (const [id, file] of Object.entries(files)) {
+      expect(file.cipherBytes.byteLength).toBe(MAX_ENCRYPTED_FILE_SIZE);
+      const [row] = await db
+        .update(fileAttachments)
+        .set({ size: file.cipherBytes.byteLength, encryptionIv: file.iv })
+        .where(eq(fileAttachments.id, id))
+        .returning();
+      fixture.storage.sourceBytes.set(row.s3Key, file.cipherBytes.byteLength);
+    }
+    fixture.sourceFile = files[ENCRYPTED_FILE_ID];
+    fixture.sealFiles[LEGACY_SEAL_FILE_ID] = files[LEGACY_SEAL_FILE_ID];
+
+    const prepared = await begin(fixture);
+    await stageAndVerify(fixture, prepared);
+    await confirm(fixture, prepared);
+    await expect(prepared.service.commit(fixture.actor, prepared.token)).resolves.toMatchObject({ phase: 'committed' });
+
+    for (const id of Object.keys(files)) {
+      const [row] = await db.select().from(fileAttachments).where(eq(fileAttachments.id, id));
+      expect(row.size).toBe(MAX_ENCRYPTED_FILE_SIZE);
+      expect(row.s3Key).toMatch(/^rotation\//);
+    }
+  });
+
+  it('refuses to begin with an encrypted attachment one byte over the encrypted limit', async () => {
+    const fixture = await seedFixture(db);
+    await db
+      .update(fileAttachments)
+      .set({ size: MAX_ENCRYPTED_FILE_SIZE + 1 })
+      .where(eq(fileAttachments.id, ENCRYPTED_FILE_ID));
 
     await expect(begin(fixture)).rejects.toMatchObject({ code: 'SOURCE_CORRUPT' });
   });

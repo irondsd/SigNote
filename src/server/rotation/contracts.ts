@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { ENC_PBKDF2_ITERATIONS, ENC_VERSION } from '@/config/constants';
-import { MAX_FILE_SIZE } from '@/config/fileConstants';
+import { MAX_ENCRYPTED_FILE_SIZE } from '@/config/fileConstants';
 
 const canonical64 = (size?: number) =>
   z.string().refine((value) => {
@@ -120,7 +120,9 @@ export const ROTATION_LIMITS = {
   maxStagedBytes: 48 * 1024 * 1024,
   maxFileBytes: 100 * 1024 * 1024,
   maxTemporaryFileBytes: 200 * 1024 * 1024,
-  maxFileSize: MAX_FILE_SIZE,
+  /** Per stored object, so it includes the AES-GCM tag: rotation only ever
+   * handles ciphertext, and must take any attachment the upload route took. */
+  maxFileSize: MAX_ENCRYPTED_FILE_SIZE,
   maxRequestBytes: 3_000_000,
   maxResponseBytes: 3_000_000,
   retentionMs: 7 * 24 * 60 * 60 * 1000,

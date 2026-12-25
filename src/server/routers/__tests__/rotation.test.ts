@@ -9,8 +9,10 @@ jest.mock('@/server/auth/routeAuth', () => {
 // The gate must refuse before anything reaches the service, so this also proves
 // no storage client, database transaction or account lock is touched.
 const begin = jest.fn();
-jest.mock('@/server/rotation/instance', () => ({ getRotationService: () => ({ begin }) }));
+const reserveFile = jest.fn();
+jest.mock('@/server/rotation/instance', () => ({ getRotationService: () => ({ begin, reserveFile }) }));
 
+import { MAX_ENCRYPTED_FILE_SIZE } from '@/config/fileConstants';
 import { rotationRouter } from '@/server/routers/rotation';
 
 const OPERATION_ID = '00000000-0000-7000-8000-000000000001';
@@ -55,5 +57,31 @@ describe('the rotation enablement switch is a gate, not a hidden button', () => 
 
     await expect(caller().begin(input)).rejects.toMatchObject({ message: 'ROTATION_UNAVAILABLE' });
     expect(begin).not.toHaveBeenCalled();
+  });
+});
+
+describe('the size a re-encrypted file may declare', () => {
+  const reserve = (bytes: number) =>
+    caller().reserveFile({
+      operationId: OPERATION_ID,
+      generation: 0,
+      workerFence: 1,
+      resourceId: 'file-1',
+      file: {
+        bytes,
+        iv: Buffer.alloc(12, 5).toString('base64'),
+        checksum: Buffer.alloc(32, 6).toString('base64'),
+      },
+    });
+  beforeEach(() => reserveFile.mockReset().mockResolvedValue({}));
+
+  it('goes up to the encrypted upload limit', async () => {
+    await expect(reserve(MAX_ENCRYPTED_FILE_SIZE)).resolves.toBeDefined();
+    expect(reserveFile).toHaveBeenCalled();
+  });
+
+  it('stops one byte past it', async () => {
+    await expect(reserve(MAX_ENCRYPTED_FILE_SIZE + 1)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    expect(reserveFile).not.toHaveBeenCalled();
   });
 });
