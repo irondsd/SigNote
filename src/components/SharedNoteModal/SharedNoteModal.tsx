@@ -7,110 +7,99 @@ import { Button } from '@/components/ui/button';
 import { NoteStylePicker } from '@/components/NoteStylePicker/NoteStylePicker';
 import { TagStrip } from '@/components/TagStrip/TagStrip';
 import { useTagStripPref } from '@/hooks/useTagStripPref';
+import type { NoteModalMeta } from '@/hooks/useNoteModalMeta';
+import { isTempId } from '@/lib/tempId';
 import { Backdrop } from '@/components/Backdrop/Backdrop';
 import { Modal } from '@/components/Modal/Modal';
 import { RelativeDate } from '@/components/RelativeDate/RelativeDate';
+import { FormattingToolbar, FormatToggleButton } from '@/components/TiptapEditor/FormattingToolbar';
+import { NoteActionsMenu } from '@/components/NoteActionsMenu/NoteActionsMenu';
 import { PinFlag } from '@/components/NoteActionsMenu/PinFlag';
 import { SelfDestructBanner } from '@/components/NoteActionsMenu/SelfDestructBanner';
 import { SnoozeBanner } from '@/components/NoteActionsMenu/SnoozeBanner';
 import s from './SharedNoteModal.module.scss';
 
 type SharedNoteModalProps = {
-  title: string;
-  editing: boolean;
-  onTitleChange: (v: string) => void;
-  color: string | null;
-  pattern: string | null;
-  onColorChange: (c: string | null) => void;
-  onPatternChange: (p: string | null) => void;
-  stylePickerOpen: boolean;
-  onStylePickerOpenChange: (open: boolean) => void;
-  showEditButton?: boolean;
-  onEditToggle: () => void;
-  onClose: () => void;
-  disableClose?: boolean;
-  updatedAt: string | Date;
-  createdAt: string | Date;
+  /** View state and metadata handlers, from `useNoteModalMeta`. */
+  meta: NoteModalMeta;
+  createdAt: string;
+  isDirty: boolean;
+  saving: boolean;
   onSave: () => void;
-  onCancel?: () => void;
-  saving?: boolean;
-  isArchived: boolean;
-  onArchive: () => void;
+  onCancel: () => void;
+  onClose: () => void;
   onDelete: () => void;
-  children: ReactNode;
-  cardRect?: DOMRect;
-  toolbar?: ReactNode;
-  formatToggle?: ReactNode;
+  onOpenHistory: () => void;
+  /** Moving the note up a security tier. Seals are already at the top. */
+  promotion?: { label: string; onSelect: () => void; disabled?: boolean };
+  /** False while a Seal is still encrypted: it can't be edited or formatted yet. */
+  bodyReadable?: boolean;
+  /** Extra footer controls shown while reading. */
   footerLeft?: ReactNode;
-  disableSave?: boolean;
-  pinned?: boolean;
-  onUnpin?: () => void;
-  expiresAt?: Date | string | null;
-  burnAfterReading?: boolean;
-  snoozedUntil?: Date | string | null;
-  returnedFromSnooze?: Date | string | null;
-  moreActions?: ReactNode;
-  tags?: string[];
-  onTagsChange?: (ids: string[]) => void;
-  isDirty?: boolean;
-  /** false suppresses entrance animations — when remounting as a return from version history. */
-  animateIn?: boolean;
+  /** Where the card was, so the modal can grow out of it. */
+  cardRect?: DOMRect;
+  /** The note's body. */
+  children: ReactNode;
 };
 
+/** The chrome around an open note, the same for all three tiers. */
 export function SharedNoteModal({
-  title,
-  editing,
-  onTitleChange,
-  color,
-  pattern,
-  onColorChange,
-  onPatternChange,
-  stylePickerOpen,
-  onStylePickerOpenChange,
-  showEditButton = true,
-  onEditToggle,
-  onClose,
-  disableClose,
-  updatedAt,
+  meta,
   createdAt,
+  isDirty,
+  saving,
   onSave,
   onCancel,
-  saving = false,
-  isArchived,
-  onArchive,
+  onClose,
   onDelete,
-  children,
-  cardRect,
-  toolbar,
-  formatToggle,
+  onOpenHistory,
+  promotion,
+  bodyReadable = true,
   footerLeft,
-  disableSave = false,
-  pinned = false,
-  onUnpin,
-  expiresAt = null,
-  burnAfterReading = false,
-  snoozedUntil = null,
-  returnedFromSnooze = null,
-  moreActions,
-  tags,
-  onTagsChange,
-  isDirty,
-  animateIn = true,
+  cardRect,
+  children,
 }: SharedNoteModalProps) {
+  const {
+    noteId,
+    editing,
+    title,
+    color,
+    pattern,
+    tags,
+    isArchived,
+    pinned,
+    expiresAt,
+    burnAfterReading,
+    snoozedUntil,
+    stylePickerOpen,
+    showFormatBar,
+  } = meta;
+  // Coming back from version history is the same surface switching modes, so
+  // it must not replay the entrance.
+  const animateIn = !meta.historyWasOpen;
+  // A burn set in this session only takes effect on the next read.
+  const burnArmed = meta.wasInitiallyBurning && burnAfterReading;
+
   // The "Tags" strip toggles like the formatting toolbar; its open/closed state
   // is remembered across modals, defaulting to open when the note already has
   // tags (only until the user toggles it once).
-  const { open: tagStripOpen, toggle: toggleTagStrip } = useTagStripPref((tags?.length ?? 0) > 0);
+  const { open: tagStripOpen, toggle: toggleTagStrip } = useTagStripPref(tags.length > 0);
+
   return (
-    <Backdrop onClose={onClose} disableClose={disableClose} animate={animateIn}>
-      <Modal cardRect={cardRect} animate={animateIn} className={cn(s.modal)} data-color={color || undefined}>
+    <Backdrop onClose={onClose} disableClose={editing} animate={animateIn}>
+      <Modal
+        cardRect={animateIn ? cardRect : undefined}
+        animate={animateIn}
+        className={s.modal}
+        data-color={color || undefined}
+      >
         <div className={s.header}>
           {editing ? (
             <input
               data-testid="note-title-input"
               className={s.titleInput}
               value={title}
-              onChange={(e) => onTitleChange(e.target.value)}
+              onChange={(e) => meta.setTitle(e.target.value)}
               placeholder="Title"
               autoFocus
             />
@@ -119,7 +108,7 @@ export function SharedNoteModal({
               {title || 'Untitled'}
             </h2>
           )}
-          {pinned && <PinFlag onUnpin={onUnpin} />}
+          {pinned && <PinFlag onUnpin={() => meta.handleTogglePinned(false)} />}
           <div className={s.headerActions}>
             <Button variant="ghost" size="icon-sm" onClick={onClose} title="Close" aria-label="Close">
               <X size={18} />
@@ -128,70 +117,72 @@ export function SharedNoteModal({
         </div>
 
         <div className={s.bodyWrap} data-pattern={pattern || undefined}>
-          <SnoozeBanner snoozedUntil={snoozedUntil} returnedFromSnooze={returnedFromSnooze} />
-          {(expiresAt || burnAfterReading) && (
-            <SelfDestructBanner expiresAt={expiresAt} burnAfterReading={burnAfterReading} />
-          )}
+          <SnoozeBanner snoozedUntil={snoozedUntil} returnedFromSnooze={meta.returnedFromSnooze} />
+          {(expiresAt || burnArmed) && <SelfDestructBanner expiresAt={expiresAt} burnAfterReading={burnArmed} />}
           <div className={s.body} data-testid="note-modal-body">
             {children}
           </div>
           {!editing && (
             <RelativeDate
               data-testid="note-date"
-              updatedAt={updatedAt}
+              updatedAt={meta.updatedAt}
               createdAt={createdAt}
               className={s.dateOverlay}
             />
           )}
         </div>
 
-        {toolbar}
+        {bodyReadable && <FormattingToolbar editor={meta.editor} isOpen={showFormatBar} />}
 
         <NoteStylePicker
           isOpen={stylePickerOpen}
           color={color}
           pattern={pattern}
-          onColorChange={onColorChange}
-          onPatternChange={onPatternChange}
+          onColorChange={meta.handleColorChange}
+          onPatternChange={meta.handlePatternChange}
         />
 
-        {onTagsChange && tagStripOpen && <TagStrip value={tags ?? []} onChange={onTagsChange} isDirty={isDirty} />}
+        {tagStripOpen && <TagStrip value={tags} onChange={meta.handleTagsChange} isDirty={isDirty} />}
 
         <div className={s.footer}>
-          <div className={s.footerLeft}>{editing ? formatToggle : footerLeft}</div>
+          <div className={s.footerLeft}>
+            {!editing
+              ? footerLeft
+              : bodyReadable && (
+                  <FormatToggleButton isActive={showFormatBar} onToggle={() => meta.setShowFormatBar((v) => !v)} />
+                )}
+          </div>
           <div className={s.actions}>
             {!editing ? (
               <>
-                {showEditButton && (
+                {bodyReadable && (
                   <Button
                     data-testid="edit-btn"
                     variant="ghost"
                     size="icon-sm"
-                    onClick={onEditToggle}
+                    onClick={() => meta.setEditing(true)}
                     title="Edit"
                     aria-label="Edit"
                   >
                     <Pencil size={16} />
                   </Button>
                 )}
-                {onTagsChange && (
-                  <Button
-                    data-testid="tag-toggle-btn"
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={toggleTagStrip}
-                    title="Tags"
-                    aria-label="Tags"
-                    className={cn(tagStripOpen && s.activePickerBtn)}
-                  >
-                    <TagIcon size={16} />
-                  </Button>
-                )}
+                <Button
+                  data-testid="tag-toggle-btn"
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={toggleTagStrip}
+                  title="Tags"
+                  aria-label="Tags"
+                  className={cn(tagStripOpen && s.activePickerBtn)}
+                >
+                  <TagIcon size={16} />
+                </Button>
                 <Button
                   data-testid="style-picker-btn"
                   variant="ghost"
                   size="icon-sm"
-                  onClick={() => onStylePickerOpenChange(!stylePickerOpen)}
+                  onClick={() => meta.setStylePickerOpen(!stylePickerOpen)}
                   title="Note style"
                   aria-label="Note style"
                   className={cn(stylePickerOpen && s.activePickerBtn)}
@@ -202,13 +193,29 @@ export function SharedNoteModal({
                   data-testid="archive-btn"
                   variant="ghost"
                   size="icon-sm"
-                  onClick={onArchive}
+                  onClick={meta.handleArchiveToggle}
                   title={isArchived ? 'Unarchive' : 'Archive'}
                   aria-label={isArchived ? 'Unarchive note' : 'Archive note'}
                 >
                   {isArchived ? <ArchiveRestore size={15} /> : <Archive size={15} />}
                 </Button>
-                {moreActions}
+                <NoteActionsMenu
+                  pinned={pinned}
+                  onTogglePinned={meta.handleTogglePinned}
+                  expiresAt={expiresAt}
+                  burnAfterReading={burnAfterReading}
+                  onSetExpiry={meta.handleSetExpiry}
+                  snoozedUntil={snoozedUntil}
+                  onSnooze={isTempId(noteId) ? undefined : meta.handleSnooze}
+                  onVersionHistory={onOpenHistory}
+                  onOpenChange={(open) => open && meta.setMenuOpened(true)}
+                  promotion={
+                    promotion && {
+                      ...promotion,
+                      disabled: promotion.disabled || Boolean(burnAfterReading && expiresAt),
+                    }
+                  }
+                />
                 <Button
                   data-testid="delete-btn"
                   variant="destructive"
@@ -222,13 +229,11 @@ export function SharedNoteModal({
               </>
             ) : (
               <>
-                {onCancel && (
-                  <Button variant="ghost" size="sm" onClick={onCancel}>
-                    <X size={14} />
-                    Cancel
-                  </Button>
-                )}
-                <Button data-testid="save-btn" size="sm" onClick={onSave} disabled={saving || disableSave}>
+                <Button variant="ghost" size="sm" onClick={onCancel}>
+                  <X size={14} />
+                  Cancel
+                </Button>
+                <Button data-testid="save-btn" size="sm" onClick={onSave} disabled={saving || meta.isUploading}>
                   <Check size={15} />
                   {saving ? 'Saving…' : 'Save'}
                 </Button>

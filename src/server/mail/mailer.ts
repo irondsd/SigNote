@@ -54,6 +54,7 @@ export async function sendMail({ to, subject, html, text, summary }: OutgoingMai
 
   if (!resend) {
     capture({ to, subject, ...summary });
+    // eslint-disable-next-line no-console -- printing the message is the point
     console.info(formatUnsent({ to, subject, ...summary }));
     return;
   }

@@ -1,19 +1,16 @@
 'use client';
 
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { toast } from 'sonner';
-import { useCreateSecret } from '@/hooks/useSecretMutations';
-import { useSimpleEncryptionGuard } from '@/hooks/useEncryptionGuard';
-import { useEncryption } from '@/contexts/EncryptionContext';
-import { useRehydratingEncryptionAction } from '@/hooks/useRehydratingEncryptionAction';
-import { FileEncryptionProvider } from '@/contexts/FileEncryptionContext';
-import { encryptSecretBody } from '@/lib/crypto';
-import { extractFileIds } from '@/lib/fileIds';
-import { TiptapEditor } from '@/components/TiptapEditor/TiptapEditor';
-import { NoteContentVeil } from '@/components/NoteContentVeil/NoteContentVeil';
 import { NewNoteModalShell } from '@/components/NewModal/NewNoteModalShell';
+import { NoteContentVeil } from '@/components/NoteContentVeil/NoteContentVeil';
+import { TiptapEditor } from '@/components/TiptapEditor/TiptapEditor';
+import { useEncryption } from '@/contexts/EncryptionContext';
+import { FileEncryptionProvider } from '@/contexts/FileEncryptionContext';
+import { useEncryptedCreate } from '@/hooks/useEncryptedCreate';
 import { useNewNoteForm } from '@/hooks/useNewNoteForm';
+import { useCreateSecret } from '@/hooks/useSecretMutations';
+import { encryptSecretBody } from '@/lib/crypto';
 import type { DraftContent } from '@/lib/draft';
+import { extractFileIds } from '@/lib/fileIds';
 
 type NewSecretModalProps = {
   onClose: () => void;
@@ -21,67 +18,22 @@ type NewSecretModalProps = {
 };
 
 export function NewSecretModal({ onClose, initialContent }: NewSecretModalProps) {
-  const guard = useSimpleEncryptionGuard();
-  const { mek, phase, lockType, rehydrate } = useEncryption();
-  const [saving, setSaving] = useState(false);
-  const form = useNewNoteForm('secret', onClose, initialContent, mek);
-  const preparedRef = useRef<NonNullable<ReturnType<typeof form.prepare>> | null>(null);
-  const { color, pattern, save, tags } = form;
-
+  const { mek, phase } = useEncryption();
+  const form = useNewNoteForm({ type: 'secret', onClose, initialContent, mek });
   const createSecret = useCreateSecret();
 
-  const savePrepared = useCallback(
-    async (currentMek: CryptoKey) => {
-      const prepared = preparedRef.current;
-      if (!prepared) return;
-      preparedRef.current = null;
-
-      try {
-        const encryptedBody = prepared.content ? await encryptSecretBody(currentMek, prepared.content) : null;
-        const fileIds = extractFileIds(prepared.content);
-        save(
-          () =>
-            createSecret.mutateAsync({
-              title: prepared.title,
-              encryptedBody,
-              color,
-              pattern,
-              fileIds,
-              tags,
-            }),
-          { showProgress: fileIds.length > 0 },
-        );
-        onClose();
-      } catch {
-        toast.error('Failed to prepare secret for saving', { description: 'Your draft is safe.' });
-      }
+  const { handleSave, saving, passphraseDialog } = useEncryptedCreate({
+    form,
+    onClose,
+    submit: async ({ title, content }, currentMek) => {
+      const { color, pattern, tags } = form;
+      const encryptedBody = content ? await encryptSecretBody(currentMek, content) : null;
+      const fileIds = extractFileIds(content);
+      form.save(() => createSecret.mutateAsync({ title, encryptedBody, color, pattern, fileIds, tags }), {
+        showProgress: fileIds.length > 0,
+      });
     },
-    [color, createSecret, onClose, pattern, save, tags],
-  );
-  const actions = useMemo(() => ({ save: savePrepared }), [savePrepared]);
-  const runProtectedAction = useRehydratingEncryptionAction({
-    mek,
-    lockType,
-    rehydrate,
-    execute: guard.execute,
-    actions,
   });
-
-  const handleSave = async () => {
-    const prepared = form.prepare();
-    if (!prepared) return;
-    form.recovery.flush();
-
-    preparedRef.current = prepared;
-    try {
-      setSaving(true);
-      await runProtectedAction('save');
-    } catch {
-      toast.error('Failed to prepare secret for saving', { description: 'Your draft is safe.' });
-    } finally {
-      setSaving(false);
-    }
-  };
 
   return (
     <NewNoteModalShell
@@ -91,7 +43,7 @@ export function NewSecretModal({ onClose, initialContent }: NewSecretModalProps)
       onSave={handleSave}
       saving={saving || createSecret.isPending}
       contentLocked={phase === 'locked'}
-      extras={guard.PassphraseGuard}
+      extras={passphraseDialog}
     >
       <NoteContentVeil>
         <FileEncryptionProvider mek={mek}>

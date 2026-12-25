@@ -21,6 +21,7 @@ import {
 import { queueTierWrite } from '@/lib/tierWriteQueue';
 import { registerStableKey } from '@/lib/stableKeyStore';
 import { versionsKey } from '@/hooks/useVersions';
+import { createTempId } from '@/lib/tempId';
 import { TIER_ITEM, type Tier } from '@/lib/tiers';
 import type { CommonUpdate } from './tierClient';
 
@@ -85,7 +86,7 @@ export function useCreateTier<T extends WithId, TInput>(
     mutationFn,
     onMutate: async (input: TInput) => {
       const snapshots = await cancelAndSnapshot<T>(qc, tier);
-      const tempId = `temp-${crypto.randomUUID()}`;
+      const tempId = createTempId();
       const temp = buildTempNote(input, tempId);
       insertAtTop(qc, snapshots, { ...temp, position: topPosition(snapshots) });
       sortTierLists(qc, snapshots);

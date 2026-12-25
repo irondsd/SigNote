@@ -5,7 +5,7 @@ import {
   prepareSecretPromotion,
   promoteNoteToSecret,
   promoteSecretToSeal,
-  PromotionError,
+  type PromotionError,
 } from '@/controllers/promotions';
 import {
   fileAttachments,

@@ -18,7 +18,7 @@ import {
   type RotationKind,
   type RotationCipherValue,
 } from '@/db/schema';
-import { createRotationObjectStore } from './objectStore';
+import { type createRotationObjectStore } from './objectStore';
 import { captureInventory } from './inventory';
 import {
   beginSchema,

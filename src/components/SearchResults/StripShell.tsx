@@ -1,63 +1,51 @@
 'use client';
 
-import React, { type ReactNode } from 'react';
+import { Children, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
-import s from './SearchResults.module.scss';
 import { InlineSvg } from '@irondsd/inline-svg';
 import { useLoadMoreSentinel } from '@/hooks/useLoadMoreSentinel';
+import type { Tier } from '@/lib/tiers';
+import s from './SearchResults.module.scss';
 
-const TIER_ICONS = {
-  notes: 'notes.svg',
-  secrets: 'secrets.svg',
-  seals: 'seals.svg',
-} as const;
+const TITLES: Record<Tier, string> = { notes: 'Notes', secrets: 'Secrets', seals: 'Seals' };
 
-type StripShellProps = {
-  tier: 'notes' | 'secrets' | 'seals';
-  title: string;
-  totalCount: number;
-  showSeeAll?: boolean;
-  seeAllHref?: string;
+/** What a tier's strip takes from the search results. */
+export type TierStripProps<T> = {
+  notes: T[];
+  query: string;
+  /** Show only this many, with a link to the full results page. */
+  cap?: number;
   onLoadMore?: () => void;
-  hasMore?: boolean;
-  isLoadingMore?: boolean;
-  children: ReactNode;
+  hasMore: boolean;
+  isLoadingMore: boolean;
+  onItemClick?: () => void;
 };
 
-export function StripShell({
-  tier,
-  title,
-  totalCount,
-  showSeeAll,
-  seeAllHref,
-  onLoadMore,
-  hasMore,
-  isLoadingMore,
-  children,
-}: StripShellProps) {
+type StripShellProps = Omit<TierStripProps<unknown>, 'onItemClick'> & { tier: Tier; children: ReactNode };
+
+export function StripShell({ tier, notes, query, cap, onLoadMore, hasMore, isLoadingMore, children }: StripShellProps) {
   const sentinelRef = useLoadMoreSentinel({ onLoadMore, hasMore, isLoadingMore, withinParent: true });
-  const TierIcon = TIER_ICONS[tier];
 
   return (
     <section className={s.section}>
       <header className={s.sectionHeader}>
         <span className={s.tierBadge}>
-          <InlineSvg src={`/icons/${TierIcon}`} className={'w-4 h-4'} />
+          <InlineSvg src={`/icons/${tier}.svg`} className="w-4 h-4" />
         </span>
-        <h2 className={s.sectionTitle}>{title}</h2>
+        <h2 className={s.sectionTitle}>{TITLES[tier]}</h2>
         <span className={s.sectionCount}>
-          {totalCount}
+          {notes.length}
           {hasMore ? '+' : ''}
         </span>
-        {showSeeAll && seeAllHref && (
-          <Link href={seeAllHref} className={s.seeAll}>
+        {cap !== undefined && (
+          <Link href={`/search?q=${encodeURIComponent(query)}&tiers=${tier}`} className={s.seeAll}>
             See all <ArrowRight size={13} strokeWidth={1.9} />
           </Link>
         )}
       </header>
       <div className={s.strip}>
-        {React.Children.map(children, (child) => (child ? <div className={s.stripItem}>{child}</div> : null))}
+        {Children.map(children, (child) => (child ? <div className={s.stripItem}>{child}</div> : null))}
         {hasMore && <div ref={sentinelRef} className={s.sentinel} />}
         {isLoadingMore && <div className={s.stripSpinner} />}
       </div>

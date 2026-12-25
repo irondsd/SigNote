@@ -1,7 +1,6 @@
 'use client';
 
-import type { FC, ReactNode } from 'react';
-import { useEffect } from 'react';
+import { type FC, type ReactNode, useEffect } from 'react';
 import { SessionProvider, signOut, useSession } from 'next-auth/react';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { queryCacheStorage } from '@/lib/idb';

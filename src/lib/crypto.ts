@@ -15,7 +15,7 @@ import {
   getSealFileAad,
   getSealKeyString,
 } from '@/config/constants';
-import { EncryptedPayload, KdfParams } from '@/types/crypto';
+import { type EncryptedPayload, type KdfParams } from '@/types/crypto';
 
 // ─── Encoding helpers ────────────────────────────────────────────────────────
 
@@ -379,6 +379,18 @@ export async function encryptSealBodyWithExistingKey(
   const encryptedBody = await encryptAesGcm(nekKey, plaintext, aad);
 
   return { encryptedBody, wrappedNoteKey };
+}
+
+/** Encrypts a body for saving: under the Seal's own key if it has one yet, else a new one. */
+export function encryptSealForSave(
+  mek: CryptoKey,
+  plaintext: string,
+  sealId: string,
+  wrappedNoteKey: EncryptedPayload | null,
+): Promise<SealEncryptResult> {
+  return wrappedNoteKey
+    ? encryptSealBodyWithExistingKey(mek, plaintext, sealId, wrappedNoteKey)
+    : encryptSealBody(mek, plaintext, sealId);
 }
 
 export async function decryptSealBody(

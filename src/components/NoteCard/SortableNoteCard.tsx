@@ -1,20 +1,14 @@
 'use client';
 
-import type { CachedNote } from '@/lib/tiers';
-import { NoteCard } from './NoteCard';
 import { SortableWrapper } from '@/components/SortableWrapper/SortableWrapper';
+import { NoteCard, type NoteCardProps } from './NoteCard';
 
-type SortableNoteCardProps = {
-  note: CachedNote;
-  onClick: (rect: DOMRect) => void;
-  showArchivedBadge?: boolean;
-  isDragDisabled?: boolean;
-};
+type SortableNoteCardProps = NoteCardProps & { isDragDisabled: boolean };
 
-export function SortableNoteCard({ note, onClick, showArchivedBadge, isDragDisabled = false }: SortableNoteCardProps) {
+export function SortableNoteCard({ isDragDisabled, ...card }: SortableNoteCardProps) {
   return (
-    <SortableWrapper id={note._id.toString()} isDragDisabled={isDragDisabled}>
-      <NoteCard note={note} onClick={onClick} showArchivedBadge={showArchivedBadge} />
+    <SortableWrapper id={card.note._id} isDragDisabled={isDragDisabled}>
+      <NoteCard {...card} />
     </SortableWrapper>
   );
 }

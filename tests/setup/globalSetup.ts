@@ -1,15 +1,12 @@
-import { execSync, spawn } from 'child_process';
+import { execSync, spawn, type ChildProcess } from 'child_process';
 import fs from 'fs';
 import { chromium, expect } from '@playwright/test';
 import path from 'path';
 import { config } from 'dotenv';
 import { startTestPostgres } from './postgres';
 import globalTeardown from './globalTeardown';
-import type { ChildProcess } from 'child_process';
-import { startMockOAuthServer } from '../oauth/mockOAuthServer';
-import type { MockOAuthServer } from '../oauth/mockOAuthServer';
-import { startMockS3Server } from '../s3/mockS3Server';
-import type { MockS3Server } from '../s3/mockS3Server';
+import { startMockOAuthServer, type MockOAuthServer } from '../oauth/mockOAuthServer';
+import { startMockS3Server, type MockS3Server } from '../s3/mockS3Server';
 
 // Load .env.test so test workers (spawned after globalSetup) inherit these vars
 config({ path: path.resolve(__dirname, '../../.env.test') });

@@ -1,9 +1,8 @@
 import { and, eq } from 'drizzle-orm';
 
 import type { Db } from '@/db/client';
-import { encryptionStates } from '@/db/schema';
-import { withRequestGeneration } from '@/db/encryptionState';
 import {
+  encryptionStates,
   authSessions,
   encryptionProfiles,
   encryptionRotations,
@@ -20,6 +19,7 @@ import {
   rotationCleanup,
   rotationItems,
 } from '@/db/schema';
+import { withRequestGeneration } from '@/db/encryptionState';
 import { resetTestDb, setupTestDb, teardownTestDb } from '@/test/db';
 import {
   decryptFileBytes,

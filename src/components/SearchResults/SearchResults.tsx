@@ -131,7 +131,6 @@ export function SearchResults({
   }
 
   const cap = mode === 'overlay' ? OVERLAY_CAP : undefined;
-  const showSeeAll = mode === 'overlay';
 
   return (
     <div className={s.results}>
@@ -160,10 +159,8 @@ export function SearchResults({
       {visibleNotes.length > 0 && (
         <NotesStrip
           notes={visibleNotes}
-          totalCount={visibleNotes.length}
           cap={cap}
           query={trimmed}
-          showSeeAll={showSeeAll}
           onItemClick={onItemClick}
           onLoadMore={mode === 'page' ? () => notesQuery.fetchNextPage() : undefined}
           hasMore={!!notesQuery.hasNextPage}
@@ -173,10 +170,8 @@ export function SearchResults({
       {visibleSecrets.length > 0 && (
         <SecretsStrip
           notes={visibleSecrets}
-          totalCount={visibleSecrets.length}
           cap={cap}
           query={trimmed}
-          showSeeAll={showSeeAll}
           onItemClick={onItemClick}
           onLoadMore={mode === 'page' ? () => secretsQuery.fetchNextPage() : undefined}
           hasMore={!!secretsQuery.hasNextPage}
@@ -186,10 +181,8 @@ export function SearchResults({
       {visibleSeals.length > 0 && (
         <SealsStrip
           notes={visibleSeals}
-          totalCount={visibleSeals.length}
           cap={cap}
           query={trimmed}
-          showSeeAll={showSeeAll}
           onItemClick={onItemClick}
           onLoadMore={mode === 'page' ? () => sealsQuery.fetchNextPage() : undefined}
           hasMore={!!sealsQuery.hasNextPage}

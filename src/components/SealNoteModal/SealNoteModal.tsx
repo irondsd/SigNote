@@ -1,45 +1,34 @@
 'use client';
 
-import type { CachedSealNote } from '@/lib/tiers';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import dynamic from 'next/dynamic';
-import { LockOpen, Lock } from 'lucide-react';
+import { LockOpen } from 'lucide-react';
 import { toast } from 'sonner';
-import { useCreateSeal, useDeleteSeal, useUndeleteSeal, useUpdateSeal } from '@/hooks/useSealMutations';
-import { useVersions, type EncryptedVersion } from '@/hooks/useVersions';
-import { useDecryptedVersions } from '@/hooks/useDecryptedVersions';
-import { CURRENT_VERSION_ID, type DisplayVersion } from '@/components/VersionHistoryModal/VersionHistoryModal';
-import { useNoteModalMeta } from '@/hooks/useNoteModalMeta';
-import { TiptapEditor } from '@/components/TiptapEditor/TiptapEditor';
-import { FormattingToolbar, FormatToggleButton } from '@/components/TiptapEditor/FormattingToolbar';
-import { Button } from '@/components/ui/button';
 import { EncryptedPlaceholder, estimateLines } from '@/components/EncryptedPlaceholder/EncryptedPlaceholder';
-import { useEncryption } from '@/contexts/EncryptionContext';
+import { LazyVersionHistoryModal } from '@/components/VersionHistoryModal/LazyVersionHistoryModal';
 import { NoteContentVeil } from '@/components/NoteContentVeil/NoteContentVeil';
-import { FileEncryptionProvider } from '@/contexts/FileEncryptionContext';
-import { useEncryptionGuard } from '@/hooks/useEncryptionGuard';
-import { useRehydratingEncryptionAction } from '@/hooks/useRehydratingEncryptionAction';
-import { decryptSealBody, encryptSealBody, encryptSealBodyWithExistingKey } from '@/lib/crypto';
-import type { EncryptedPayload } from '@/types/crypto';
-import { extractFileIds, stripSealKeyedAttachments } from '@/lib/fileIds';
-import { useSealKeys } from '@/hooks/useSealKeys';
-import { TooltipOrPopover } from '@/components/TooltipOrPopover/TooltipOrPopover';
 import { SharedNoteModal } from '@/components/SharedNoteModal/SharedNoteModal';
-import { NoteActionsMenu } from '@/components/NoteActionsMenu/NoteActionsMenu';
-import { ConfirmDiscardDialog } from '@/components/ConfirmDiscardDialog/ConfirmDiscardDialog';
+import { TiptapEditor } from '@/components/TiptapEditor/TiptapEditor';
+import { Button } from '@/components/ui/button';
+import { useEncryption } from '@/contexts/EncryptionContext';
+import { FileEncryptionProvider } from '@/contexts/FileEncryptionContext';
+import { useCloseOnLock } from '@/hooks/useCloseOnLock';
+import { useDecryptedVersions } from '@/hooks/useDecryptedVersions';
 import { useDraftRecovery } from '@/hooks/useDraftRecovery';
+import { useNoteModalMeta } from '@/hooks/useNoteModalMeta';
+import { useProtectedAction } from '@/hooks/useProtectedAction';
+import { useSealKeys } from '@/hooks/useSealKeys';
+import { useCreateSeal, useDeleteSeal, useUndeleteSeal, useUpdateSeal } from '@/hooks/useSealMutations';
 import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
-import { getNoteSaveError } from '@/lib/noteSaveValidation';
+import { useVersions, type EncryptedVersion, type PlainVersion } from '@/hooks/useVersions';
+import { decryptSealBody, encryptSealBody, encryptSealForSave } from '@/lib/crypto';
 import { deleteNoteWithUndo } from '@/lib/deleteNoteWithUndo';
-import { DecryptTimer } from './DecryptTimer';
+import { extractFileIds, stripSealKeyedAttachments } from '@/lib/fileIds';
+import { getNoteSaveError } from '@/lib/noteSaveValidation';
+import type { CachedSealNote } from '@/lib/tiers';
+import type { EncryptedPayload } from '@/types/crypto';
+import { RevealControls } from './RevealControls';
+import { useRevealCountdown } from './useRevealCountdown';
 import s from './SealNoteModal.module.scss';
-
-const DECRYPT_FOR_SECONDS = 60;
-
-const VersionHistoryModal = dynamic(
-  () => import('@/components/VersionHistoryModal/VersionHistoryModal').then((m) => m.VersionHistoryModal),
-  { ssr: false },
-);
 
 type SealNoteModalProps = {
   note: CachedSealNote;
@@ -47,17 +36,16 @@ type SealNoteModalProps = {
 };
 
 export function SealNoteModal({ note, onClose }: SealNoteModalProps) {
-  const { mek, phase, lockType, lockSerial, rehydrate: ctxRehydrate } = useEncryption();
-  const [decryptedContent, setDecryptedContent] = useState<string | null>(null);
+  const { mek, phase, lockType } = useEncryption();
+  /** The plaintext body while the Seal is open, null while it is encrypted. */
+  const [content, setContent] = useState<string | null>(null);
+  /** The body as last saved. Stays null for a Seal nothing was ever written in. */
+  const savedContentRef = useRef<string | null>(null);
   const [decrypting, setDecrypting] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [decryptError, setDecryptError] = useState('');
-  const [timeLeft, setTimeLeft] = useState<number | null>(null);
-  const totalTimeRef = useRef(DECRYPT_FOR_SECONDS);
-  const originalDecryptedRef = useRef<string | null>(null);
-  const mountLockSerialRef = useRef(lockSerial);
+  const [saving, setSaving] = useState(false);
+  const isDecrypted = content !== null;
 
-  const guard = useEncryptionGuard();
   // A never-written Seal has no stored key; one is minted here so attachments
   // can be uploaded under it, and the first save stores it.
   const sealKeys = useSealKeys(note._id, note.wrappedNoteKey, mek);
@@ -67,58 +55,22 @@ export function SealNoteModal({ note, onClose }: SealNoteModalProps) {
   const updateSeal = useUpdateSeal();
   const createSeal = useCreateSeal();
 
-  const isDecrypted = decryptedContent !== null;
+  const meta = useNoteModalMeta(note, updateSeal.mutateAsync, { burnReady: isDecrypted });
+  const { noteId, editing, setEditing, title, setTitle, savedTitle, setSavedTitle, color, pattern, tags } = meta;
 
-  const {
-    noteId,
-    editing,
-    setEditing,
-    title,
-    setTitle,
-    savedTitle,
-    setSavedTitle,
-    isArchived,
-    color,
-    pattern,
-    stylePickerOpen,
-    setStylePickerOpen,
-    updatedAt,
-    setUpdatedAt,
-    showFormatBar,
-    setShowFormatBar,
-    editor,
-    setEditor,
-    isUploading,
-    setIsUploading,
-    pinned,
-    expiresAt,
-    burnAfterReading,
-    tags,
-    historyOpen,
-    setHistoryOpen,
-    historyWasOpen,
-    setHistoryWasOpen,
-    menuOpened,
-    setMenuOpened,
-    handleArchiveToggle,
-    handleColorChange,
-    handlePatternChange,
-    handleTagsChange,
-    handleTogglePinned,
-    handleSetExpiry,
-    wasInitiallyBurning,
-    snoozedUntil,
-    returnedFromSnooze,
-    handleSnooze,
-  } = useNoteModalMeta(
-    note,
-    (patch, onError) => {
-      void updateSeal.mutateAsync(patch).catch(() => onError?.());
-    },
-    { burnReady: isDecrypted },
+  const isDirty = editing && (title !== savedTitle || (isDecrypted && content !== savedContentRef.current));
+  const recovery = useDraftRecovery(
+    'seal',
+    { title, content: content ?? '', sourceId: noteId, color, pattern, tags },
+    isDirty,
+    mek,
   );
+  const { confirmClose, discardDialog } = useUnsavedChanges({ isDirty, onDiscard: recovery.discard, onClose });
+  useCloseOnLock({ editing, onClose, closeHistory: meta.closeHistory });
 
-  const versionsQuery = useVersions<EncryptedVersion>('seals', noteId, { enabled: menuOpened || historyOpen });
+  const versionsQuery = useVersions<EncryptedVersion>('seals', noteId, {
+    enabled: meta.menuOpened || meta.historyOpen,
+  });
   const decryptVersionBody = useCallback(
     (payload: EncryptedPayload) =>
       mek && note.wrappedNoteKey
@@ -128,205 +80,129 @@ export function SealNoteModal({ note, onClose }: SealNoteModalProps) {
   );
   const versions = useDecryptedVersions(versionsQuery.data, mek ? decryptVersionBody : null);
 
-  const isDirty =
-    editing && (title !== savedTitle || (isDecrypted && decryptedContent !== originalDecryptedRef.current));
-  const { showConfirm, confirmClose, onConfirmDiscard, onCancelClose } = useUnsavedChanges(isDirty);
-  const recovery = useDraftRecovery(
-    'seal',
-    { title, content: decryptedContent ?? '', sourceId: noteId, color, pattern, tags },
-    isDirty,
-    mek,
-  );
+  // ─── Reading: decrypted on request, for a limited time ─────────────────────
 
-  const performDecrypt = useCallback(
-    async (currentMek: CryptoKey) => {
-      if (!note.encryptedBody || !note.wrappedNoteKey) {
-        setDecryptedContent('');
-        return;
-      }
-      setDecrypting(true);
-      setDecryptError('');
-      try {
-        const plaintext = await decryptSealBody(currentMek, note.encryptedBody, note.wrappedNoteKey, note._id);
-        originalDecryptedRef.current = plaintext;
-        setDecryptedContent(plaintext);
-        totalTimeRef.current = DECRYPT_FOR_SECONDS;
-        setTimeLeft(DECRYPT_FOR_SECONDS);
-      } catch {
-        setDecryptError('Failed to decrypt. The note may be corrupted.');
-      } finally {
-        setDecrypting(false);
-      }
-    },
-    [note._id, note.encryptedBody, note.wrappedNoteKey],
-  );
+  const hideContent = useCallback(() => setContent(null), []);
+  const countdown = useRevealCountdown({ paused: editing || meta.historyOpen, onExpire: hideContent });
+  const { stop: stopCountdown } = countdown;
 
-  const handleDecrypt = async () => {
+  const reEncrypt = useCallback(() => {
+    hideContent();
+    stopCountdown();
+  }, [hideContent, stopCountdown]);
+
+  // A soft lock leaves the modal open, but not readable. An open edit is
+  // unsaved, so that is hidden by the veil instead.
+  useEffect(() => {
+    if (phase === 'locked' && lockType === 'soft' && !editing && isDecrypted) reEncrypt();
+  }, [phase, lockType, editing, isDecrypted, reEncrypt]);
+
+  const decrypt = async (currentMek: CryptoKey) => {
+    if (!note.encryptedBody || !note.wrappedNoteKey) {
+      setContent('');
+      return;
+    }
     setDecrypting(true);
+    setDecryptError('');
     try {
-      await runProtectedAction('decrypt');
+      const plaintext = await decryptSealBody(currentMek, note.encryptedBody, note.wrappedNoteKey, note._id);
+      savedContentRef.current = plaintext;
+      setContent(plaintext);
+      countdown.start();
+    } catch {
+      setDecryptError('Failed to decrypt. The note may be corrupted.');
     } finally {
       setDecrypting(false);
     }
   };
 
-  const handleEncrypt = useCallback(() => {
-    setDecryptedContent(null);
-    setEditing(false);
-    setHistoryOpen(false);
-    setTimeLeft(null);
-    totalTimeRef.current = DECRYPT_FOR_SECONDS;
-  }, [setEditing, setHistoryOpen]);
+  // ─── Writing ───────────────────────────────────────────────────────────────
 
-  // History needs the head readable for the "Current" entry, so decrypt first.
-  const openHistory = () => {
-    void guard.execute(async (currentMek) => {
-      if (decryptedContent === null) await performDecrypt(currentMek);
-      setHistoryOpen(true);
-      setHistoryWasOpen(true);
-    });
-  };
+  // The key must not change once the Seal has one: version history stores
+  // ciphertext only, all of it under this key. A Seal with none yet takes the
+  // minted one, which its attachments are already encrypted with.
+  const encryptForSave = (currentMek: CryptoKey, html: string) =>
+    encryptSealForSave(currentMek, html, note._id, note.wrappedNoteKey ?? sealKeys.wrappedNoteKey);
 
-  const handleRestored = (v: DisplayVersion) => {
-    setTitle(v.title);
-    setSavedTitle(v.title);
-    setDecryptedContent(v.content);
-    originalDecryptedRef.current = v.content;
-    setUpdatedAt(new Date().toISOString());
-  };
-
-  const handleDuplicate = (v: { title: string; content: string }) => {
-    // The copy is a different Seal with its own key: attachments under this
-    // Seal's key could never open there, nor be linked to it.
-    const content = stripSealKeyedAttachments(v.content);
-    void guard.execute(async (currentMek) => {
-      createSeal.mutate({
-        title: v.title,
-        color,
-        pattern,
-        encryptBody: async (sealId) => (content.trim() ? encryptSealBody(currentMek, content, sealId) : null),
-      });
-    });
-  };
-
-  // Hard lock event: close modal if not editing.
-  // Uses lockSerial (increments on each lock() call) snapshotted at mount so that
-  // modals opened *after* a hard lock don't immediately close themselves.
-  useEffect(() => {
-    if (lockSerial > mountLockSerialRef.current && !editing) {
-      onClose();
+  const saveEdit = async (currentMek: CryptoKey) => {
+    if (content === null) return;
+    const error = getNoteSaveError(title, content);
+    if (error) {
+      toast.error(error);
+      return;
     }
-  }, [lockSerial, editing, onClose]);
-
-  // Do not reopen history after unlocking, including when it was opened mid-edit.
-  useEffect(() => {
-    if (phase === 'locked') setHistoryOpen(false);
-  }, [phase, setHistoryOpen]);
-
-  // Soft lock: re-encrypt decrypted content in view mode (keep modal open).
-  useEffect(() => {
-    if (phase === 'locked' && lockType === 'soft' && !editing && isDecrypted) {
-      handleEncrypt();
+    setSaving(true);
+    try {
+      // Emptying the body keeps the key, which past versions still need.
+      const body = content.trim()
+        ? await encryptForSave(currentMek, content)
+        : { encryptedBody: null, wrappedNoteKey: note.wrappedNoteKey };
+      const fileIds = extractFileIds(content);
+      recovery.save(
+        () => updateSeal.mutateAsync({ id: note._id, title, ...body, fileIds }),
+        () => {
+          setContent(content);
+          setEditing(true);
+        },
+        () => {
+          setSavedTitle(title);
+          savedContentRef.current = content;
+        },
+      );
+      meta.finishEditing();
+    } catch {
+      toast.error('Failed to prepare seal for saving');
+    } finally {
+      setSaving(false);
     }
-  }, [phase, lockType, editing, isDecrypted, handleEncrypt]);
+  };
 
-  // Auto-encrypt countdown (paused while editing or reviewing history)
-  useEffect(() => {
-    if (timeLeft === null || timeLeft <= 0 || editing || historyOpen) return;
-    const id = setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev === null || prev <= 1) {
-          handleEncrypt();
-          return null;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(id);
-  }, [timeLeft, editing, historyOpen, handleEncrypt]);
+  const { run, execute, passphraseDialog } = useProtectedAction({ decrypt, save: saveEdit });
 
-  const performSave = useCallback(
-    async (currentMek: CryptoKey) => {
-      if (decryptedContent === null) return;
-      const error = getNoteSaveError(title, decryptedContent);
-      if (error) {
-        toast.error(error);
-        return;
-      }
-      setSaving(true);
-      try {
-        let encryptedBody = note.encryptedBody;
-        let wrappedNoteKey = note.wrappedNoteKey;
-
-        if (decryptedContent.trim()) {
-          // Reuse the existing NEK: version snapshots store ciphertext only and
-          // are decrypted with the head's wrappedNoteKey, so it must not rotate.
-          // A Seal with none yet takes the minted one its attachments are under.
-          const wrapper = note.wrappedNoteKey ?? sealKeys.wrappedNoteKey;
-          const encrypted = wrapper
-            ? await encryptSealBodyWithExistingKey(currentMek, decryptedContent, note._id, wrapper)
-            : await encryptSealBody(currentMek, decryptedContent, note._id);
-          encryptedBody = encrypted.encryptedBody;
-          wrappedNoteKey = encrypted.wrappedNoteKey;
-        } else {
-          // Keep the wrapped key even when the body empties — historical
-          // versions are still encrypted under this NEK.
-          encryptedBody = null;
-        }
-
-        const fileIds = extractFileIds(decryptedContent);
-        recovery.save(
-          () => updateSeal.mutateAsync({ id: note._id, title, encryptedBody, wrappedNoteKey, fileIds }),
-          () => {
-            setDecryptedContent(decryptedContent);
-            setEditing(true);
-          },
-          () => {
-            setSavedTitle(title);
-            originalDecryptedRef.current = decryptedContent;
-          },
-        );
-        setUpdatedAt(new Date().toISOString());
-        setEditing(false);
-        setShowFormatBar(false);
-      } catch {
-        toast.error('Failed to prepare seal for saving');
-      } finally {
-        setSaving(false);
-      }
-    },
-    [
-      setSavedTitle,
-      recovery,
-      decryptedContent,
-      title,
-      note.encryptedBody,
-      note.wrappedNoteKey,
-      note._id,
-      sealKeys.wrappedNoteKey,
-      updateSeal,
-      setEditing,
-      setShowFormatBar,
-      setUpdatedAt,
-    ],
-  );
-
-  const runProtectedAction = useRehydratingEncryptionAction({
-    mek,
-    lockType,
-    rehydrate: ctxRehydrate,
-    execute: guard.execute,
-    actions: { decrypt: performDecrypt, save: performSave },
-  });
+  const handleDecrypt = async () => {
+    setDecrypting(true);
+    try {
+      await run('decrypt');
+    } finally {
+      setDecrypting(false);
+    }
+  };
 
   const handleSave = async () => {
     recovery.flush();
     setSaving(true);
     try {
-      await runProtectedAction('save');
+      await run('save');
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleCancel = () => {
+    recovery.discard();
+    setTitle(savedTitle);
+    setContent(savedContentRef.current);
+    setEditing(false);
+  };
+
+  /** Outside edit mode the only thing that changes the body is a ticked checkbox, saved as it happens. */
+  const handleContentChange = (html: string) => {
+    setContent(html);
+    if (editing || !mek) return;
+    recovery.save(
+      async () => {
+        const body = html.trim() ? await encryptForSave(mek, html) : { encryptedBody: null };
+        return updateSeal.mutateAsync({ id: note._id, ...body });
+      },
+      () => {
+        setContent(html);
+        setEditing(true);
+      },
+      () => {
+        savedContentRef.current = html;
+      },
+      { content: html },
+    );
   };
 
   const handleDelete = () => {
@@ -338,145 +214,79 @@ export function SealNoteModal({ note, onClose }: SealNoteModalProps) {
     );
   };
 
-  const handleCancel = () => {
-    recovery.discard();
-    setTitle(savedTitle);
-    setDecryptedContent(originalDecryptedRef.current);
-    setEditing(false);
-  };
+  // ─── Version history ───────────────────────────────────────────────────────
 
-  const doClose = () => {
-    setDecryptedContent(null);
-    setEditing(false);
-    onClose();
-  };
-
-  const handleClose = () => confirmClose(doClose);
-
-  const handleTimerClick = () => {
-    setTimeLeft((prev) => {
-      const next = (prev ?? 0) + DECRYPT_FOR_SECONDS;
-      totalTimeRef.current = next;
-      return next;
+  // The "Current" entry shows the body, so it has to be decrypted first.
+  const openHistory = () => {
+    void execute(async (currentMek) => {
+      if (!isDecrypted) await decrypt(currentMek);
+      meta.openHistory();
     });
   };
 
-  const timerButtons =
-    isDecrypted && timeLeft !== null && !editing ? (
-      <>
-        <TooltipOrPopover
-          trigger={
-            <div className={s.timerWrapper}>
-              <DecryptTimer timeLeft={timeLeft} total={totalTimeRef.current} onClick={handleTimerClick} />
-            </div>
-          }
-          side="bottom"
-        >
-          {Math.floor(timeLeft / 60)}:{(timeLeft % 60).toString().padStart(2, '0')} remaining — click to add a minute
-        </TooltipOrPopover>
-        <TooltipOrPopover
-          trigger={
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="p-2 w-8 h-8"
-              type="button"
-              onClick={handleEncrypt}
-              data-testid="encrypt-btn"
-              title="Encrypt"
-              aria-label="Re-encrypt now"
-            >
-              <Lock size={16} />
-            </Button>
-          }
-          side="bottom"
-        >
-          Re-encrypt now
-        </TooltipOrPopover>
-      </>
-    ) : null;
+  const handleRestored = (version: PlainVersion) => {
+    meta.applyRestoredTitle(version.title);
+    setContent(version.content);
+    savedContentRef.current = version.content;
+  };
 
-  const decryptButton = !isDecrypted ? (
-    <Button data-testid="decrypt-btn" variant="subtle-primary" size="sm" onClick={handleDecrypt} disabled={decrypting}>
-      <LockOpen size={13} />
-      {decrypting ? 'Decrypting…' : 'Decrypt to view'}
-    </Button>
-  ) : null;
+  const handleDuplicate = (version: { title: string; content: string }) => {
+    // The copy is a different Seal with its own key: attachments under this
+    // Seal's key could never open there, nor be linked to it.
+    const copy = stripSealKeyedAttachments(version.content);
+    void execute(async (currentMek) => {
+      createSeal.mutate({
+        title: version.title,
+        color,
+        pattern,
+        encryptBody: async (sealId) => (copy.trim() ? encryptSealBody(currentMek, copy, sealId) : null),
+      });
+    });
+  };
 
-  if (historyOpen && phase === 'unlocked') {
+  if (meta.historyOpen && phase === 'unlocked') {
     return (
       <>
-        <VersionHistoryModal
+        <LazyVersionHistoryModal
           tier="seals"
           noteId={note._id}
           color={color}
           pattern={pattern}
-          current={{ _id: CURRENT_VERSION_ID, title, content: decryptedContent ?? '', createdAt: updatedAt }}
+          head={{ title, content: content ?? '', createdAt: meta.updatedAt }}
           versions={versions}
-          onClose={() => setHistoryOpen(false)}
+          onClose={meta.closeHistory}
           onRestored={handleRestored}
           onDuplicate={handleDuplicate}
         />
-        {guard.PassphraseGuard}
+        {passphraseDialog}
       </>
     );
   }
 
+  const decryptButton = (
+    <Button data-testid="decrypt-btn" variant="subtle-primary" size="sm" onClick={handleDecrypt} disabled={decrypting}>
+      <LockOpen size={13} />
+      {decrypting ? 'Decrypting…' : 'Decrypt to view'}
+    </Button>
+  );
+  const revealControls = countdown.remaining && (
+    <RevealControls remaining={countdown.remaining} onAddMinute={countdown.addMinute} onEncrypt={reEncrypt} />
+  );
+
   return (
     <>
       <SharedNoteModal
-        animateIn={!historyWasOpen}
-        title={title}
-        editing={editing}
-        onTitleChange={setTitle}
-        color={color}
-        pattern={pattern}
-        onColorChange={handleColorChange}
-        onPatternChange={handlePatternChange}
-        tags={tags}
-        onTagsChange={handleTagsChange}
-        isDirty={isDirty}
-        stylePickerOpen={stylePickerOpen}
-        onStylePickerOpenChange={setStylePickerOpen}
-        showEditButton={isDecrypted}
-        onEditToggle={() => setEditing(!editing)}
-        onClose={handleClose}
-        disableClose={editing}
-        updatedAt={updatedAt}
+        meta={meta}
         createdAt={note.createdAt}
+        isDirty={isDirty}
+        saving={saving}
         onSave={handleSave}
         onCancel={handleCancel}
-        saving={saving}
-        isArchived={isArchived}
-        onArchive={handleArchiveToggle}
+        onClose={confirmClose}
         onDelete={handleDelete}
-        disableSave={isUploading}
-        toolbar={isDecrypted ? <FormattingToolbar editor={editor} isOpen={showFormatBar} showFileUpload /> : undefined}
-        formatToggle={
-          isDecrypted ? (
-            <FormatToggleButton isActive={showFormatBar} onToggle={() => setShowFormatBar((v) => !v)} />
-          ) : undefined
-        }
-        footerLeft={isDecrypted ? timerButtons : decryptButton}
-        pinned={pinned}
-        onUnpin={() => handleTogglePinned(false)}
-        expiresAt={expiresAt}
-        burnAfterReading={wasInitiallyBurning && burnAfterReading}
-        snoozedUntil={snoozedUntil}
-        returnedFromSnooze={returnedFromSnooze}
-        moreActions={
-          <NoteActionsMenu
-            pinned={pinned}
-            onTogglePinned={handleTogglePinned}
-            expiresAt={expiresAt}
-            burnAfterReading={burnAfterReading}
-            onSetExpiry={handleSetExpiry}
-            snoozedUntil={snoozedUntil}
-            onSnooze={noteId.startsWith('temp-') ? undefined : handleSnooze}
-            onVersionHistory={openHistory}
-            onOpenChange={(open) => open && setMenuOpened(true)}
-          />
-        }
+        onOpenHistory={openHistory}
+        bodyReadable={isDecrypted}
+        footerLeft={isDecrypted ? revealControls : decryptButton}
       >
         {/* A soft lock re-encrypts a seal in view mode, which flips to the
             placeholder branch. While editing it cannot — the buffer is unsaved
@@ -489,35 +299,13 @@ export function SealNoteModal({ note, onClose }: SealNoteModalProps) {
               <FileEncryptionProvider mek={mek} seal={{ id: note._id, noteKey: sealKeys.noteKey }}>
                 <TiptapEditor
                   key={editing ? 'editing' : 'viewing'}
-                  content={decryptedContent}
-                  onChange={async (html) => {
-                    setDecryptedContent(html);
-                    if (!editing && guard.isMekAvailable) {
-                      recovery.save(
-                        async () => {
-                          if (!html.trim()) return updateSeal.mutateAsync({ id: note._id, encryptedBody: null });
-                          const wrapper = note.wrappedNoteKey ?? sealKeys.wrappedNoteKey;
-                          const encrypted = wrapper
-                            ? await encryptSealBodyWithExistingKey(mek!, html, note._id, wrapper)
-                            : await encryptSealBody(mek!, html, note._id);
-                          return updateSeal.mutateAsync({ id: note._id, ...encrypted });
-                        },
-                        () => {
-                          setDecryptedContent(html);
-                          setEditing(true);
-                        },
-                        () => {
-                          originalDecryptedRef.current = html;
-                        },
-                        { content: html },
-                      );
-                    }
-                  }}
+                  content={content}
+                  onChange={handleContentChange}
                   editable={editing}
                   placeholder="Write your seal…"
-                  onEditorReady={setEditor}
+                  onEditorReady={meta.setEditor}
                   allowFileUpload
-                  onUploadingChange={setIsUploading}
+                  onUploadingChange={meta.setIsUploading}
                   fileEncryptionCtx={sealKeys.noteKey ? { sealId: note._id, noteKey: sealKeys.noteKey } : undefined}
                   requiresEncryption
                   sealId={note._id}
@@ -536,17 +324,8 @@ export function SealNoteModal({ note, onClose }: SealNoteModalProps) {
         </NoteContentVeil>
       </SharedNoteModal>
 
-      {guard.PassphraseGuard}
-
-      {showConfirm && (
-        <ConfirmDiscardDialog
-          onDiscard={() => {
-            recovery.discard();
-            onConfirmDiscard();
-          }}
-          onCancel={onCancelClose}
-        />
-      )}
+      {passphraseDialog}
+      {discardDialog}
     </>
   );
 }

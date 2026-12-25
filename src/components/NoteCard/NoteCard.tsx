@@ -1,17 +1,13 @@
 'use client';
 
-import DOMPurify from 'dompurify';
+import { sanitizeNoteHtml } from '@/lib/sanitizeNoteHtml';
+import { isTempId } from '@/lib/tempId';
 import type { CachedNote } from '@/lib/tiers';
 import { NoteCardBase } from '@/components/NoteCardBase/NoteCardBase';
 import { EncryptedPlaceholder } from '@/components/EncryptedPlaceholder/EncryptedPlaceholder';
 import { useTags } from '@/hooks/useTags';
 
-const PURIFY_CONFIG = {
-  ADD_TAGS: ['div'],
-  ADD_ATTR: ['data-type', 'data-file-id', 'data-filename', 'data-size', 'data-mime-type'],
-};
-
-type NoteCardProps = {
+export type NoteCardProps = {
   note: CachedNote;
   onClick: (rect: DOMRect) => void;
   showArchivedBadge?: boolean;
@@ -33,14 +29,14 @@ export function NoteCard({ note, onClick, showArchivedBadge = false }: NoteCardP
       snoozedUntil={note.snoozedUntil}
       pinned={note.pinned}
       hasExpiry={Boolean(note.expiresAt || note.burnAfterReading)}
-      saving={note._id.startsWith('temp-')}
+      saving={isTempId(note._id)}
       tags={resolve(note.tags)}
       data-testid="note-card"
       content={
         hidePreview ? (
           <EncryptedPlaceholder rows={4} />
         ) : note.content ? (
-          <div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(note.content, PURIFY_CONFIG) }} />
+          <div dangerouslySetInnerHTML={{ __html: sanitizeNoteHtml(note.content) }} />
         ) : undefined
       }
     />

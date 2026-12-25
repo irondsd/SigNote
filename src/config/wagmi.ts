@@ -2,7 +2,7 @@
 
 import { getDefaultConfig, getDefaultWallets } from '@rainbow-me/rainbowkit';
 import { injectedWallet, walletConnectWallet } from '@rainbow-me/rainbowkit/wallets';
-import { server } from './server';
+import { walletNetwork } from './walletNetwork';
 
 const walletConnectProjectId = process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID as string;
 export const walletAppUrl = typeof window === 'undefined' ? 'https://signote.tech' : window.location.origin;
@@ -23,7 +23,7 @@ const metadata = {
 function createWebConfig() {
   const { wallets } = getDefaultWallets(walletConnectParams);
   return getDefaultConfig({
-    ...server,
+    ...walletNetwork,
     ...metadata,
     wallets: [
       ...wallets,
@@ -36,7 +36,7 @@ function createWebConfig() {
 
 function createDesktopConfig() {
   return getDefaultConfig({
-    ...server,
+    ...walletNetwork,
     ...metadata,
     // Electron has no supported extension surface. The generic WalletConnect
     // connector deliberately exposes only the QR-compatible transport.

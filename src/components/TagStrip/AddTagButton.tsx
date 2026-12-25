@@ -10,6 +10,7 @@ import { ConfirmDiscardDialog } from '@/components/ConfirmDiscardDialog/ConfirmD
 import { useTags, type ClientTag } from '@/hooks/useTags';
 import { useTagMutations } from '@/hooks/useTagMutations';
 import { autoTagColor } from '@/config/noteStyles';
+import { isTempId } from '@/lib/tempId';
 import { MAX_TAGS_PER_NOTE } from '@/config/constants';
 import s from './TagStrip.module.scss';
 
@@ -89,7 +90,7 @@ export function AddTagButton({ value, onChange, isDirty }: AddTagButtonProps) {
   const atLimit = value.length >= MAX_TAGS_PER_NOTE;
 
   const add = (id: string) => {
-    if (atLimit || id.startsWith('temp-')) return;
+    if (atLimit || isTempId(id)) return;
     if (!value.includes(id)) onChange([...value, id]);
     setQuery('');
   };

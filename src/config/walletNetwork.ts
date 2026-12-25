@@ -3,7 +3,7 @@ import { mainnet } from 'wagmi/chains';
 
 const rpcUrl = process.env.NEXT_PUBLIC_RPC_URL;
 
-export const server = {
+export const walletNetwork = {
   chains: [mainnet],
   transports: {
     [mainnet.id]: http(rpcUrl),

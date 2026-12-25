@@ -48,7 +48,7 @@ export function AuthPage({ archived }: AuthPageProps) {
   const { data: session, status } = useSession();
   const { phase: encryptionPhase, softLock } = useEncryption();
   const vault = useOtpVault();
-  const { execute, PassphraseGuard, isMekAvailable } = useEncryptionGuard();
+  const { execute, passphraseDialog, isMekAvailable } = useEncryptionGuard();
   const isOnline = useOnlineStatus();
   const biometricSupported = useBiometricSupport();
 
@@ -290,7 +290,7 @@ export function AuthPage({ archived }: AuthPageProps) {
       {banner()}
       {body()}
 
-      {status === 'authenticated' && PassphraseGuard}
+      {status === 'authenticated' && passphraseDialog}
 
       {status === 'authenticated' && showNew && <NewAuthModal onClose={() => setShowNew(false)} />}
 

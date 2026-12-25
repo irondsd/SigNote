@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { eq } from 'drizzle-orm';
 import { SiweMessage } from 'siwe';
 import { NotesPage } from '../pages/NotesPage';
@@ -220,7 +220,7 @@ test.describe('revoked sessions', () => {
   });
 
   /** Signs a page in, forces its first authed request, then revokes every row. */
-  async function signInThenRevoke(page: import('@playwright/test').Page) {
+  async function signInThenRevoke(page: Page) {
     const { account } = makeAccount();
     const userId = await getOrCreateUserId(account.address);
     await injectSession(page, await createTestSession(account.address));

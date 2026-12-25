@@ -27,7 +27,6 @@ import s from './FormattingToolbar.module.scss';
 type Props = {
   editor: Editor | null;
   isOpen: boolean;
-  showFileUpload?: boolean;
 };
 
 // On desktop: onMouseDown preventDefault keeps editor focused when clicking toolbar buttons.
@@ -72,7 +71,7 @@ function ToolbarButton({ title, action, children }: { title: string; action: () 
   );
 }
 
-export function FormattingToolbar({ editor, isOpen, showFileUpload }: Props) {
+export function FormattingToolbar({ editor, isOpen }: Props) {
   return (
     <div className={cn(s.wrapper, isOpen && s.open)}>
       <div className={s.inner}>
@@ -128,14 +127,12 @@ export function FormattingToolbar({ editor, isOpen, showFileUpload }: Props) {
           <ToolbarButton title="Divider line" action={() => editor?.chain().focus().setHorizontalRule().run()}>
             <Minus size={15} />
           </ToolbarButton>
-          {showFileUpload && (
-            <ToolbarButton
-              title="Attach file"
-              action={() => editor?.chain().focus().insertContent({ type: 'dropZone' }).run()}
-            >
-              <Paperclip size={15} />
-            </ToolbarButton>
-          )}
+          <ToolbarButton
+            title="Attach file"
+            action={() => editor?.chain().focus().insertContent({ type: 'dropZone' }).run()}
+          >
+            <Paperclip size={15} />
+          </ToolbarButton>
 
           <div className={s.divider} />
 

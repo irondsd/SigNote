@@ -1,28 +1,21 @@
 'use client';
 
-import type { CachedNote } from '@/lib/tiers';
 import { useState } from 'react';
 import dynamic from 'next/dynamic';
 import { toast } from 'sonner';
-import { useCreateNote, useDeleteNote, useUndeleteNote, useUpdateNote } from '@/hooks/useNoteMutations';
-import { useVersions, type PlainVersion } from '@/hooks/useVersions';
-import { CURRENT_VERSION_ID, type DisplayVersion } from '@/components/VersionHistoryModal/VersionHistoryModal';
-import { useNoteModalMeta } from '@/hooks/useNoteModalMeta';
-import { TiptapEditor } from '@/components/TiptapEditor/TiptapEditor';
-import { FormattingToolbar, FormatToggleButton } from '@/components/TiptapEditor/FormattingToolbar';
+import { LazyVersionHistoryModal } from '@/components/VersionHistoryModal/LazyVersionHistoryModal';
 import { SharedNoteModal } from '@/components/SharedNoteModal/SharedNoteModal';
-import { NoteActionsMenu } from '@/components/NoteActionsMenu/NoteActionsMenu';
-import { ConfirmDiscardDialog } from '@/components/ConfirmDiscardDialog/ConfirmDiscardDialog';
-import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
-import { getNoteSaveError } from '@/lib/noteSaveValidation';
-import { deleteNoteWithUndo } from '@/lib/deleteNoteWithUndo';
+import { TiptapEditor } from '@/components/TiptapEditor/TiptapEditor';
 import { useDraftRecovery } from '@/hooks/useDraftRecovery';
+import { useNoteModalMeta } from '@/hooks/useNoteModalMeta';
+import { useCreateNote, useDeleteNote, useUndeleteNote, useUpdateNote } from '@/hooks/useNoteMutations';
 import { usePromoteNoteToSecret } from '@/hooks/usePromotions';
-
-const VersionHistoryModal = dynamic(
-  () => import('@/components/VersionHistoryModal/VersionHistoryModal').then((m) => m.VersionHistoryModal),
-  { ssr: false },
-);
+import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
+import { useVersions, type PlainVersion } from '@/hooks/useVersions';
+import { deleteNoteWithUndo } from '@/lib/deleteNoteWithUndo';
+import { getNoteSaveError } from '@/lib/noteSaveValidation';
+import { isTempId } from '@/lib/tempId';
+import type { CachedNote } from '@/lib/tiers';
 
 const NotePromotionDialog = dynamic(
   () => import('@/components/PromotionDialog/PromotionDialog').then((module) => module.NotePromotionDialog),
@@ -36,8 +29,8 @@ type NoteModalProps = {
 };
 
 export function NoteModal({ note, onClose, cardRect }: NoteModalProps) {
-  const [content, setContent] = useState(note.content ?? '');
-  const [savedContent, setSavedContent] = useState(note.content ?? '');
+  const [content, setContent] = useState(note.content);
+  const [savedContent, setSavedContent] = useState(note.content);
   const [promotionOpen, setPromotionOpen] = useState(false);
 
   const deleteNote = useDeleteNote();
@@ -46,73 +39,21 @@ export function NoteModal({ note, onClose, cardRect }: NoteModalProps) {
   const createNote = useCreateNote();
   const promoteNote = usePromoteNoteToSecret();
 
-  const {
-    noteId,
-    editing,
-    setEditing,
-    title,
-    setTitle,
-    savedTitle,
-    setSavedTitle,
-    isArchived,
-    color,
-    pattern,
-    stylePickerOpen,
-    setStylePickerOpen,
-    updatedAt,
-    setUpdatedAt,
-    showFormatBar,
-    setShowFormatBar,
-    editor,
-    setEditor,
-    isUploading,
-    setIsUploading,
-    pinned,
-    expiresAt,
-    burnAfterReading,
-    tags,
-    historyOpen,
-    setHistoryOpen,
-    historyWasOpen,
-    setHistoryWasOpen,
-    menuOpened,
-    setMenuOpened,
-    handleArchiveToggle,
-    handleColorChange,
-    handlePatternChange,
-    handleTagsChange,
-    handleTogglePinned,
-    handleSetExpiry,
-    wasInitiallyBurning,
-    snoozedUntil,
-    returnedFromSnooze,
-    handleSnooze,
-  } = useNoteModalMeta(note, (patch, onError) => {
-    void updateNote.mutateAsync(patch).catch(() => onError?.());
-  });
-
-  const openHistory = () => {
-    setHistoryOpen(true);
-    setHistoryWasOpen(true);
-  };
+  const meta = useNoteModalMeta(note, updateNote.mutateAsync);
+  const { noteId, editing, setEditing, title, setTitle, savedTitle, setSavedTitle, color, pattern, tags } = meta;
 
   const isDirty = editing && (title !== savedTitle || content !== savedContent);
-  const { showConfirm, confirmClose, onConfirmDiscard, onCancelClose } = useUnsavedChanges(isDirty);
-
   const recovery = useDraftRecovery('note', { title, content, sourceId: noteId, color, pattern, tags }, isDirty);
-  const handleClose = () => confirmClose(onClose);
+  const { confirmClose, discardDialog } = useUnsavedChanges({ isDirty, onDiscard: recovery.discard, onClose });
 
   const versionsQuery = useVersions<PlainVersion>('notes', noteId, {
-    enabled: (menuOpened || historyOpen) && !promotionOpen,
+    enabled: (meta.menuOpened || meta.historyOpen) && !promotionOpen,
   });
-  const versions: DisplayVersion[] | undefined = versionsQuery.data;
 
-  const handleRestored = (v: DisplayVersion) => {
-    setTitle(v.title);
-    setSavedTitle(v.title);
-    setContent(v.content);
-    setSavedContent(v.content);
-    setUpdatedAt(new Date().toISOString());
+  const handleRestored = (version: PlainVersion) => {
+    meta.applyRestoredTitle(version.title);
+    setContent(version.content);
+    setSavedContent(version.content);
   };
 
   const handleDelete = () => {
@@ -120,7 +61,7 @@ export function NoteModal({ note, onClose, cardRect }: NoteModalProps) {
       'Note',
       () => deleteNote.mutate(noteId),
       onClose,
-      () => undeleteNote.mutate({ id: noteId, note: note as unknown as CachedNote }),
+      () => undeleteNote.mutate({ id: noteId, note }),
     );
   };
 
@@ -139,7 +80,7 @@ export function NoteModal({ note, onClose, cardRect }: NoteModalProps) {
     }
     recovery.save(
       () =>
-        noteId.startsWith('temp-')
+        isTempId(noteId)
           ? createNote.mutateAsync({ title, content, color, pattern, tags })
           : updateNote.mutateAsync({ id: noteId, title, content }),
       () => setEditing(true),
@@ -148,23 +89,33 @@ export function NoteModal({ note, onClose, cardRect }: NoteModalProps) {
         setSavedContent(content);
       },
     );
-    setUpdatedAt(new Date().toISOString());
-    setEditing(false);
-    setShowFormatBar(false);
+    meta.finishEditing();
   };
 
-  if (historyOpen) {
+  /** Outside edit mode the only thing that changes the body is a ticked checkbox, saved as it happens. */
+  const handleContentChange = (html: string) => {
+    setContent(html);
+    if (editing) return;
+    recovery.save(
+      () => updateNote.mutateAsync({ id: noteId, content: html }),
+      () => setEditing(true),
+      () => setSavedContent(html),
+      { content: html },
+    );
+  };
+
+  if (meta.historyOpen) {
     return (
-      <VersionHistoryModal
+      <LazyVersionHistoryModal
         tier="notes"
         noteId={noteId}
         color={color}
         pattern={pattern}
-        current={{ _id: CURRENT_VERSION_ID, title, content, createdAt: updatedAt }}
-        versions={versions}
-        onClose={() => setHistoryOpen(false)}
+        head={{ title, content, createdAt: meta.updatedAt }}
+        versions={versionsQuery.data}
+        onClose={meta.closeHistory}
         onRestored={handleRestored}
-        onDuplicate={(v) => createNote.mutate({ title: v.title, content: v.content, color, pattern })}
+        onDuplicate={(version) => createNote.mutate({ title: version.title, content: version.content, color, pattern })}
       />
     );
   }
@@ -172,78 +123,31 @@ export function NoteModal({ note, onClose, cardRect }: NoteModalProps) {
   return (
     <>
       <SharedNoteModal
-        cardRect={historyWasOpen ? undefined : cardRect}
-        animateIn={!historyWasOpen}
-        title={title}
-        editing={editing}
-        onTitleChange={setTitle}
-        color={color}
-        pattern={pattern}
-        onColorChange={handleColorChange}
-        onPatternChange={handlePatternChange}
-        tags={tags}
-        onTagsChange={handleTagsChange}
-        isDirty={isDirty}
-        stylePickerOpen={stylePickerOpen}
-        onStylePickerOpenChange={setStylePickerOpen}
-        onEditToggle={() => setEditing(!editing)}
-        onClose={handleClose}
-        disableClose={editing}
-        updatedAt={updatedAt}
+        meta={meta}
         createdAt={note.createdAt}
+        cardRect={cardRect}
+        isDirty={isDirty}
+        saving={updateNote.isPending || createNote.isPending}
         onSave={handleSave}
         onCancel={handleCancel}
-        saving={updateNote.isPending || createNote.isPending}
-        isArchived={isArchived}
-        onArchive={handleArchiveToggle}
+        onClose={confirmClose}
         onDelete={handleDelete}
-        disableSave={isUploading}
-        toolbar={<FormattingToolbar editor={editor} isOpen={showFormatBar} showFileUpload />}
-        formatToggle={<FormatToggleButton isActive={showFormatBar} onToggle={() => setShowFormatBar((v) => !v)} />}
-        pinned={pinned}
-        onUnpin={() => handleTogglePinned(false)}
-        expiresAt={expiresAt}
-        burnAfterReading={wasInitiallyBurning && burnAfterReading}
-        snoozedUntil={snoozedUntil}
-        returnedFromSnooze={returnedFromSnooze}
-        moreActions={
-          <NoteActionsMenu
-            pinned={pinned}
-            onTogglePinned={handleTogglePinned}
-            expiresAt={expiresAt}
-            burnAfterReading={burnAfterReading}
-            onSetExpiry={handleSetExpiry}
-            snoozedUntil={snoozedUntil}
-            onSnooze={noteId.startsWith('temp-') ? undefined : handleSnooze}
-            onVersionHistory={openHistory}
-            onOpenChange={(open) => open && setMenuOpened(true)}
-            promotion={{
-              label: 'Promote to Secrets',
-              disabled: noteId.startsWith('temp-') || Boolean(burnAfterReading && expiresAt),
-              onSelect: () => setPromotionOpen(true),
-            }}
-          />
-        }
+        onOpenHistory={meta.openHistory}
+        promotion={{
+          label: 'Promote to Secrets',
+          disabled: isTempId(noteId),
+          onSelect: () => setPromotionOpen(true),
+        }}
       >
         <TiptapEditor
           key={editing ? 'editing' : 'viewing'}
           content={content}
-          onChange={(html) => {
-            setContent(html);
-            if (!editing) {
-              recovery.save(
-                () => updateNote.mutateAsync({ id: noteId, content: html }),
-                () => setEditing(true),
-                () => setSavedContent(html),
-                { content: html },
-              );
-            }
-          }}
+          onChange={handleContentChange}
           editable={editing}
           placeholder="Write your note..."
-          onEditorReady={setEditor}
+          onEditorReady={meta.setEditor}
           allowFileUpload
-          onUploadingChange={setIsUploading}
+          onUploadingChange={meta.setIsUploading}
         />
       </SharedNoteModal>
 
@@ -258,15 +162,7 @@ export function NoteModal({ note, onClose, cardRect }: NoteModalProps) {
         />
       )}
 
-      {showConfirm && (
-        <ConfirmDiscardDialog
-          onDiscard={() => {
-            recovery.discard();
-            onConfirmDiscard();
-          }}
-          onCancel={onCancelClose}
-        />
-      )}
+      {discardDialog}
     </>
   );
 }

@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { eq } from 'drizzle-orm';
 
 import { AuthenticatorPage } from '../pages/AuthenticatorPage';
@@ -26,7 +26,7 @@ test.setTimeout(300_000);
 
 const GENERATION_HEADER = 'x-signote-encryption-generation';
 
-async function vaultWithOperation(page: import('@playwright/test').Page) {
+async function vaultWithOperation(page: Page) {
   const rotationPage = new RotationPage(page);
   const { address, mekBytes } = await rotationPage.signInWithProfile({ navigate: false });
   const userId = await getOrCreateUserId(address);
@@ -48,12 +48,7 @@ async function vaultWithOperation(page: import('@playwright/test').Page) {
 }
 
 /** A tRPC mutation sent straight at the API, bypassing the UI's own guards. */
-const mutate = (
-  page: import('@playwright/test').Page,
-  procedure: string,
-  input: unknown,
-  generation: number | null = 0,
-) =>
+const mutate = (page: Page, procedure: string, input: unknown, generation: number | null = 0) =>
   page.request.post(`/api/trpc/${procedure}`, {
     headers: generation === null ? {} : { [GENERATION_HEADER]: String(generation) },
     data: input,

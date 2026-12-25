@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { makeAccount } from '../utils/makeAccount';
 import { seedNotes } from '../fixtures/seedNotes';
 import { seedEncryptionProfile } from '../fixtures/seedEncryptionProfile';
@@ -16,7 +16,7 @@ test.describe.configure({ mode: 'parallel' });
 const LONG_TITLE = 'A'.repeat(501);
 const LONG_CONTENT = 'X'.repeat(500_001);
 
-const fillLargeContent = async (page: import('@playwright/test').Page) => {
+const fillLargeContent = async (page: Page) => {
   await page.locator('[data-testid="tiptap-editor"] .ProseMirror').fill(LONG_CONTENT);
 };
 

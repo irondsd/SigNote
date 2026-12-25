@@ -5,7 +5,6 @@ import { X, Check } from 'lucide-react';
 import { FormattingToolbar, FormatToggleButton } from '@/components/TiptapEditor/FormattingToolbar';
 import { Button } from '@/components/ui/button';
 import { NewModal } from '@/components/NewModal/NewModal';
-import { ConfirmDiscardDialog } from '@/components/ConfirmDiscardDialog/ConfirmDiscardDialog';
 import type { NewNoteForm } from '@/hooks/useNewNoteForm';
 import s from '@/components/NewModal/NewModal.module.scss';
 
@@ -20,7 +19,7 @@ type NewNoteModalShellProps = {
   contentLocked?: boolean;
   /** The editor surface — varies per tier (plaintext vs. encryption-wrapped). */
   children: ReactNode;
-  /** Extra nodes rendered alongside the modal, e.g. a passphrase guard. */
+  /** Extra nodes rendered alongside the modal, e.g. the passphrase prompt. */
   extras?: ReactNode;
 };
 
@@ -39,7 +38,7 @@ export function NewNoteModalShell({
   children,
   extras,
 }: NewNoteModalShellProps) {
-  const disableSave = (form.isTitleEmpty && form.isContentEmpty) || saving || form.isUploading;
+  const disableSave = form.isEmpty || saving || form.isUploading;
 
   return (
     <>
@@ -54,11 +53,8 @@ export function NewNoteModalShell({
             autoFocus
           />
         }
-        onClose={form.handleClose}
-        onBackdropClose={form.handleClose}
-        toolbar={
-          contentLocked ? null : <FormattingToolbar editor={form.editor} isOpen={form.showFormatBar} showFileUpload />
-        }
+        onClose={form.confirmClose}
+        toolbar={contentLocked ? null : <FormattingToolbar editor={form.editor} isOpen={form.showFormatBar} />}
         footerLeft={
           contentLocked ? null : (
             <FormatToggleButton isActive={form.showFormatBar} onToggle={() => form.setShowFormatBar((v) => !v)} />
@@ -70,7 +66,7 @@ export function NewNoteModalShell({
         isDirty={form.isDirty}
         footerActions={
           <>
-            <Button variant="ghost" size="sm" onClick={form.handleClose}>
+            <Button variant="ghost" size="sm" onClick={form.confirmClose}>
               <X size={14} />
               Cancel
             </Button>
@@ -86,7 +82,7 @@ export function NewNoteModalShell({
 
       {extras}
 
-      {form.showConfirm && <ConfirmDiscardDialog onDiscard={form.handleConfirmDiscard} onCancel={form.onCancelClose} />}
+      {form.discardDialog}
     </>
   );
 }

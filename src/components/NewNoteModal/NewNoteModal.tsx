@@ -13,15 +13,18 @@ type NewNoteModalProps = {
 };
 
 export function NewNoteModal({ onClose, initialContent }: NewNoteModalProps) {
-  const form = useNewNoteForm('note', onClose, initialContent);
+  const form = useNewNoteForm({ type: 'note', onClose, initialContent });
   const createNote = useCreateNote();
 
   const handleSave = () => {
     const prepared = form.prepare();
     if (!prepared) return;
-    form.save(() => createNote.mutateAsync({ ...prepared, color: form.color, pattern: form.pattern, tags: form.tags }), {
-      showProgress: extractFileIds(prepared.content).length > 0,
-    });
+    form.save(
+      () => createNote.mutateAsync({ ...prepared, color: form.color, pattern: form.pattern, tags: form.tags }),
+      {
+        showProgress: extractFileIds(prepared.content).length > 0,
+      },
+    );
     onClose();
   };
 

@@ -13,23 +13,35 @@ import {
   DragOverlay,
 } from '@dnd-kit/core';
 
-const clearDragging = () => delete document.body.dataset.dragging;
 import { SortableContext } from '@dnd-kit/sortable';
 import { createVariableGridSortingStrategy, measureNaturalGridItemHeights } from '@/utils/variableGridSortingStrategy';
 import { useLoadMoreSentinel } from '@/hooks/useLoadMoreSentinel';
 import { useReorder } from '@/hooks/useReorder';
 import { calculatePosition } from '@/utils/calculatePosition';
+import { isTempId } from '@/lib/tempId';
+import type { Tier } from '@/lib/tiers';
 import s from './BaseGrid.module.scss';
 
+const clearDragging = () => delete document.body.dataset.dragging;
+
 type BaseItem = {
+  _id: string;
   position: number;
-  pinned?: boolean;
+  pinned: boolean;
 };
 
-type BaseGridProps<T extends BaseItem> = {
-  notes: T[] | undefined;
-  getId: (note: T) => string;
-  reorderType: 'notes' | 'secrets' | 'seals';
+/** What a tier's grid takes from the page that shows it. */
+export type TierGridProps<T> = {
+  notes: T[];
+  onLoadMore?: () => void;
+  hasMore?: boolean;
+  isLoadingMore?: boolean;
+  showArchivedBadge?: boolean;
+  isDragDisabled?: boolean;
+};
+
+type BaseGridProps<T extends BaseItem> = TierGridProps<T> & {
+  tier: Tier;
   renderCard: (
     note: T,
     onClick: (rect: DOMRect) => void,
@@ -37,19 +49,13 @@ type BaseGridProps<T extends BaseItem> = {
     isDragDisabled: boolean,
   ) => ReactNode;
   renderOverlayCard: (note: T, showArchivedBadge: boolean) => ReactNode;
-  onLoadMore?: () => void;
-  hasMore?: boolean;
-  isLoadingMore?: boolean;
-  showArchivedBadge?: boolean;
-  isDragDisabled?: boolean;
   onNoteClick: (note: T, rect: DOMRect) => void;
   children?: ReactNode;
 };
 
 export function BaseGrid<T extends BaseItem>({
   notes,
-  getId,
-  reorderType,
+  tier,
   renderCard,
   renderOverlayCard,
   onLoadMore,
@@ -64,24 +70,24 @@ export function BaseGrid<T extends BaseItem>({
   const gridRef = useRef<HTMLDivElement>(null);
   const [naturalHeights, setNaturalHeights] = useState<number[] | null>(null);
   const sentinelRef = useLoadMoreSentinel({ onLoadMore, hasMore, isLoadingMore });
-  const reorderMutation = useReorder(reorderType);
+  const reorderMutation = useReorder(tier);
 
   const pointerSensor = useSensor(PointerSensor, { activationConstraint: { distance: 8 } });
   const touchSensor = useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 5 } });
   const sensors = useSensors(pointerSensor, touchSensor);
   const sortingStrategy = useMemo(() => createVariableGridSortingStrategy(naturalHeights), [naturalHeights]);
 
-  const noteIds = useMemo(() => (notes ?? []).map(getId), [notes, getId]);
-  const dragEnabled = !isDragDisabled && (notes?.length ?? 0) > 1;
+  const noteIds = useMemo(() => notes.map((note) => note._id), [notes]);
+  const dragEnabled = !isDragDisabled && notes.length > 1;
 
   const handleDragStart = useCallback(
     (event: DragStartEvent) => {
       document.body.dataset.dragging = 'true';
       setNaturalHeights(measureNaturalGridItemHeights(gridRef.current));
-      const note = notes?.find((n) => getId(n) === event.active.id);
+      const note = notes.find((n) => n._id === event.active.id);
       setActiveNote(note ?? null);
     },
-    [notes, getId],
+    [notes],
   );
 
   const handleDragCancel = useCallback(() => {
@@ -96,17 +102,11 @@ export function BaseGrid<T extends BaseItem>({
       setActiveNote(null);
       setNaturalHeights(null);
       const { active, over } = event;
-      if (
-        !over ||
-        active.id === over.id ||
-        !notes ||
-        String(active.id).startsWith('temp-') ||
-        String(over.id).startsWith('temp-')
-      )
-        return;
+      if (!over || active.id === over.id) return;
+      if (isTempId(String(active.id)) || isTempId(String(over.id))) return;
 
-      const oldIndex = notes.findIndex((n) => getId(n) === active.id);
-      const newIndex = notes.findIndex((n) => getId(n) === over.id);
+      const oldIndex = notes.findIndex((n) => n._id === active.id);
+      const newIndex = notes.findIndex((n) => n._id === over.id);
       if (oldIndex === -1 || newIndex === -1) return;
 
       // Pinned notes are forced to the top of the list (sort: pinned desc, position desc),
@@ -115,30 +115,18 @@ export function BaseGrid<T extends BaseItem>({
       // leak in as a neighbor and produce a midpoint that lands the note in the wrong place.
       const dragged = notes[oldIndex];
       const withoutDragged = notes.filter((_, i) => i !== oldIndex);
-      const sameGroup = (item: T) => Boolean(item.pinned) === Boolean(dragged.pinned);
+      const sameGroup = (item: T) => item.pinned === dragged.pinned;
 
-      let above: number | null = null;
-      for (let i = newIndex - 1; i >= 0; i--) {
-        if (sameGroup(withoutDragged[i])) {
-          above = withoutDragged[i].position;
-          break;
-        }
-      }
-      let below: number | null = null;
-      for (let i = newIndex; i < withoutDragged.length; i++) {
-        if (sameGroup(withoutDragged[i])) {
-          below = withoutDragged[i].position;
-          break;
-        }
-      }
+      const above = withoutDragged.slice(0, newIndex).filter(sameGroup).at(-1)?.position ?? null;
+      const below = withoutDragged.slice(newIndex).find(sameGroup)?.position ?? null;
       const newPosition = calculatePosition(above, below);
 
       reorderMutation.mutate({ id: active.id as string, position: newPosition, oldIndex, newIndex });
     },
-    [notes, getId, reorderMutation],
+    [notes, reorderMutation],
   );
 
-  if (!notes || notes.length === 0) {
+  if (notes.length === 0) {
     return null;
   }
 
@@ -156,7 +144,7 @@ export function BaseGrid<T extends BaseItem>({
             {notes.map((note) =>
               renderCard(
                 note,
-                (rect) => !getId(note).startsWith('temp-') && onNoteClick(note, rect),
+                (rect) => !isTempId(note._id) && onNoteClick(note, rect),
                 showArchivedBadge,
                 !dragEnabled,
               ),

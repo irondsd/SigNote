@@ -4,13 +4,11 @@ import { useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import posthog from '@/lib/analytics';
+import { createTempId } from '@/lib/tempId';
+import { TIERS } from '@/lib/tiers';
 import { trpc } from '@/lib/trpc';
 import { autoTagColor } from '@/config/noteStyles';
 import type { ClientTag } from './useTags';
-
-// Roots whose cached docs embed tag ids — refreshed after a tag is deleted.
-// Still REST-keyed during the migration; these match the infinite-query keys.
-const TIER_ROOTS = ['notes', 'secrets', 'seals'] as const;
 
 /**
  * Optimistically adjust the per-tag usage counts in the tags cache when a
@@ -55,7 +53,7 @@ export function useTagMutations() {
     networkMode: 'always',
     onMutate: async ({ name, color }) => {
       await utils.tags.list.cancel();
-      const tempId = `temp-${crypto.randomUUID()}`;
+      const tempId = createTempId();
       patchTagsCache((tags) => [
         ...tags,
         { _id: tempId, name: name.trim(), color: color ?? autoTagColor(name), createdAt: new Date().toISOString() },
@@ -112,7 +110,7 @@ export function useTagMutations() {
       utils.tags.list.invalidate();
       // Cards/lists embed the deleted id; refresh so it's dropped server-side too.
       // Tier lists are still REST-keyed during migration.
-      for (const root of TIER_ROOTS) qc.invalidateQueries({ queryKey: [root] });
+      for (const root of TIERS) qc.invalidateQueries({ queryKey: [root] });
     },
   });
 

@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/core';
 import { useTagCountBump } from '@/hooks/useTagMutations';
 import { useBurnArming } from '@/hooks/useBurnArming';
 import { isInArchive, isSnoozeDue } from '@/lib/snooze';
+import type { CachedNote } from '@/lib/tiers';
 
 /** The metadata-only patches this hook emits; a subset of every tier's update input. */
 type MetaPatch = { id: string } & Partial<{
@@ -18,19 +19,20 @@ type MetaPatch = { id: string } & Partial<{
   burnAfterReading: boolean;
 }>;
 
-type MetaNote = {
-  _id: unknown;
-  title?: string | null;
-  archived: boolean;
-  color?: string | null;
-  pattern?: string | null;
-  updatedAt: string | Date;
-  pinned?: boolean;
-  expiresAt?: string | Date | null;
-  burnAfterReading?: boolean;
-  snoozedUntil?: string | Date | null;
-  tags?: unknown[];
-};
+type NoteMeta = Pick<
+  CachedNote,
+  | '_id'
+  | 'title'
+  | 'archived'
+  | 'color'
+  | 'pattern'
+  | 'updatedAt'
+  | 'pinned'
+  | 'expiresAt'
+  | 'burnAfterReading'
+  | 'snoozedUntil'
+  | 'tags'
+>;
 
 /**
  * The view/edit state and metadata handlers shared by NoteModal,
@@ -38,19 +40,23 @@ type MetaNote = {
  * formatting-bar and version-history toggles. Each tier still owns its own
  * content/encryption, save and delete logic.
  *
- * `update` is the tier's `updateX.mutate` (bound); `burnReady` gates burn-arming
- * until the body is readable (seals arm only after decrypt).
+ * `save` is the tier's `updateX.mutateAsync`; `burnReady` gates burn-arming until
+ * the body is readable (seals arm only after decrypt).
  */
 export function useNoteModalMeta(
-  note: MetaNote,
-  update: (patch: MetaPatch, onError?: () => void) => void,
+  note: NoteMeta,
+  save: (patch: MetaPatch) => Promise<unknown>,
   options?: { burnReady?: boolean },
 ) {
-  const noteId = String(note._id);
+  const noteId = note._id;
+  // The mutation reports its own failure; here it only has to be undone.
+  const update = (patch: MetaPatch, revert?: () => void) => {
+    save(patch).catch(() => revert?.());
+  };
 
   const [editing, setEditing] = useState(false);
-  const [title, setTitle] = useState(note.title ?? '');
-  const [savedTitle, setSavedTitle] = useState(note.title ?? '');
+  const [title, setTitle] = useState(note.title);
+  const [savedTitle, setSavedTitle] = useState(note.title);
   // A note back from a snooze is still `archived` in storage but lists as
   // active, so it must read as active here too (see `lib/snooze.ts`).
   const [isArchived, setIsArchived] = useState(() => isInArchive(note));
@@ -62,17 +68,17 @@ export function useNoteModalMeta(
   const [returnedFromSnooze] = useState<Date | string | null>(() =>
     isSnoozeDue(note) ? (note.snoozedUntil ?? null) : null,
   );
-  const [color, setColor] = useState<string | null>(note.color ?? null);
-  const [pattern, setPattern] = useState<string | null>(note.pattern ?? null);
+  const [color, setColor] = useState(note.color);
+  const [pattern, setPattern] = useState(note.pattern);
   const [stylePickerOpen, setStylePickerOpen] = useState(false);
-  const [updatedAt, setUpdatedAt] = useState<string | Date>(note.updatedAt);
+  const [updatedAt, setUpdatedAt] = useState(note.updatedAt);
   const [showFormatBar, setShowFormatBar] = useState(false);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [isUploading, setIsUploading] = useState(false);
-  const [pinned, setPinned] = useState<boolean>(note.pinned ?? false);
-  const [expiresAt, setExpiresAt] = useState<Date | string | null>(note.expiresAt ?? null);
-  const [burnAfterReading, setBurnAfterReading] = useState<boolean>(note.burnAfterReading ?? false);
-  const [tags, setTags] = useState<string[]>(() => (note.tags ?? []).map(String));
+  const [pinned, setPinned] = useState(note.pinned);
+  const [expiresAt, setExpiresAt] = useState<Date | string | null>(note.expiresAt);
+  const [burnAfterReading, setBurnAfterReading] = useState(note.burnAfterReading);
+  const [tags, setTags] = useState(note.tags);
   const [historyOpen, setHistoryOpen] = useState(false);
   // Once history has been opened, returning to the note modal must not replay
   // the entrance animation — it's the same surface switching modes.
@@ -105,15 +111,15 @@ export function useNoteModalMeta(
   // active note again. Skipped offline — the write could only fail, and the
   // note simply keeps its marker until it is next opened with a connection.
   const wokeRef = useRef(false);
-  const updateRef = useRef(update);
+  const saveRef = useRef(save);
   useEffect(() => {
-    updateRef.current = update;
-  }, [update]);
+    saveRef.current = save;
+  }, [save]);
   useEffect(() => {
     if (wokeRef.current || !returnedFromSnooze) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     wokeRef.current = true;
-    updateRef.current({ id: noteId, archived: false, snoozedUntil: null });
+    saveRef.current({ id: noteId, archived: false, snoozedUntil: null }).catch(() => {});
   }, [noteId, returnedFromSnooze]);
 
   const handleColorChange = (newColor: string | null) => {
@@ -163,11 +169,31 @@ export function useNoteModalMeta(
   };
 
   const { wasInitiallyBurning } = useBurnArming({
-    initialBurn: note.burnAfterReading ?? false,
+    initialBurn: note.burnAfterReading,
     expiresAt,
     isReady: options?.burnReady ?? true,
     onArm: () => update({ id: noteId, expiresAt: new Date().toISOString(), burnAfterReading: true }),
   });
+
+  const openHistory = () => {
+    setHistoryOpen(true);
+    setHistoryWasOpen(true);
+  };
+  const closeHistory = useCallback(() => setHistoryOpen(false), []);
+
+  /** Back to reading after a save. The request may still be on its way. */
+  const finishEditing = () => {
+    setUpdatedAt(new Date().toISOString());
+    setEditing(false);
+    setShowFormatBar(false);
+  };
+
+  /** The title half of restoring a version; the tier restores its own body. */
+  const applyRestoredTitle = (restored: string) => {
+    setTitle(restored);
+    setSavedTitle(restored);
+    setUpdatedAt(new Date().toISOString());
+  };
 
   return {
     noteId,
@@ -186,7 +212,6 @@ export function useNoteModalMeta(
     stylePickerOpen,
     setStylePickerOpen,
     updatedAt,
-    setUpdatedAt,
     showFormatBar,
     setShowFormatBar,
     editor,
@@ -197,11 +222,12 @@ export function useNoteModalMeta(
     expiresAt,
     burnAfterReading,
     tags,
-    setTags,
     historyOpen,
-    setHistoryOpen,
+    openHistory,
+    closeHistory,
     historyWasOpen,
-    setHistoryWasOpen,
+    finishEditing,
+    applyRestoredTitle,
     menuOpened,
     setMenuOpened,
     handleArchiveToggle,
@@ -213,3 +239,5 @@ export function useNoteModalMeta(
     wasInitiallyBurning,
   };
 }
+
+export type NoteModalMeta = ReturnType<typeof useNoteModalMeta>;

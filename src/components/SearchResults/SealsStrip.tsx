@@ -1,66 +1,27 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import type { CachedSealNote } from '@/lib/tiers';
+import { useState } from 'react';
 import { EncryptedNoteCard } from '@/components/EncryptedNoteCard/EncryptedNoteCard';
 import { SealNoteModal } from '@/components/SealNoteModal/SealNoteModal';
-import { StripShell } from './StripShell';
+import type { CachedSealNote } from '@/lib/tiers';
+import { StripShell, type TierStripProps } from './StripShell';
 
-type SealsStripProps = {
-  notes: CachedSealNote[];
-  totalCount: number;
-  cap?: number;
-  query: string;
-  showSeeAll?: boolean;
-  onLoadMore?: () => void;
-  hasMore?: boolean;
-  isLoadingMore?: boolean;
-  onItemClick?: () => void;
-};
-
-export function SealsStrip({
-  notes,
-  totalCount,
-  cap,
-  query,
-  showSeeAll,
-  onLoadMore,
-  hasMore,
-  isLoadingMore,
-  onItemClick,
-}: SealsStripProps) {
+export function SealsStrip({ onItemClick, ...strip }: TierStripProps<CachedSealNote>) {
   const [selected, setSelected] = useState<CachedSealNote | null>(null);
-  const visible = useMemo(() => (cap ? notes.slice(0, cap) : notes), [notes, cap]);
 
   return (
     <>
-      <StripShell
-        tier="seals"
-        title="Seals"
-        totalCount={totalCount}
-        showSeeAll={showSeeAll}
-        seeAllHref={`/search?q=${encodeURIComponent(query)}&tiers=seals`}
-        onLoadMore={onLoadMore}
-        hasMore={hasMore}
-        isLoadingMore={isLoadingMore}
-      >
-        {visible.map((note) => (
+      <StripShell {...strip} tier="seals">
+        {strip.notes.slice(0, strip.cap).map((note) => (
           <EncryptedNoteCard
             key={note._id}
-            title={note.title}
-            updatedAt={note.updatedAt}
-            color={note.color}
-            pattern={note.pattern}
+            note={note}
+            showArchivedBadge={note.archived}
+            showTags={false}
             onClick={() => {
               onItemClick?.();
               setSelected(note);
             }}
-            ciphertext={note.encryptedBody?.ciphertext}
-            showArchivedBadge={note.archived}
-            archived={note.archived}
-            snoozedUntil={note.snoozedUntil}
-            pinned={note.pinned}
-            hasExpiry={Boolean(note.expiresAt || note.burnAfterReading)}
           />
         ))}
       </StripShell>

@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { type NextRequest, NextResponse } from 'next/server';
 import { cleanupExpiredRows } from '@/controllers/cleanup';
 import { cleanupDeletedFiles, cleanupOrphanedFiles } from '@/controllers/files';
 import { getRotationService } from '@/server/rotation/instance';

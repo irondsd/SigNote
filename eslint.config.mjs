@@ -38,10 +38,17 @@ const eslintConfig = defineConfig([
   {
     files: ['**/*.{ts,tsx,mts}'],
     rules: {
-      '@typescript-eslint/consistent-type-imports': ['error', { fixStyle: 'inline-type-imports' }],
+      '@typescript-eslint/consistent-type-imports': [
+        'error',
+        { fixStyle: 'inline-type-imports', disallowTypeAnnotations: false },
+      ],
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_' },
+      ],
       '@typescript-eslint/no-explicit-any': 'error',
       eqeqeq: ['error', 'always', { null: 'ignore' }],
-      'import/no-duplicates': 'error',
+      'import/no-duplicates': ['error', { 'prefer-inline': true }],
     },
   },
   {
@@ -64,7 +71,7 @@ const eslintConfig = defineConfig([
         {
           patterns: [
             {
-              group: ['@/db/*', '@/controllers/*', '@/server/*', '@/config/auth', '@/config/server'],
+              group: ['@/db/*', '@/controllers/*', '@/server/*', '@/config/auth'],
               allowTypeImports: true,
               message: 'Client code may only import types from server modules.',
             },

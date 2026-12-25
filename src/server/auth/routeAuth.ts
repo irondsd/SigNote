@@ -1,6 +1,6 @@
 import { startTiming } from '@/server/notesTiming';
 import { getToken } from 'next-auth/jwt';
-import { NextRequest, NextResponse, after } from 'next/server';
+import { type NextRequest, NextResponse, after } from 'next/server';
 
 import { VaultConflictError, withRequestGeneration } from '@/db/encryptionState';
 import {

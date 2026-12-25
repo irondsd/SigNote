@@ -1,4 +1,4 @@
-import { TRPCError } from '@trpc/server';
+import { type TRPCError } from '@trpc/server';
 import jwt from 'jsonwebtoken';
 
 import { assertEraseToken, issueEraseToken, ERASE_ALL_SCOPE, ERASE_ENCRYPTION_SCOPE } from '@/server/auth/eraseAuth';

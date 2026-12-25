@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { eq } from 'drizzle-orm';
 
 import { RotationPage } from '../pages/RotationPage';
@@ -51,7 +51,7 @@ import { clickModalButton } from '../utils/settleModal';
 test.describe.configure({ mode: 'serial' });
 test.setTimeout(240_000);
 
-async function mixedVault(page: import('@playwright/test').Page) {
+async function mixedVault(page: Page) {
   const rotationPage = new RotationPage(page);
   // No navigation yet: seeding must finish before the wizard freezes an
   // inventory, and a page loaded first would snapshot an empty list.

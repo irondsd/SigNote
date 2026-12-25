@@ -1,6 +1,6 @@
 import NextAuth from 'next-auth';
 import { getToken } from 'next-auth/jwt';
-import { NextRequest, NextResponse } from 'next/server';
+import { type NextRequest, NextResponse } from 'next/server';
 
 import { authOptions } from '@/config/auth';
 import { isSessionUnusable, readSessionEpochClaim } from '@/server/auth/routeAuth';

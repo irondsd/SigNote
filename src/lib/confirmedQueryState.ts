@@ -1,6 +1,7 @@
 import { hashKey, type QueryClient, type DehydratedState, type InfiniteData } from '@tanstack/react-query';
 import { rollbackListItem, sortTierList, type Snapshot, type WithId } from '@/lib/queryCache';
 import { readTierQueryKey } from '@/lib/tierQueryKey';
+import { isTempId } from '@/lib/tempId';
 import { isTier } from '@/lib/tiers';
 
 type List = InfiniteData<WithId[]>;
@@ -11,7 +12,7 @@ type PendingEdit = {
   patch?: Partial<WithId>;
 };
 
-const temporary = (note: WithId) => note._id.startsWith('temp-');
+const temporary = (note: WithId) => isTempId(note._id);
 
 // Older snapshots can contain abandoned optimistic creates. Reuse clean pages.
 function withoutTemporaryRows(data: List): List {

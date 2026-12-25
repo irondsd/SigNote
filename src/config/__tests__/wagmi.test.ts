@@ -15,8 +15,8 @@ jest.mock('@rainbow-me/rainbowkit/wallets', () => ({
   walletConnectWallet: mockWalletConnectWallet,
 }));
 
-jest.mock('@/config/server', () => ({
-  server: {
+jest.mock('@/config/walletNetwork', () => ({
+  walletNetwork: {
     chains: [{ id: 1 }],
     transports: { 1: jest.fn() },
     ssr: false,

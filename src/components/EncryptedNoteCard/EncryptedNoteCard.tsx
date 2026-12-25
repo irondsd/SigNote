@@ -1,79 +1,55 @@
 'use client';
 
-import DOMPurify from 'dompurify';
 import { EncryptedPlaceholder } from '@/components/EncryptedPlaceholder/EncryptedPlaceholder';
 import { NoteCardBase } from '@/components/NoteCardBase/NoteCardBase';
 import { useTags } from '@/hooks/useTags';
+import { sanitizeNoteHtml } from '@/lib/sanitizeNoteHtml';
+import type { CachedSealNote, CachedSecretNote } from '@/lib/tiers';
 
-type EncryptedNoteCardProps = {
-  title: string;
-  updatedAt: string;
-  color: string | null | undefined;
-  pattern?: string | null;
+export type EncryptedNoteCardProps = {
+  note: CachedSecretNote | CachedSealNote;
   onClick: (rect: DOMRect) => void;
-  /** If provided, renders decrypted HTML preview instead of placeholder */
+  /** An unlocked Secret's body. Without it the card shows a placeholder; Seals never have one. */
   decryptedContent?: string;
-  /** Base64 ciphertext for deterministic placeholder layout */
-  ciphertext?: string;
   showArchivedBadge?: boolean;
-  archived?: boolean;
-  snoozedUntil?: string | Date | null;
-  pinned?: boolean;
-  hasExpiry?: boolean;
+  showTags?: boolean;
+  /** The note is still being created. */
   saving?: boolean;
-  burnAfterReading?: boolean;
-  tagIds?: string[];
 };
 
 export function EncryptedNoteCard({
-  title,
-  updatedAt,
-  color,
-  pattern,
+  note,
   onClick,
   decryptedContent,
-  ciphertext,
   showArchivedBadge = false,
-  archived = false,
-  snoozedUntil,
-  pinned = false,
-  hasExpiry = false,
+  showTags = true,
   saving = false,
-  burnAfterReading = false,
-  tagIds,
 }: EncryptedNoteCardProps) {
   // The page already refreshes tags. Cards can reuse a fresh result.
   const { resolve } = useTags({ refetchOnMount: true });
-  const showPlaceholder = burnAfterReading || !decryptedContent;
-  const content = showPlaceholder ? (
-    <EncryptedPlaceholder rows={4} ciphertext={ciphertext} />
-  ) : (
-    <div
-      dangerouslySetInnerHTML={{
-        __html: DOMPurify.sanitize(decryptedContent!, {
-          ADD_TAGS: ['div'],
-          ADD_ATTR: ['data-type', 'data-file-id', 'data-filename', 'data-size', 'data-mime-type'],
-        }),
-      }}
-    />
-  );
 
   return (
     <NoteCardBase
       data-testid="secret-card"
-      title={title}
-      updatedAt={updatedAt}
-      color={color}
-      pattern={pattern}
+      title={note.title}
+      updatedAt={note.updatedAt}
+      color={note.color}
+      pattern={note.pattern}
       onClick={onClick}
       showArchivedBadge={showArchivedBadge}
-      archived={archived}
-      snoozedUntil={snoozedUntil}
-      pinned={pinned}
-      hasExpiry={hasExpiry}
+      archived={note.archived}
+      snoozedUntil={note.snoozedUntil}
+      pinned={note.pinned}
+      hasExpiry={Boolean(note.expiresAt || note.burnAfterReading)}
       saving={saving}
-      tags={resolve(tagIds)}
-      content={content}
+      tags={resolve(showTags ? note.tags : undefined)}
+      content={
+        note.burnAfterReading || !decryptedContent ? (
+          <EncryptedPlaceholder rows={4} ciphertext={note.encryptedBody?.ciphertext} />
+        ) : (
+          <div dangerouslySetInnerHTML={{ __html: sanitizeNoteHtml(decryptedContent) }} />
+        )
+      }
     />
   );
 }
