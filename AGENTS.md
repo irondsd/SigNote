@@ -156,6 +156,21 @@ With an `op`, an edit or deletion may have waited on a device for days. The late
 note and the other goes into its history; an edit beats a deletion, but never brings back a note that
 destroyed itself.
 
+### Unsent changes
+
+Notes are changed on the device first and sent from there, online or not (`src/lib/sync/`, without React):
+`outbox` (IndexedDB, one record per note), `queue` (what a new change or an answer does to that record),
+`applyPending` (what a list shows meanwhile), `engine` (sending), `client` (the app's one engine).
+
+- **The query cache holds only what the server said.** `useNoteTier` lays pending changes on top. Don't write
+  optimistic values into the cache for Notes: they would be shown twice or survive a refusal.
+- **A mutation succeeds once the change is on disk.** Work the server does with a note, such as restoring a
+  version or moving it up a tier, first waits for `settleNote`.
+- **A change that was sent is never altered or dropped before its answer**: the server may have applied it.
+- An editor passes the `TextSource` its text came from, or an edit made elsewhere is overwritten silently.
+- `convergence.random.test.ts` runs several devices against the real routers and loses requests, answers
+  and tabs. Run it after any change here, and keep a seed that failed as a fixed case.
+
 ### Offline use
 
 Offline support is being built in steps. `plans/offline.md` holds the design, the order of

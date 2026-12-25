@@ -158,12 +158,14 @@ export function createSync({
         .filter((queue) => queue.ops[0].state !== 'blocked' && !skipped.some(isOf(queue)))
         .sort((a, b) => (a.ops[0].order < b.ops[0].order ? -1 : 1));
       // Whoever says that it is offline also says when it is back.
-      if (!queue || !isOnline()) break;
+      if (!queue || stopped || !isOnline()) break;
 
       const { tier, noteId } = queue;
       const [op] = (await outbox.update(queue, (now) => markSent(now, queue.ops[0].id))).ops;
       // Altered by another tab in between.
       if (op?.state !== 'sent') continue;
+      // Someone else may be signed in by now.
+      if (stopped) break;
 
       let answer: Answer;
       try {

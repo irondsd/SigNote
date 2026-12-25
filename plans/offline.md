@@ -11,7 +11,7 @@ Tick a step when it is done and tested, and write down here anything that turned
 | ------------------------------------------------------------ | --------------------------------------------------------------- | ---- | ------ |
 | [0. Safe ground](#phase-0-safe-ground)                       | Offline reading that never wipes itself or misleads; test tools | M    | done   |
 | [1. Server protocol](#phase-1-server-protocol)               | Nothing visible: safe retries, conflict detection, change feed  | L    | done   |
-| [2. Notes offline](#phase-2-notes-offline)                   | Create, edit, organise and delete Notes offline                 | L    | –      |
+| [2. Notes offline](#phase-2-notes-offline)                   | Create, edit, organise and delete Notes offline                 | L    | done   |
 | [3. Secrets and Seals offline](#phase-3-secrets-and-seals)   | The same for the encrypted tiers                                | M    | –      |
 | [4. Everything on the device](#phase-4-everything-on-device) | Every note readable offline, search, archive, tag filters       | L    | –      |
 | [5. Tags offline](#phase-5-tags)                             | Create, rename, recolour and delete tags                        | S    | –      |
@@ -104,7 +104,8 @@ conflict handling, no coalescing, and store the entire cache as one string.
 ### The outbox
 
 A new IndexedDB database, `signote-sync`, with real object stores. (`idb-keyval` allows one store per
-database; use the small `idb` package.) One entry:
+database; use the small `idb` package.) As
+designed, one entry; `src/lib/sync/types.ts` is what came of it:
 
 ```ts
 type PendingOp = {
@@ -304,18 +305,18 @@ a full download; `src/test/device.ts` is that device.
 
 The first phase the user notices, and the one that answers the original request.
 
-- [ ] **2.1 The engine**, in `src/lib/sync/` without React: `outbox`, `coalesce`, `applyPending`,
-      `classifyFailure`, `push`. Not yet used by the UI.
-- [ ] **2.2 Notes through the outbox**: create and edit, then colour, pattern, tags, pin, archive,
+- [x] **2.1 The engine**, in `src/lib/sync/` without React: `outbox`, `queue`, `applyPending`,
+      `classifyFailure`, `transport`, `engine`.
+- [x] **2.2 Notes through the outbox**: create and edit, then colour, pattern, tags, pin, archive,
       snooze, self-destruct, order, delete and undo. `useNoteTier` lays pending changes over its rows.
       `useTierMutations` loses its snapshot and rollback code for Notes.
-- [ ] **2.3 Show it.** A quiet mark on notes waiting to be sent; the banner counts them ("Offline – 3
+- [x] **2.3 Show it.** A quiet mark on notes waiting to be sent; the banner counts them ("Offline – 3
       changes waiting"); a list of the ones that need attention; the notice after a conflict.
-- [ ] **2.4 Protect it.** Signing out with unsent changes asks: send, discard, or stay. After an expired
+- [x] **2.4 Protect it.** Signing out with unsent changes asks: send, discard, or stay. After an expired
       session they wait for the same account. Switching accounts never sends one account's changes as
       another. Ask for persistent storage (`requestPersistentStorage` exists), and report a full disk
       instead of claiming that something was saved.
-- [ ] **2.5 Things now done offline** that were skipped so far: waking a returned note on opening
+- [x] **2.5 Things now done offline** that were skipped so far: waking a returned note on opening
       (`useNoteModalMeta`), and burn after reading, which hides the note at once.
 
 **Tests**
@@ -327,11 +328,40 @@ The first phase the user notices, and the one that answers the original request.
   requests and answers, restarts, clock differences. At the end all devices show the same, and **every
   text anybody saved is in a note, in its history, or in the list needing attention**, unless the note
   was deleted or self-destructed. A failing seed is printed and kept as a fixed case.
-- E2E in `offline.spec.ts`: create, close and reopen offline, reconnect, find it on the server; edit
+- E2E in `offline-changes.spec.ts`: create, close and reopen offline, reconnect, find it on the server; edit
   the same note on two devices; delete here while editing there; an answer that gets lost does not
   create a second note; sign out with unsent changes.
 - **These specs change on purpose:** `save-failure`, `optimistic` and `draft` expect a 500 to roll the
   note back. It will stay, marked as waiting. Change them in the same pull request and say why.
+
+**What turned out differently**
+
+- **One record per note** instead of one per change: the last confirmed copy of the note and its changes
+  in order. Everything that belongs together is written at once, so no crash can tear it apart.
+- **`queued`, `sent` or `blocked`.** `sent` stays until there is an answer, over restarts too. `blocked`
+  is what the plan calls `needs-user`.
+- **An edit names what it was based on**: a `contentRev`, or an earlier change that has not been answered
+  yet. Only an edit made on top of a queued one replaces it. Two tabs therefore both get their text sent.
+- **No clock offset on the device.** Each change says when it was made and when it was sent, both by the
+  device's clock, and the server puts the difference on its own.
+- **Each change names its account**, and the server refuses it for any other (`ACCOUNT_MISMATCH`). Cookies
+  are shared between tabs, so checking on the device alone would leave a gap.
+- **Changes are sent one after the other over all notes**, in the order they were made. That is slower than
+  one queue per note, but the lists look the same on the way. A blocked note does not hold up the rest.
+- **The query cache holds only what the server said.** Pending changes are laid on top when a list is
+  read. A filtered or searched list shows a changed note only as far as the device can tell; the list is
+  fetched again when all is sent.
+- **`unknown` and `moved` wait for the user.** An edit of a note that was erased may be the only copy, but
+  recreating it by itself would undo the erasing. It is offered as a new note.
+- Version history, promotion and restoring a version first wait until the note's changes are sent.
+
+**Still open**
+
+- An upload that no note mentions is removed after 7 days. An offline note that waits longer loses its
+  file: 6.2 has to deal with it.
+- Merging accounts does not look for unsent changes of the account that disappears. They stay on the
+  device but no one is told.
+- The vault export takes what the server has. It should send first, or say what is missing.
 
 ### Phase 3: Secrets and Seals
 
@@ -406,9 +436,8 @@ comes late. E2E: add an image offline in each tier, reload, reconnect, open it o
 - [ ] **7.3 Moving a note up a tier.** Only if someone misses it. All versions and files have to be on the
       device. Until then it says that it needs a connection.
 
-- [ ] **7.4 Signing out offline.** Today the button only deletes the draft: the request fails and the user
-      stays signed in. Either say that it needs a connection, or clear the device at once and end the
-      session on the server later.
+- [x] **7.4 Signing out offline.** It says that it needs a connection, and leaves everything in place.
+      Clearing the device at once would leave a session open that nobody can end.
 
 ### Phase 8: desktop and clean-up
 

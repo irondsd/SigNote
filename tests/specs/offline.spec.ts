@@ -1,22 +1,19 @@
 /**
- * What works without a connection, and what must not go wrong when it drops.
+ * Opening and reading the app without a connection. Changing things is in
+ * `offline-changes.spec.ts`.
  * `plans/offline.md` describes where this is heading.
  */
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
-import { makeAccount } from '../utils/makeAccount';
-import { createTestSession } from '../utils/createTestSession';
-import { injectSession } from '../utils/injectSession';
-import { clickModalButton } from '../utils/settleModal';
 import {
+  card,
   goOffline,
   goOnline,
-  loseAnswers,
   loseRequests,
+  offlineBanner as banner,
   offlineCopyHolds,
-  openWithServiceWorker,
+  setupOnline as setup,
   waitForOfflineCopy,
 } from '../utils/offline';
-import { seedNotes, type SeedNote } from '../fixtures/seedNotes';
 import { seedEncryptionProfile } from '../fixtures/seedEncryptionProfile';
 import { seedSecrets } from '../fixtures/seedSecrets';
 
@@ -26,24 +23,7 @@ test.use({ serviceWorkers: 'allow' });
 const SESSION_URL = '**/api/auth/session';
 const PASSPHRASE = 'correct-horse-battery-staple-42';
 
-const card = (page: Page, title: string) => page.getByTestId('note-card').filter({ hasText: title });
-const banner = (page: Page) => page.getByText("You're offline", { exact: true });
 const notAvailable = (page: Page) => page.getByTestId('not-available');
-
-/** Signed in, with notes, on a home page that is ready to lose its connection. */
-const setup = async (
-  page: Page,
-  notes: SeedNote[] = [{ title: 'First note', content: '<p>First body</p>' }],
-  visible = notes[0].title!,
-) => {
-  const { account } = makeAccount();
-  const seeded = await seedNotes(account.address, notes);
-  await injectSession(page, await createTestSession(account.address));
-  await openWithServiceWorker(page);
-  await expect(card(page, visible)).toBeVisible();
-  await waitForOfflineCopy(page, visible);
-  return { address: account.address, seeded };
-};
 
 test.describe('opening the app offline', () => {
   test('the home page reloads with its notes and says it is offline', async ({ page, context }) => {
@@ -205,28 +185,4 @@ test('a network that leads nowhere counts as offline', async ({ page }) => {
 
   await restore();
   await expect(banner(page)).toBeHidden({ timeout: 15_000 });
-});
-
-test.describe('a note that could not be saved is kept as a draft', () => {
-  const CREATE_URL = '**/api/trpc/notes.create*';
-  const cases: [name: string, cut: (page: Page, context: BrowserContext) => Promise<unknown>][] = [
-    ['offline', (_, context) => goOffline(context)],
-    ['when the request is lost', (page) => loseRequests(page, CREATE_URL)],
-    ['when only the answer is lost', (page) => loseAnswers(page, CREATE_URL)],
-  ];
-  for (const [name, cut] of cases) {
-    test(name, async ({ page, context }) => {
-      await setup(page);
-      await page.getByTestId('new-note-btn').click();
-      await page.getByTestId('note-title-input').fill('Typed on a train');
-      await page.getByTestId('tiptap-editor').click();
-      await page.keyboard.type('Not to be lost');
-      await cut(page, context);
-      await clickModalButton(page, 'save-note-btn');
-
-      await page.getByRole('button', { name: 'Continue' }).click();
-      await expect(page.getByTestId('note-title-input')).toHaveValue('Typed on a train');
-      await expect(page.getByTestId('tiptap-editor')).toContainText('Not to be lost');
-    });
-  }
 });

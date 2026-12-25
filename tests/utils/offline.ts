@@ -1,4 +1,8 @@
 import { expect, type BrowserContext, type Page } from '@playwright/test';
+import { seedNotes, type SeedNote } from '../fixtures/seedNotes';
+import { createTestSession } from './createTestSession';
+import { injectSession } from './injectSession';
+import { makeAccount } from './makeAccount';
 
 /**
  * Tools for specs about losing the connection.
@@ -6,6 +10,25 @@ import { expect, type BrowserContext, type Page } from '@playwright/test';
  * The app only opens offline with its service worker, which other specs block:
  * use these inside `test.use({ serviceWorkers: 'allow' })`.
  */
+
+export const card = (page: Page, title: string) => page.getByTestId('note-card').filter({ hasText: title });
+
+export const offlineBanner = (page: Page) => page.getByTestId('sync-banner').filter({ hasText: "You're offline" });
+
+/** Signed in, with notes, on a home page that is ready to lose its connection. */
+export async function setupOnline(
+  page: Page,
+  seeds: SeedNote[] = [{ title: 'First note', content: '<p>First body</p>' }],
+  visible = seeds[0].title!,
+) {
+  const { account } = makeAccount();
+  const seeded = await seedNotes(account.address, seeds);
+  await injectSession(page, await createTestSession(account.address));
+  await openWithServiceWorker(page);
+  await expect(card(page, visible)).toBeVisible();
+  await waitForOfflineCopy(page, visible);
+  return { address: account.address, seeded };
+}
 
 /** Opens a page and waits until the service worker controls it and has stored the app. */
 export async function openWithServiceWorker(page: Page, path = '/'): Promise<void> {
@@ -58,5 +81,13 @@ export async function loseAnswers(page: Page, url: string): Promise<() => Promis
     await route.fetch();
     await route.abort('connectionreset');
   });
+  return () => page.context().unroute(url);
+}
+
+/** The server answers the requests matching `url` with an error. Returns the undo. */
+export async function failRequests(page: Page, url: string): Promise<() => Promise<void>> {
+  await page
+    .context()
+    .route(url, (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"down"}' }));
   return () => page.context().unroute(url);
 }
