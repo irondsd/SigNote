@@ -1,49 +1,31 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-import { and, eq, exists, gt, inArray, isNotNull, isNull, lt, lte, or, sum } from 'drizzle-orm';
+import { and, eq, exists, gt, inArray, isNotNull, isNull, or, sum } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
 import { ALLOWED_MIME_TYPES, MAX_ENCRYPTED_FILE_SIZE, MAX_FILE_SIZE, MAX_USER_STORAGE } from '@/config/fileConstants';
-import { getDb } from '@/db/client';
-import { currentRequestGeneration, withVaultMaintenance, withVaultRead, withVaultWrite } from '@/db/encryptionState';
-import { fileAttachments, notes, sealNotes, secretNotes, type FileKeyScope, type NoteTier } from '@/db/schema';
+import { getDb, type Db } from '@/db/client';
+import { currentRequestGeneration, withVaultRead, withVaultWrite } from '@/db/encryptionState';
+import { fileAttachments, sealNotes, type FileKeyScope, type NoteTier } from '@/db/schema';
+import { NOTE_TIERS, TIER_TABLES } from '@/db/tierTables';
 import { deleteFromS3, uploadToS3 } from '@/server/storage/s3';
-
-export { MAX_ENCRYPTED_FILE_SIZE, MAX_FILE_SIZE, ALLOWED_MIME_TYPES };
-export type { FileKeyScope, NoteTier };
-
-export type FileRow = {
-  _id: string;
-  userId: string;
-  noteId: string | null;
-  noteTier: NoteTier | null;
-  s3Key: string;
-  filename: string;
-  size: number;
-  mimeType: string;
-  encrypted: boolean;
-  encryptionIv: string | null;
-  keyScope: FileKeyScope;
-  keyNoteId: string | null;
-  createdAt: Date;
-  deletedAt: Date | null;
-  storageDeletedAt: Date | null;
-  deleteAttempts: number;
-  lastDeleteError: string | null;
-  generation: number;
-};
 
 type RawFile = typeof fileAttachments.$inferSelect;
 
-const mapFile = ({ id, ...rest }: RawFile, generation = 0): FileRow => ({ _id: id, ...rest, generation });
+/** An attachment as the API sees it, with the encryption generation it was read under. */
+type FileAttachment = Omit<RawFile, 'id'> & { _id: string; generation: number };
 
-export async function getUserStorageUsed(userId: string): Promise<number> {
-  return withVaultRead(userId, async () => {
-    const rows = await getDb()
-      .select({ total: sum(fileAttachments.size) })
-      .from(fileAttachments)
-      .where(and(eq(fileAttachments.userId, userId), isNull(fileAttachments.deletedAt)));
-    return Number(rows[0]?.total ?? 0);
-  });
+const toAttachment = ({ id, ...rest }: RawFile, generation: number): FileAttachment => ({
+  _id: id,
+  ...rest,
+  generation,
+});
+
+/** Attachment bytes counted against `MAX_USER_STORAGE`. The caller holds the account fence. */
+export async function storageUsed(db: Db, userId: string): Promise<number> {
+  const [row] = await db
+    .select({ total: sum(fileAttachments.size) })
+    .from(fileAttachments)
+    .where(and(eq(fileAttachments.userId, userId), isNull(fileAttachments.deletedAt)));
+  return Number(row?.total ?? 0);
 }
 
 /**
@@ -76,7 +58,7 @@ export async function createFileAttachment(
     keyScope?: string | null;
     keyNoteId?: string | null;
   },
-): Promise<FileRow> {
+): Promise<FileAttachment> {
   const binding = resolveFileKeyBinding(file);
   return withVaultWrite(userId, async () => {
     const sizeLimit = file.encrypted ? MAX_ENCRYPTED_FILE_SIZE : MAX_FILE_SIZE;
@@ -87,12 +69,7 @@ export async function createFileAttachment(
       throw new Error('File type not allowed');
     }
 
-    const usedRows = await getDb()
-      .select({ total: sum(fileAttachments.size) })
-      .from(fileAttachments)
-      .where(and(eq(fileAttachments.userId, userId), isNull(fileAttachments.deletedAt)));
-    const used = Number(usedRows[0]?.total ?? 0);
-    if (used + file.size > MAX_USER_STORAGE) {
+    if ((await storageUsed(getDb(), userId)) + file.size > MAX_USER_STORAGE) {
       throw new Error('Storage quota exceeded');
     }
 
@@ -124,7 +101,7 @@ export async function createFileAttachment(
         })
         .returning();
 
-      return mapFile(rows[0], currentRequestGeneration());
+      return toAttachment(rows[0], currentRequestGeneration());
     } catch (err) {
       // A DB publication failure must not leave a live object for orphan
       // cleanup to discover later. The delete is best effort; the fenced row
@@ -142,10 +119,30 @@ export async function createFileAttachment(
   });
 }
 
-export async function getFileAttachment(id: string, userId: string): Promise<FileRow | null> {
+/** Whether the attachment's note is in this tier, and neither deleted nor self-destructed. */
+function belongsToLiveNote(db: Db, tier: NoteTier, userId: string) {
+  const { heads } = TIER_TABLES[tier];
+  return and(
+    eq(fileAttachments.noteTier, tier),
+    exists(
+      db
+        .select({ id: heads.id })
+        .from(heads)
+        .where(
+          and(
+            eq(heads.id, fileAttachments.noteId),
+            eq(heads.userId, userId),
+            isNull(heads.deletedAt),
+            or(isNull(heads.expiresAt), gt(heads.expiresAt, new Date())),
+          ),
+        ),
+    ),
+  );
+}
+
+export async function getFileAttachment(id: string, userId: string): Promise<FileAttachment | null> {
   return withVaultRead(userId, async ({ generation }) => {
     const db = getDb();
-    const now = new Date();
     const rows = await db
       .select()
       .from(fileAttachments)
@@ -157,70 +154,23 @@ export async function getFileAttachment(id: string, userId: string): Promise<Fil
           or(
             // Uploads are created before the note is saved and linked.
             and(isNull(fileAttachments.noteId), isNull(fileAttachments.noteTier)),
-            and(
-              eq(fileAttachments.noteTier, 'note'),
-              exists(
-                db
-                  .select({ id: notes.id })
-                  .from(notes)
-                  .where(
-                    and(
-                      eq(notes.id, fileAttachments.noteId),
-                      eq(notes.userId, userId),
-                      isNull(notes.deletedAt),
-                      or(isNull(notes.expiresAt), gt(notes.expiresAt, now)),
-                    ),
-                  ),
-              ),
-            ),
-            and(
-              eq(fileAttachments.noteTier, 'secret'),
-              exists(
-                db
-                  .select({ id: secretNotes.id })
-                  .from(secretNotes)
-                  .where(
-                    and(
-                      eq(secretNotes.id, fileAttachments.noteId),
-                      eq(secretNotes.userId, userId),
-                      isNull(secretNotes.deletedAt),
-                      or(isNull(secretNotes.expiresAt), gt(secretNotes.expiresAt, now)),
-                    ),
-                  ),
-              ),
-            ),
-            and(
-              eq(fileAttachments.noteTier, 'seal'),
-              exists(
-                db
-                  .select({ id: sealNotes.id })
-                  .from(sealNotes)
-                  .where(
-                    and(
-                      eq(sealNotes.id, fileAttachments.noteId),
-                      eq(sealNotes.userId, userId),
-                      isNull(sealNotes.deletedAt),
-                      or(isNull(sealNotes.expiresAt), gt(sealNotes.expiresAt, now)),
-                    ),
-                  ),
-              ),
-            ),
+            ...NOTE_TIERS.map((tier) => belongsToLiveNote(db, tier, userId)),
           ),
         ),
       )
       .limit(1);
-    return rows[0] ? mapFile(rows[0], generation) : null;
+    return rows[0] ? toAttachment(rows[0], generation) : null;
   });
 }
 
-export async function deleteFileAttachment(id: string, userId: string): Promise<FileRow | null> {
+export async function deleteFileAttachment(id: string, userId: string): Promise<FileAttachment | null> {
   return withVaultWrite(userId, async () => {
     const rows = await getDb()
       .update(fileAttachments)
       .set({ deletedAt: new Date() })
       .where(and(eq(fileAttachments.id, id), eq(fileAttachments.userId, userId), isNull(fileAttachments.deletedAt)))
       .returning();
-    return rows[0] ? mapFile(rows[0], currentRequestGeneration()) : null;
+    return rows[0] ? toAttachment(rows[0], currentRequestGeneration()) : null;
   });
 }
 
@@ -297,186 +247,4 @@ export async function deleteFilesByUserId(userId: string): Promise<void> {
       .set({ deletedAt: new Date() })
       .where(and(eq(fileAttachments.userId, userId), isNull(fileAttachments.deletedAt)));
   });
-}
-
-const TIER_TABLES: Record<NoteTier, any> = {
-  note: notes,
-  secret: secretNotes,
-  seal: sealNotes,
-};
-
-/**
- * Find live file attachments whose linked note no longer exists in the
- * corresponding tier table (typically because the note self-destructed and
- * the cleanup cron removed it) and soft-delete them. The regular
- * `cleanupDeletedFiles` pass will then remove them from S3.
- */
-export async function cleanupOrphanedFiles(batchSize = 500) {
-  const files = await getDb()
-    .select({
-      id: fileAttachments.id,
-      userId: fileAttachments.userId,
-      noteId: fileAttachments.noteId,
-      noteTier: fileAttachments.noteTier,
-    })
-    .from(fileAttachments)
-    .where(
-      and(isNull(fileAttachments.deletedAt), isNotNull(fileAttachments.noteId), isNotNull(fileAttachments.noteTier)),
-    )
-    .limit(batchSize);
-
-  if (files.length === 0) return { scanned: 0, orphaned: 0 };
-
-  const byUser = new Map<string, typeof files>();
-  for (const file of files) {
-    const list = byUser.get(file.userId) ?? [];
-    list.push(file);
-    byUser.set(file.userId, list);
-  }
-
-  let scanned = 0;
-  let orphaned = 0;
-  for (const [userId, candidates] of byUser) {
-    const result = await withVaultMaintenance(userId, async () => {
-      const db = getDb();
-      const ids = candidates.map((candidate) => candidate.id);
-      const current = await db
-        .select({ id: fileAttachments.id, noteId: fileAttachments.noteId, noteTier: fileAttachments.noteTier })
-        .from(fileAttachments)
-        .where(
-          and(
-            inArray(fileAttachments.id, ids),
-            eq(fileAttachments.userId, userId),
-            isNull(fileAttachments.deletedAt),
-            isNotNull(fileAttachments.noteId),
-            isNotNull(fileAttachments.noteTier),
-          ),
-        );
-      if (current.length === 0) return { scanned: 0, orphaned: 0 };
-
-      const idsByTier: Record<NoteTier, Set<string>> = { note: new Set(), secret: new Set(), seal: new Set() };
-      for (const f of current) idsByTier[f.noteTier as NoteTier].add(f.noteId as string);
-      const aliveByTier: Record<NoteTier, Set<string>> = { note: new Set(), secret: new Set(), seal: new Set() };
-      for (const tier of Object.keys(idsByTier) as NoteTier[]) {
-        const noteIds = [...idsByTier[tier]];
-        if (noteIds.length === 0) continue;
-        const table = TIER_TABLES[tier];
-        const alive = (await (db as any)
-          .select({ id: table.id })
-          .from(table)
-          .where(and(eq(table.userId, userId), inArray(table.id, noteIds)))) as { id: string }[];
-        for (const row of alive) aliveByTier[tier].add(row.id);
-      }
-      const orphanIds = current
-        .filter((f) => !aliveByTier[f.noteTier as NoteTier].has(f.noteId as string))
-        .map((f) => f.id);
-      if (orphanIds.length > 0) {
-        await db
-          .update(fileAttachments)
-          .set({ deletedAt: new Date() })
-          .where(
-            and(
-              inArray(fileAttachments.id, orphanIds),
-              eq(fileAttachments.userId, userId),
-              isNull(fileAttachments.deletedAt),
-            ),
-          );
-      }
-      return { scanned: current.length, orphaned: orphanIds.length };
-    });
-    if (result) {
-      scanned += result.scanned;
-      orphaned += result.orphaned;
-    }
-  }
-  return { scanned, orphaned };
-}
-
-const MAX_DELETE_ATTEMPTS = 5;
-
-export async function cleanupDeletedFiles(batchSize = 50) {
-  const cutoff = new Date(Date.now() - 60 * 60 * 1000);
-
-  const files = await getDb()
-    .select()
-    .from(fileAttachments)
-    .where(
-      and(
-        lte(fileAttachments.deletedAt, cutoff),
-        isNull(fileAttachments.storageDeletedAt),
-        lt(fileAttachments.deleteAttempts, MAX_DELETE_ATTEMPTS),
-      ),
-    )
-    .limit(batchSize);
-
-  let processed = 0;
-  let deleted = 0;
-  let failed = 0;
-  const byUser = new Map<string, string[]>();
-  for (const file of files) {
-    const list = byUser.get(file.userId) ?? [];
-    list.push(file.id);
-    byUser.set(file.userId, list);
-  }
-  for (const [userId, ids] of byUser) {
-    const result = await withVaultMaintenance(userId, async () => {
-      const db = getDb();
-      let localProcessed = 0;
-      let localDeleted = 0;
-      let localFailed = 0;
-      for (const id of ids) {
-        // Re-select after acquiring the fence. A candidate chosen before begin
-        // may have become active/referenced during the scan.
-        const currentRows = await db
-          .select()
-          .from(fileAttachments)
-          .where(
-            and(
-              eq(fileAttachments.id, id),
-              eq(fileAttachments.userId, userId),
-              lte(fileAttachments.deletedAt, cutoff),
-              isNull(fileAttachments.storageDeletedAt),
-              lt(fileAttachments.deleteAttempts, MAX_DELETE_ATTEMPTS),
-            ),
-          )
-          .limit(1);
-        const file = currentRows[0];
-        if (!file) continue;
-        localProcessed++;
-        try {
-          // The account fence remains held during physical deletion, so a
-          // rotation cannot inventory the object while it is being removed.
-          await deleteFromS3(file.s3Key);
-          await db
-            .update(fileAttachments)
-            .set({ storageDeletedAt: new Date() })
-            .where(
-              and(
-                eq(fileAttachments.id, file.id),
-                eq(fileAttachments.userId, userId),
-                isNull(fileAttachments.storageDeletedAt),
-              ),
-            );
-          localDeleted++;
-        } catch (err) {
-          await db
-            .update(fileAttachments)
-            .set({
-              deleteAttempts: file.deleteAttempts + 1,
-              lastDeleteError: err instanceof Error ? err.message : String(err),
-            })
-            .where(and(eq(fileAttachments.id, file.id), eq(fileAttachments.userId, userId)));
-          localFailed++;
-        }
-      }
-      return { processed: localProcessed, deleted: localDeleted, failed: localFailed };
-    });
-    if (result) {
-      processed += result.processed;
-      deleted += result.deleted;
-      failed += result.failed;
-    }
-  }
-
-  return { processed, deleted, failed };
 }

@@ -4,7 +4,7 @@ import { v7 as uuidv7 } from 'uuid';
 import type { Db } from '@/db/client';
 import { fileAttachments, notes, sealNotes, secretNotes } from '@/db/schema';
 import { resetTestDb, setupTestDb, teardownTestDb } from '@/test/db';
-import { cleanupOrphanedFiles } from '@/controllers/files';
+import { cleanupOrphanedFiles } from '@/controllers/fileCleanup';
 
 let db: Db;
 

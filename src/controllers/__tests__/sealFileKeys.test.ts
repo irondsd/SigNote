@@ -1,11 +1,11 @@
 import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
-import { linkFilesToNote, resolveFileKeyBinding, type NoteTier } from '@/controllers/files';
+import { linkFilesToNote, resolveFileKeyBinding } from '@/controllers/files';
 import { sealTier } from '@/db/tiers';
 import { isDuplicateKeyError } from '@/controllers/tags';
 import type { Db } from '@/db/client';
-import { fileAttachments, notes, sealNotes, secretNotes, type FileKeyScope } from '@/db/schema';
+import { fileAttachments, notes, sealNotes, secretNotes, type FileKeyScope, type NoteTier } from '@/db/schema';
 import { resetTestDb, setupTestDb, teardownTestDb } from '@/test/db';
 
 let db: Db;

@@ -14,14 +14,8 @@ import {
   updateProfile,
 } from '@/controllers/encryptionProfiles';
 import { cleanupExpiredRows } from '@/controllers/cleanup';
-import {
-  cleanupDeletedFiles,
-  cleanupOrphanedFiles,
-  createFileAttachment,
-  deleteFileAttachment,
-  getFileAttachment,
-  linkFilesToNote,
-} from '@/controllers/files';
+import { cleanupDeletedFiles, cleanupOrphanedFiles } from '@/controllers/fileCleanup';
+import { createFileAttachment, deleteFileAttachment, getFileAttachment, linkFilesToNote } from '@/controllers/files';
 import { ConflictEncryptedDataError, linkIdentity } from '@/controllers/identities';
 import {
   createOtpRecord,
