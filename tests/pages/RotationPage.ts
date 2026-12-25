@@ -23,7 +23,7 @@ import { injectSession } from '../utils/injectSession';
  * here are generous by necessity, not by superstition.
  */
 export class RotationPage extends BasePage {
-  protected defaultUrl = '/rotate-keys';
+  protected override defaultUrl = '/rotate-keys';
   /** The same passphrase the rest of the suite seeds profiles with. */
   static readonly PASSPHRASE = 'correct-horse-battery-staple-42';
   static readonly NEW_PASSPHRASE = 'a-completely-different-passphrase-99';

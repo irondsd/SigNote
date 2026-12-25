@@ -19,7 +19,7 @@ export function useNewNoteForm(
   /** A new Seal's minted id and wrapped key, kept with the draft. */
   sealKey?: InitialContent['sealKey'],
 ) {
-  const state = useNewNoteState(tier, onClose, initialContent);
+  const state = useNewNoteState(onClose, initialContent);
   const [isUploading, setIsUploading] = useState(false);
   const [tags, setTags] = useState<string[]>(initialContent?.tags ?? []);
   const bumpTagCounts = useTagCountBump();

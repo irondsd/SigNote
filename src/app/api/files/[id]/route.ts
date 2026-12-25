@@ -6,7 +6,7 @@ import { streamFromS3 } from '@/server/storage/s3';
 
 export const runtime = 'nodejs';
 
-export const GET = withSession(async (req, { userId, params: { id } }) => {
+export const GET = withSession(async (_req, { userId, params: { id } }) => {
   const doc = await getFileAttachment(id, userId);
   if (!doc) throw new RouteAuthError(404, 'Not found');
 

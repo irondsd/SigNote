@@ -4,9 +4,10 @@ import { resolveMaterial, type MaterialCachePolicy, type StoredMaterial } from '
 export const UNLOCK_MATERIAL_PRELOAD_TTL_MS = 60_000;
 
 export class EncryptionMaterialUnavailableError extends Error {
-  constructor(readonly cause?: unknown) {
+  constructor(cause?: unknown) {
     super(
       "We couldn't load the encryption data needed to unlock your notes. Your passphrase wasn't checked. Check your connection and try again.",
+      { cause },
     );
     this.name = 'EncryptionMaterialUnavailableError';
   }

@@ -4,7 +4,6 @@ import dynamic from 'next/dynamic';
 import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { httpBatchLink } from '@trpc/client';
 import { useSession } from 'next-auth/react';
-// import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 import { useEffect, useRef, useState, type FC, type ReactNode } from 'react';
 
 import { trpc } from '@/lib/trpc';
@@ -29,7 +28,7 @@ const QueryCacheGuard: FC = () => {
   const previousUserId = useRef<string | null | undefined>(undefined);
   useEffect(() => {
     if (status === 'loading') return;
-    const userId = status === 'authenticated' ? session?.user.id ?? null : null;
+    const userId = status === 'authenticated' ? (session?.user.id ?? null) : null;
     const changed = setActiveAccountId(userId);
     if (userId) claimLegacyDrafts(userId);
 
@@ -69,7 +68,6 @@ export const ReactQueryProvider: FC<{ children: ReactNode }> = ({ children }) =>
         {children}
         <QueryPersister />
         <QueryCacheGuard />
-        {/* <ReactQueryDevtools initialIsOpen={false} buttonPosition="top-right" /> */}
       </QueryClientProvider>
     </trpc.Provider>
   );

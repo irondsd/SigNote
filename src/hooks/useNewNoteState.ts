@@ -3,9 +3,9 @@
 import { useState } from 'react';
 import type { Editor } from '@tiptap/core';
 import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
-import type { DraftContent, DraftData } from '@/lib/draft';
+import type { DraftContent } from '@/lib/draft';
 
-export function useNewNoteState(draftType: DraftData['type'], onClose: () => void, initialContent?: DraftContent) {
+export function useNewNoteState(onClose: () => void, initialContent?: DraftContent) {
   const [title, setTitle] = useState(initialContent?.title ?? '');
   const [content, setContent] = useState(initialContent?.content ?? '');
   const [showFormatBar, setShowFormatBar] = useState(false);
