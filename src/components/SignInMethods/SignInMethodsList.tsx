@@ -5,9 +5,11 @@ import Link from 'next/link';
 import { toast } from 'sonner';
 import { Fingerprint, Loader2 } from 'lucide-react';
 import { HTTPError } from 'ky';
+import { NotAvailable } from '@/components/NotAvailable/NotAvailable';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { TooltipOrPopover } from '@/components/TooltipOrPopover/TooltipOrPopover';
+import { useAvailability } from '@/hooks/useAvailability';
 import { useDesktopApp } from '@/hooks/useDesktopApp';
 import { useIdentities, useUnlinkIdentity } from '@/hooks/useIdentities';
 import { useEmailMethod } from '@/hooks/useEmailAuth';
@@ -28,13 +30,22 @@ import s from './SignInMethods.module.scss';
  */
 export function SignInMethodsList() {
   const isDesktop = useDesktopApp();
-  const { data: identities, isLoading: identitiesLoading } = useIdentities();
-  const { data: passkeys, isLoading: passkeysLoading } = usePasskeys();
+  const identitiesQuery = useIdentities();
+  const passkeysQuery = usePasskeys();
+  const emailQuery = useEmailMethod();
+  const { data: identities } = identitiesQuery;
+  const { data: passkeys } = passkeysQuery;
+  const { data: emailMethod } = emailQuery;
   const { mutate: unlink, isPending: isUnlinking } = useUnlinkIdentity();
   const { sign, step: siweStep, wallet } = useSiweSign();
 
-  const { data: emailMethod, isLoading: emailLoading } = useEmailMethod();
-  const isLoading = identitiesLoading || passkeysLoading || emailLoading;
+  const availabilities = [
+    useAvailability(identitiesQuery),
+    useAvailability(passkeysQuery),
+    useAvailability(emailQuery),
+  ];
+  const isLoading = availabilities.includes('loading');
+  const isUnavailable = !isLoading && availabilities.includes('unavailable');
   const passkeyCount = passkeys?.length ?? 0;
 
   // The address counts as a sign-in method, so the last identity is only
@@ -113,6 +124,8 @@ export function SignInMethodsList() {
       <CardContent className={s.body}>
         {isLoading ? (
           <SignInMethodsSkeleton rows={4} />
+        ) : isUnavailable ? (
+          <NotAvailable compact />
         ) : (
           providers.map((provider, index) => {
             const identity = identities?.find((item) => item.provider === provider.id);
@@ -191,7 +204,7 @@ export function SignInMethodsList() {
             );
           })
         )}
-        {!isLoading && (
+        {!isLoading && !isUnavailable && (
           <>
             <div className={s.divider} />
             <div className={s.identityRow} data-testid="identity-passkey">

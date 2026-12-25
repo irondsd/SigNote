@@ -3,10 +3,12 @@
 import { Suspense, useState, useEffect } from 'react';
 import { useSession } from 'next-auth/react';
 import { SquarePlus, Archive } from 'lucide-react';
+import { useAvailability } from '@/hooks/useAvailability';
 import { useNotes } from '@/hooks/useNotes';
 import { gridProps } from '@/components/BaseGrid/gridProps';
 import { NotesGrid } from '@/components/NotesGrid/NotesGrid';
 import { NewNoteModal, warmNoteEditors } from '@/components/NoteModal/LazyNoteModals';
+import { NotAvailable } from '@/components/NotAvailable/NotAvailable';
 import { UnauthenticatedState } from '@/components/UnauthenticatedState/UnauthenticatedState';
 import { EmptyState } from '@/components/EmptyState/EmptyState';
 import { useDraftRestore } from '@/contexts/DraftRestoreContext';
@@ -17,7 +19,7 @@ import { PageHeader } from '@/components/PageHeader/PageHeader';
 import { PageLoading, PageShell } from '@/components/PageShell/PageShell';
 
 function NotesPage() {
-  const { data: session, status } = useSession();
+  const { data: session } = useSession();
   const query = useNotes({ archived: false });
   const grid = gridProps(query);
   const [showNewNote, setShowNewNote] = useState(false);
@@ -35,7 +37,7 @@ function NotesPage() {
     if (ready) return warmNoteEditors();
   }, [ready]);
 
-  const showLoadingState = query.isLoading || status === 'loading';
+  const availability = useAvailability(query);
 
   return (
     <PageShell>
@@ -59,10 +61,12 @@ function NotesPage() {
         }
       />
 
-      {showLoadingState ? (
+      {availability === 'loading' ? (
         <PageLoading />
       ) : !isAuthenticated ? (
         <UnauthenticatedState />
+      ) : availability === 'unavailable' ? (
+        <NotAvailable />
       ) : grid.notes.length === 0 ? (
         <EmptyState onNewNote={() => setShowNewNote(true)} />
       ) : (

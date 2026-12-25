@@ -9,7 +9,9 @@ import { Info, KeyRound, Loader2, LogIn, MailX, Megaphone } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
+import { NotAvailable } from '@/components/NotAvailable/NotAvailable';
 import { TooltipOrPopover } from '@/components/TooltipOrPopover/TooltipOrPopover';
+import { useAvailability } from '@/hooks/useAvailability';
 import {
   useNotificationSettings,
   useUpdateNotificationSettings,
@@ -73,7 +75,9 @@ function Section({ icon: Icon, label, description, checked, lockedReason, disabl
 export default function NotificationsPage() {
   const { status } = useSession();
   const router = useRouter();
-  const { data: settings, isLoading } = useNotificationSettings();
+  const query = useNotificationSettings();
+  const { data: settings } = query;
+  const availability = useAvailability(query);
   const { mutate: update, isPending } = useUpdateNotificationSettings();
 
   useEffect(() => {
@@ -93,7 +97,9 @@ export default function NotificationsPage() {
             <CardTitle>Email notifications</CardTitle>
           </CardHeader>
           <CardContent className={s.body}>
-            {isLoading || !settings ? (
+            {availability === 'unavailable' ? (
+              <NotAvailable />
+            ) : !settings ? (
               <>
                 <div className={`${s.skeleton} ${s.skeletonRow}`} />
                 <div className={`${s.skeleton} ${s.skeletonRow}`} />

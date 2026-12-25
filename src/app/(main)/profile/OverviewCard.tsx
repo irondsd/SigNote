@@ -2,9 +2,11 @@ import { useState } from 'react';
 import { Loader2, Pencil, Save, UserRound } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { NotAvailable } from '@/components/NotAvailable/NotAvailable';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { useAvailability } from '@/hooks/useAvailability';
 import { useProfile, useUpdateDisplayName } from '@/hooks/useProfile';
 import { formatDate } from './formatDate';
 import s from './page.module.scss';
@@ -65,7 +67,9 @@ function NameEditor({ current, onClose }: { current: string; onClose: () => void
 }
 
 export function OverviewCard() {
-  const { data: profile, isLoading } = useProfile();
+  const query = useProfile();
+  const { data: profile } = query;
+  const availability = useAvailability(query);
   const [isEditing, setIsEditing] = useState(false);
 
   return (
@@ -74,8 +78,10 @@ export function OverviewCard() {
         <CardTitle>Profile</CardTitle>
       </CardHeader>
       <CardContent className={s.overviewBody}>
-        {isLoading ? (
+        {availability === 'loading' ? (
           <OverviewSkeleton />
+        ) : availability === 'unavailable' ? (
+          <NotAvailable compact />
         ) : (
           <div className={s.profileSummary}>
             <div className={s.profileAvatar} aria-hidden="true">

@@ -23,6 +23,16 @@ export const SLEEP_CHECK_INTERVAL_MS = 10_000; // interval for sleep detection
 export const SLEEP_THRESHOLD_MS = 30_000; // gap that signals device sleep
 export const SOFT_LOCK_TS_KEY = 'softLockTs';
 
+// `/api/online` marks its answer with this header. A login page put up by a
+// hotel's Wi-Fi also answers 200, but not with this.
+export const ONLINE_PATH = '/api/online';
+export const ONLINE_HEADER = 'x-signote-online';
+export const ONLINE_VALUE = '1';
+
+/** Marks the copy of a page the service worker stores when it installs, so that
+ *  the copy never stands in for the page itself while there is a connection. */
+export const APP_SHELL_PARAM = '__shell';
+
 // Encryption constants
 export const ENC_PBKDF2_ITERATIONS = 600_000;
 export const ENC_PBKDF2_LENGTH = 32;

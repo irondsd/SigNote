@@ -3,6 +3,7 @@
 import { useCallback, useMemo } from 'react';
 import { useSession } from 'next-auth/react';
 import { trpc } from '@/lib/trpc';
+import { useAvailability } from '@/hooks/useAvailability';
 import type { TagColor } from '@/config/noteStyles';
 
 /** What the client uses of a tag. */
@@ -27,6 +28,7 @@ export function useTags({ refetchOnMount = 'always' }: { refetchOnMount?: true |
     refetchOnMount,
   });
 
+  const availability = useAvailability(query);
   const tags = query.data?.tags ?? EMPTY_TAGS;
   const counts = query.data?.counts ?? EMPTY_COUNTS;
 
@@ -44,5 +46,5 @@ export function useTags({ refetchOnMount = 'always' }: { refetchOnMount?: true |
     [byId],
   );
 
-  return { tags, counts, byId, resolve, isLoading: query.isLoading };
+  return { tags, counts, byId, resolve, availability };
 }

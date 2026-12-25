@@ -7,7 +7,10 @@ import {
   type PrecacheEntry,
   type RouteHandlerCallback,
   type SerwistGlobalConfig,
+  type SerwistPlugin,
 } from 'serwist';
+
+import { APP_SHELL_PARAM } from '@/config/constants';
 
 declare global {
   interface ServiceWorkerGlobalScope extends SerwistGlobalConfig {
@@ -95,7 +98,21 @@ const vaultDownloadHandler: RouteHandlerCallback = async ({ url }) => {
   });
 };
 
-const serwist = new Serwist({
+/** Where the copy of a page made at install time is stored; undefined when it is not one of the app's pages. */
+const appShellUrl = (url: URL): string | undefined => {
+  const shell = `${url.pathname.replace(/(.)\/$/, '$1')}?${APP_SHELL_PARAM}`;
+  return serwist.getPrecacheKeyForUrl(shell) ? shell : undefined;
+};
+
+/** Treats a failing server like an absent one, so that the stored answer is used for both. */
+const serverErrorIsNoAnswer: SerwistPlugin = {
+  fetchDidSucceed: async ({ response }) => {
+    if (response.status >= 500) throw new Error(`Server answered ${response.status}`);
+    return response;
+  },
+};
+
+const serwist: Serwist = new Serwist({
   precacheEntries: self.__SW_MANIFEST,
   skipWaiting: true,
   clientsClaim: true,
@@ -108,8 +125,21 @@ const serwist = new Serwist({
         VAULT_DOWNLOAD_TOKEN.test(url.pathname.slice(VAULT_DOWNLOAD_PATH.length)),
       handler: vaultDownloadHandler,
     },
-    // Cache page navigations so offline refresh works on all routes (/secrets, /seals, etc.).
-    // Without this, only statically precached pages (e.g. /) survive an offline refresh.
+    // The app's own pages open offline whether or not they were visited before,
+    // from the copies stored at install (`appShells` in next.config.ts). The
+    // query string is left to the page: `/?id=…` is the same document as `/`.
+    {
+      matcher: ({ request, sameOrigin, url }) =>
+        request.mode === 'navigate' && sameOrigin && appShellUrl(url) !== undefined,
+      handler: new NetworkOnly({
+        networkTimeoutSeconds: 3,
+        plugins: [
+          serverErrorIsNoAnswer,
+          { handlerDidError: async ({ request }) => serwist.matchPrecache(appShellUrl(new URL(request.url)) ?? '') },
+        ],
+      }),
+    },
+    // Any other page, such as the docs, can be reloaded offline once it was visited.
     {
       matcher: ({ request }) => request.mode === 'navigate',
       handler: new NetworkFirst({
@@ -130,8 +160,10 @@ const serwist = new Serwist({
         cacheName: 'auth-session',
         // Do not serve a stale authenticated session merely because a cold
         // server took more than a few seconds to answer. The cached response is
-        // still used when the network request actually fails (offline mode).
+        // still used when the network request actually fails (offline mode), and
+        // when the server does: an error says nothing about the session.
         plugins: [
+          serverErrorIsNoAnswer,
           new ExpirationPlugin({
             maxAgeSeconds: 7 * 24 * 60 * 60, // 7 days — matches session maxAge
           }),

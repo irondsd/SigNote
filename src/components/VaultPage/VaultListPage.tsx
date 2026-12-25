@@ -4,6 +4,7 @@ import { Suspense, useState, type ComponentType } from 'react';
 import { useSession } from 'next-auth/react';
 import { Archive, SquarePlus } from 'lucide-react';
 import Link from 'next/link';
+import { NotAvailable } from '@/components/NotAvailable/NotAvailable';
 import { UnauthenticatedState } from '@/components/UnauthenticatedState/UnauthenticatedState';
 import { EncryptionSetup } from '@/components/EncryptionSetup/EncryptionSetup';
 import { EmptyState, type EmptyStateNoun } from '@/components/EmptyState/EmptyState';
@@ -11,6 +12,7 @@ import { PageHeader } from '@/components/PageHeader/PageHeader';
 import { PageLoading, PageShell } from '@/components/PageShell/PageShell';
 import { Button } from '@/components/ui/button';
 import { useEncryption } from '@/contexts/EncryptionContext';
+import { useAvailability } from '@/hooks/useAvailability';
 import { useProtectedAction } from '@/hooks/useProtectedAction';
 import { useDraftRestore } from '@/contexts/DraftRestoreContext';
 import type { TierGridProps } from '@/components/BaseGrid/BaseGrid';
@@ -59,8 +61,8 @@ function VaultListPageContent<T>({
 
   const isAuthenticated = !!session?.user?.id;
   const unlockedOrLocked = phase === 'locked' || phase === 'unlocked';
-  const showLoadingState =
-    query.isLoading || status === 'loading' || (status === 'authenticated' && phase === 'loading');
+  const availability = useAvailability(query);
+  const showLoadingState = availability === 'loading' || (status === 'authenticated' && phase === 'loading');
 
   const handleNew = () => run('open');
 
@@ -90,6 +92,8 @@ function VaultListPageContent<T>({
         <PageLoading />
       ) : !isAuthenticated ? (
         <UnauthenticatedState />
+      ) : phase === 'unavailable' || (phase !== 'setup' && availability === 'unavailable') ? (
+        <NotAvailable />
       ) : phase === 'setup' ? (
         <EncryptionSetup displayName={showSetupDisplayName ? (session?.user?.name ?? undefined) : undefined} />
       ) : grid.notes.length === 0 ? (

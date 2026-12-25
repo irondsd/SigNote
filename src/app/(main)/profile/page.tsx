@@ -52,13 +52,14 @@ function SessionsCard() {
 }
 
 function TagsCard() {
-  const { tags, isLoading } = useTags();
+  const { tags, availability } = useTags();
+  const count = { loading: '…', unavailable: '—', ready: tags.length }[availability];
   return (
     <SimpleCard title="Tags">
       <ActionRow
         label={
           <>
-            Existing tags: <strong data-testid="tags-count">{isLoading ? '…' : tags.length}</strong>
+            Existing tags: <strong data-testid="tags-count">{count}</strong>
           </>
         }
         description="Rename, recolor or remove the tags you use to organize your notes."
@@ -92,7 +93,9 @@ function NotificationsCard() {
         label="Email notifications"
         description="Choose which emails SigNote sends you. Sign-in codes are always sent."
       >
-        <Unavailable reason={hasEmail ? null : 'No email address on this account'}>
+        <Unavailable
+          reason={hasEmail ? null : profile ? 'No email address on this account' : "Your profile hasn't been loaded"}
+        >
           {hasEmail ? <Link href="/notifications">{button}</Link> : button}
         </Unavailable>
       </ActionRow>

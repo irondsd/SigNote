@@ -11,6 +11,8 @@ import { DesktopAuthCallbackHandler } from '@/components/DesktopAuthCallbackHand
 import { rememberLastSignInMethod } from '@/lib/lastSignInMethod';
 import { removeAllVaults } from '@/lib/otpStore';
 import { clearAllStoredMaterial } from '@/lib/encryptionMaterialStore';
+import { checkSession } from '@/lib/sessionCheck';
+import { SteadySession } from './SteadySession';
 
 type AuthSessionProviderProps = {
   children: ReactNode;
@@ -35,7 +37,22 @@ async function purgeAccountCaches(): Promise<void> {
   }
 }
 
-function SessionCleanup() {
+/**
+ * Account data leaves the device with the session, once the server has said the
+ * session is over (see `SteadySession`).
+ *
+ * Drafts stay: an expired session may be the very reason a save failed, so
+ * deleting them here would turn an auth failure into data loss. They go only
+ * after a confirmed save or an explicit discard.
+ */
+function purgeAccountData(): void {
+  void queryCacheStorage.removeItem('signote-query-cache').catch(() => undefined);
+  void removeAllVaults().catch(() => undefined);
+  void purgeAccountCaches();
+  void clearAllStoredMaterial().catch(() => undefined);
+}
+
+function SessionEffects() {
   const { data: session, status } = useSession();
   useEffect(() => {
     if (status === 'authenticated' && session?.authProvider) {
@@ -43,20 +60,14 @@ function SessionCleanup() {
     }
   }, [session?.authProvider, status]);
   useEffect(() => {
-    if (status === 'unauthenticated') {
-      // Account data must be removed once sign-out is confirmed. The service
-      // worker supplies the cached authenticated session when the network is
-      // unavailable, so ordinary offline use does not enter this branch.
-      queryCacheStorage.removeItem('signote-query-cache');
-      void removeAllVaults().catch(() => undefined);
-      void purgeAccountCaches();
-      void clearAllStoredMaterial().catch(() => undefined);
-
-      // Drafts are recovery data, though: an expired session may be the very
-      // reason a save failed, so deleting them here would turn an auth failure
-      // into data loss. They are cleared only after a confirmed save or
-      // explicit discard.
-    }
+    // On a first visit the session is read before the service worker takes over,
+    // so nothing keeps it for a reload without a connection. Read it once more.
+    if (status !== 'authenticated' || !('serviceWorker' in navigator)) return;
+    const worker = navigator.serviceWorker;
+    if (worker.controller) return;
+    const keepSession = () => void checkSession();
+    worker.addEventListener('controllerchange', keepSession, { once: true });
+    return () => worker.removeEventListener('controllerchange', keepSession);
   }, [status]);
   useEffect(() => {
     return onLogoutElsewhere(({ preserveDraft }) => {
@@ -74,9 +85,11 @@ export const AuthSessionProvider: FC<AuthSessionProviderProps> = ({ children }) 
   const isOnline = useOnlineStatus();
   return (
     <SessionProvider refetchOnWindowFocus={isOnline}>
-      <SessionCleanup />
-      <DesktopAuthCallbackHandler />
-      {children}
+      <SteadySession onSignedOut={purgeAccountData}>
+        <SessionEffects />
+        <DesktopAuthCallbackHandler />
+        {children}
+      </SteadySession>
     </SessionProvider>
   );
 };

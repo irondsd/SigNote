@@ -3,6 +3,7 @@
 import { useEffect } from 'react';
 
 import { EmptyResults } from '@/components/EmptyResults/EmptyResults';
+import { NotAvailable } from '@/components/NotAvailable/NotAvailable';
 import type { TierCounts, TierSet } from '@/components/TierToggle/TierToggle';
 import { useTags } from '@/hooks/useTags';
 import { NotesStrip } from './NotesStrip';
@@ -59,6 +60,14 @@ export function SearchResults({
   if (!enabled) return null;
 
   if (!results.isLoading && results.total === 0 && matchingTags.length === 0) {
+    if (results.unavailable) {
+      return (
+        <NotAvailable
+          offlineHeading="Can't search right now"
+          offlineSub="You're offline. Only searches you've made before can be shown without a connection."
+        />
+      );
+    }
     return <EmptyResults onClear={onClear ?? (() => undefined)} />;
   }
 

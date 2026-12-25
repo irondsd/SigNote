@@ -8,6 +8,7 @@ import { Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Dropdown } from '@/components/Dropdown/Dropdown';
 import { Button } from '@/components/ui/button';
+import { NotAvailable } from '@/components/NotAvailable/NotAvailable';
 import { Tag } from '@/components/Tag/Tag';
 import { ColorSwatches } from '@/components/ColorSwatches/ColorSwatches';
 import { useTags, type ClientTag } from '@/hooks/useTags';
@@ -176,7 +177,7 @@ function TagRow({
 export default function TagsPage() {
   const { status } = useSession();
   const router = useRouter();
-  const { tags, counts, isLoading } = useTags();
+  const { tags, counts, availability } = useTags();
   const { create, update, remove } = useTagMutations();
   const [newName, setNewName] = useState('');
 
@@ -208,11 +209,11 @@ export default function TagsPage() {
           </CardHeader>
           <CardContent className={s.body}>
             <p className={s.intro}>
-              {tags.length} {tags.length === 1 ? 'tag' : 'tags'} · rename, recolor or remove the ones you no longer
-              need.
+              {availability === 'ready' && `${tags.length} ${tags.length === 1 ? 'tag' : 'tags'} · `}rename, recolor or
+              remove the ones you no longer need.
             </p>
 
-            {!isLoading && sortedTags.length > 0 && (
+            {sortedTags.length > 0 && (
               <div className={s.list}>
                 {sortedTags.map((t, i) => (
                   <TagRow
@@ -228,7 +229,11 @@ export default function TagsPage() {
               </div>
             )}
 
-            {!isLoading && tags.length === 0 && <p className={s.empty}>No tags yet — create one below.</p>}
+            {availability === 'unavailable' && <NotAvailable />}
+
+            {availability === 'ready' && tags.length === 0 && (
+              <p className={s.empty}>No tags yet — create one below.</p>
+            )}
 
             <div className={s.newRow}>
               <span data-color={newColor} className={s.newField}>

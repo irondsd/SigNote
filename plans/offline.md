@@ -9,7 +9,7 @@ that turned out differently. The code is right when the two disagree.
 
 | Phase                                                        | What you get                                                    | Size | Status |
 | ------------------------------------------------------------ | --------------------------------------------------------------- | ---- | ------ |
-| [0. Safe ground](#phase-0-safe-ground)                       | Offline reading that never wipes itself or misleads; test tools | M    | –      |
+| [0. Safe ground](#phase-0-safe-ground)                       | Offline reading that never wipes itself or misleads; test tools | M    | done   |
 | [1. Server protocol](#phase-1-server-protocol)               | Nothing visible: safe retries, conflict detection, change feed  | L    | –      |
 | [2. Notes offline](#phase-2-notes-offline)                   | Create, edit, organise and delete Notes offline                 | L    | –      |
 | [3. Secrets and Seals offline](#phase-3-secrets-and-seals)   | The same for the encrypted tiers                                | M    | –      |
@@ -27,8 +27,8 @@ these is a decision the server has to take part in. Offline they should say so i
 
 ## Where things stand
 
-Measured on 2026-12-25 against a production build with the service worker running, unless marked
-_(code)_, which means read from the source only.
+Measured on 2026-12-25, before Phase 0, against a production build with the service worker running,
+unless marked _(code)_, which means read from the source only.
 
 ### Reading
 
@@ -212,25 +212,42 @@ expired, burned and deleted notes itself.
 No unsynced data may live on the device before 0.2 is done.
 
 - [x] **0.0** `E2E_WORKERS` sets the number of Playwright workers (default 2, 1 on CI).
-- [ ] **0.1 Test tools.** `tests/utils/offline.ts`: start with a controlling service worker, go offline
-      and online, reload offline, lose a request, lose only the answer. `tests/specs/offline.spec.ts`
-      begins with what works today: reloading the home page offline, and a failed save leaving a draft.
-      Find out whether `navigator.onLine` after an offline reload is an artefact of the emulation.
-- [ ] **0.2 Not reaching the server is not signing out.** Purge only when the server has answered and
-      says there is no session, or the user signed out. The service worker answers a 5xx for
+- [x] **0.1 Test tools.** `tests/utils/offline.ts` starts with a controlling service worker, goes
+      offline and online, loses a request, or loses only the answer. `tests/specs/offline.spec.ts` uses it.
+- [x] **0.2 Not reaching the server is not signing out.** `next-auth` reports "no session" for any
+      failure, so `SteadySession` asks the server itself and keeps the known session until it is told
+      otherwise. Only that answer deletes local data. The service worker answers a 5xx for
       `/api/auth/session` from its cache, as it does for no answer at all.
-- [ ] **0.3 Every page opens offline.** Store all app pages when the service worker installs, and ignore
-      the query string when looking them up, so that `/?id=…` works. Check links inside the app too.
-- [ ] **0.4 Say "not downloaded", not "empty".** Paused queries without data get their own state, on
-      every list, on tags and in search.
-- [ ] **0.5 Keep the offline copy across releases.** Replace the app version in `buster` with a number
-      that is raised when the shape of the data changes.
-- [ ] **0.6 Know whether we are online.** One source of truth fed by real requests, with
-      `navigator.onLine` as a hint. Banner, session and Authenticator use it.
+- [x] **0.3 Every page opens offline.** `next.config.ts` lists all app pages, and the service worker
+      stores them when it installs. They are looked up by path, so `/?id=…` works. While online, pages
+      still come from the network; the copy also steps in after 3 seconds or a 5xx.
+- [x] **0.4 Say "not downloaded", not "empty".** `useAvailability` tells "none" from "not here" and
+      `NotAvailable` says so: lists, tags, search, profile, sessions, passkeys, notifications. The
+      encryption context has a phase `unavailable`, because Secrets used to offer to set up encryption
+      that already existed.
+- [x] **0.5 Keep the offline copy across releases.** `QUERY_DATA_VERSION` in `QueryPersister` replaces
+      the app version. Raise it when the shape of cached data changes.
+- [x] **0.6 Know whether we are online.** `lib/connectivity.ts`: "offline" is taken from the browser,
+      "online" only from an answer by `/api/online`. It asks at the start, after a request got no answer,
+      and with growing pauses while offline. Banner, queries, session and Authenticator use it.
 
-**Tests.** Unit: `SessionCleanup` for signed out, 500, no answer, and signed out in another tab. E2E:
-each finding under [Reading](#reading) becomes a test that fails before its fix.
-`service-worker-cache.spec.ts` must still pass: a real sign-out removes everything.
+**What turned out differently**
+
+- `navigator.onLine` being `true` after an offline reload was Playwright's emulation: it reports a
+  short "online" while a new page loads. The app no longer depends on it.
+- **Serwist reloaded the page each time the connection returned** (`reloadOnOnline`, on by default). In
+  Phase 2 that would have interrupted sending, and it already locked an open vault and dropped a
+  half-typed note. It is off now.
+- Mutations without a `networkMode` waited silently for a connection, their button spinning, and were
+  sent later. They now fail at once like the others, until the outbox takes over.
+- Following a link offline works without a reload only if the router has fetched that page before.
+  Otherwise the page loads as a document, which works but forgets the unlocked vault. The archives, tags
+  and search are therefore fetched when idle. What Next has fetched expires, so 3.2 must not rely on it.
+- Signing out while offline does nothing, because the server has to end the session. Phase 7 decides
+  what it should do.
+
+**Tests.** Unit: `AuthSessionProvider`, `connectivity`, `QueryPersister`, `useAvailability`. E2E:
+`offline.spec.ts`, with `service-worker-cache.spec.ts` for a real sign-out removing everything.
 
 ### Phase 1: server protocol
 
@@ -364,6 +381,10 @@ comes late. E2E: add an image offline in each tier, reload, reconnect, open it o
       a connection" state. The test `offline keeps codes but disables writes` changes on purpose.
 - [ ] **7.3 Moving a note up a tier.** Only if someone misses it. All versions and files have to be on the
       device. Until then it says that it needs a connection.
+
+- [ ] **7.4 Signing out offline.** Today the button only deletes the draft: the request fails and the user
+      stays signed in. Either say that it needs a connection, or clear the device at once and end the
+      session on the server later.
 
 ### Phase 8: desktop and clean-up
 

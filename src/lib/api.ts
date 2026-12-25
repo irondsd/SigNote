@@ -1,9 +1,11 @@
 import ky from 'ky';
 
 import { handleUnauthorized } from './authRedirect';
+import { watchedFetch } from './connectivity';
 import { getSessionClientHeaders } from './sessionClient';
 
 export const api = ky.create({
+  fetch: watchedFetch,
   hooks: {
     beforeRequest: [
       (request) => {

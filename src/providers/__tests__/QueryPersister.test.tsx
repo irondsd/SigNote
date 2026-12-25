@@ -2,7 +2,8 @@
 import { QueryClient, QueryClientProvider, dehydrate } from '@tanstack/react-query';
 import { act, render } from '@testing-library/react';
 import { queryCacheStorage } from '@/lib/idb';
-import QueryPersister from '../QueryPersister';
+import { isOfflineCopyRead } from '@/lib/offlineCopy';
+import QueryPersister, { QUERY_DATA_VERSION } from '../QueryPersister';
 
 jest.mock('next-auth/react', () => ({
   useSession: () => ({ status: 'authenticated', data: { user: { id: 'alice' } } }),
@@ -41,7 +42,7 @@ it('discards an IndexedDB restore that finishes after the account leaves', async
     complete(
       JSON.stringify({
         timestamp: Date.now(),
-        buster: `${process.env.NEXT_PUBLIC_APP_VERSION ?? ''}:alice`,
+        buster: `${QUERY_DATA_VERSION}:alice`,
         clientState: dehydrate(previous),
       }),
     );
@@ -71,5 +72,40 @@ it('only saves successful reads and drops throttled writes after unmount', async
   view.unmount();
   await jest.advanceTimersByTimeAsync(2000);
   expect(writes).toHaveLength(1);
+  client.clear();
+});
+
+it('restores a copy written by an earlier release', async () => {
+  const client = new QueryClient();
+  const previous = new QueryClient();
+  previous.setQueryData(['notes'], 'kept');
+  jest.mocked(queryCacheStorage.getItem).mockResolvedValue(
+    JSON.stringify({
+      timestamp: Date.now(),
+      // Written out on purpose: a change here drops every device's offline copy.
+      buster: '1:alice',
+      clientState: dehydrate(previous),
+    }),
+  );
+  expect(isOfflineCopyRead()).toBe(false);
+  const view = mount(client);
+  await act(async () => undefined);
+  expect(client.getQueryData(['notes'])).toBe('kept');
+  expect(isOfflineCopyRead()).toBe(true);
+  view.unmount();
+  expect(isOfflineCopyRead()).toBe(false);
+  previous.clear();
+  client.clear();
+});
+
+it('counts the copy as read when the browser refuses to open it', async () => {
+  const client = new QueryClient();
+  jest.mocked(queryCacheStorage.getItem).mockRejectedValue(new Error('blocked'));
+  jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  const view = mount(client);
+  await act(async () => undefined);
+  expect(isOfflineCopyRead()).toBe(true);
+  view.unmount();
   client.clear();
 });

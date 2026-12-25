@@ -18,7 +18,9 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
+import { NotAvailable } from '@/components/NotAvailable/NotAvailable';
 import { SessionCard } from '@/components/SessionCard/SessionCard';
+import { useAvailability } from '@/hooks/useAvailability';
 import { useSessions } from '@/hooks/useSessions';
 import { useRevokeAllOtherSessions, useRevokeSession } from '@/hooks/useSessionMutations';
 import s from './page.module.scss';
@@ -26,7 +28,9 @@ import s from './page.module.scss';
 export default function SessionsPage() {
   const { status } = useSession();
   const router = useRouter();
-  const { data: sessions, isLoading } = useSessions();
+  const query = useSessions();
+  const { data: sessions } = query;
+  const availability = useAvailability(query);
   const { mutate: revokeSession, isPending: isRevokingOne, variables: revokingId } = useRevokeSession();
   const { mutate: revokeOthers, isPending: isRevokingOthers } = useRevokeAllOtherSessions();
   const [confirmAllOpen, setConfirmAllOpen] = useState(false);
@@ -83,13 +87,15 @@ export default function SessionsPage() {
               Devices currently signed in to your account. Revoke any session you don&apos;t recognize.
             </p>
 
-            {isLoading && (
+            {availability === 'loading' && (
               <div className={s.loadingRow}>
                 <Loader2 size={20} className="animate-spin" />
               </div>
             )}
 
-            {!isLoading && sessions && sessions.length > 0 && (
+            {availability === 'unavailable' && <NotAvailable />}
+
+            {sessions && sessions.length > 0 && (
               <div className={s.list}>
                 {sessions.map((sess, index) => (
                   <div key={sess._id} style={{ '--animation-index': index } as React.CSSProperties}>
@@ -103,7 +109,7 @@ export default function SessionsPage() {
               </div>
             )}
 
-            {!isLoading && sessions && sessions.length === 0 && (
+            {sessions && sessions.length === 0 && (
               <p className={s.empty}>
                 No active sessions yet. If you stay signed in for a while, this is where they&apos;ll show up.
               </p>

@@ -10,8 +10,18 @@ import { persistQueryClient } from '@tanstack/react-query-persist-client';
 import { createAsyncStoragePersister } from '@tanstack/query-async-storage-persister';
 import { confirmedQueryState } from '@/lib/confirmedQueryState';
 import { queryCacheStorage } from '@/lib/idb';
+import { setOfflineCopyRead } from '@/lib/offlineCopy';
 
 const MAX_AGE = 7 * 24 * 60 * 60 * 1000; // 7 days — matches session maxAge
+
+/**
+ * The shape of the stored query data. Raise it when a query's cached data changes
+ * in a way the code can no longer read: a field renamed, removed or given another
+ * meaning, a page structured differently, a query key reused for something else.
+ * An added field that the code treats as optional needs nothing. Raising it throws
+ * away the offline copy on every device, so do not tie it to releases.
+ */
+export const QUERY_DATA_VERSION = 1;
 
 export default function QueryPersister() {
   const queryClient = useQueryClient();
@@ -52,7 +62,7 @@ export default function QueryPersister() {
       maxAge: MAX_AGE,
       // A single browser can sign into accounts that legitimately own the same
       // portable ids. Never hydrate one account's snapshot into another.
-      buster: `${process.env.NEXT_PUBLIC_APP_VERSION ?? ''}:${session.user.id}`,
+      buster: `${QUERY_DATA_VERSION}:${session.user.id}`,
       // The app also dehydrates pending queries for React rendering. Only
       // successful reads belong in the persistent JSON snapshot.
       dehydrateOptions: { shouldDehydrateMutation: () => false, shouldDehydrateQuery: defaultShouldDehydrateQuery },
@@ -61,10 +71,11 @@ export default function QueryPersister() {
     });
 
     // Suppress unhandled rejection if restore fails (e.g. IDB blocked by browser)
-    restoredPromise.catch(() => {});
+    restoredPromise.catch(() => {}).then(() => active && setOfflineCopyRead(true));
 
     return () => {
       active = false;
+      setOfflineCopyRead(false);
       unsubscribe();
     };
   }, [queryClient, session?.user.id, status]);

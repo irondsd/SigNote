@@ -16,12 +16,14 @@ import {
   IncorrectPassphraseError,
   reconstructMek,
 } from '@/lib/vaultKey';
+import { useAvailability } from '@/hooks/useAvailability';
 import { useSecurityPreferences } from '@/hooks/useSecurityPreferences';
 import { HARD_LOCK_MS, SOFT_LOCK_TS_KEY } from '@/config/constants';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-export type EncryptionPhase = 'loading' | 'setup' | 'locked' | 'unlocked';
+/** `unavailable`: whether encryption is set up is not known here, being offline or after an error. */
+export type EncryptionPhase = 'loading' | 'unavailable' | 'setup' | 'locked' | 'unlocked';
 export type LockType = 'none' | 'soft';
 
 type EncryptionContextValue = {
@@ -117,6 +119,7 @@ export function EncryptionProvider({ children }: { children: React.ReactNode }) 
     staleTime: Infinity, // profile rarely changes
   });
 
+  const profileAvailability = useAvailability({ data: profileResponse, isLoading: profileLoading });
   const profileExists = !profileLoading && !!profileResponse?.exists;
 
   // Whether this device may keep `serverShare`. Held in a ref because every
@@ -147,8 +150,9 @@ export function EncryptionProvider({ children }: { children: React.ReactNode }) 
 
   // Single source of truth for all rendering decisions
   const phase: EncryptionPhase = (() => {
-    if (sessionStatus !== 'authenticated' || profileLoading) return 'loading';
-    if (!profileResponse?.exists) return 'setup';
+    if (sessionStatus !== 'authenticated' || profileAvailability === 'loading') return 'loading';
+    if (!profileResponse) return 'unavailable';
+    if (!profileResponse.exists) return 'setup';
     return mek ? 'unlocked' : 'locked';
   })();
 

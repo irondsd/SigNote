@@ -2,8 +2,10 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Download, KeyRound, LifeBuoy, RefreshCw, ShieldCheck, ShieldOff, type LucideIcon } from 'lucide-react';
 
+import { NotAvailable } from '@/components/NotAvailable/NotAvailable';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { useAvailability } from '@/hooks/useAvailability';
 import { useProfile } from '@/hooks/useProfile';
 import { useRotationAvailability } from '@/hooks/useRotationAvailability';
 import { ActionRow, Unavailable } from './ActionRow';
@@ -50,24 +52,31 @@ function EncryptionStatusSkeleton() {
 }
 
 /** Opens one of the pages that work on the encryption profile. */
-function ProfileButton({ hasProfile, href, icon: Icon, children }: ProfileButtonProps) {
+function ProfileButton({ unavailableReason, href, icon: Icon, children }: ProfileButtonProps) {
   const router = useRouter();
   return (
-    <Unavailable reason={hasProfile ? null : 'No encryption profile set up'}>
-      <Button variant="outline" size="sm" disabled={!hasProfile} onClick={() => router.push(href)}>
+    <Unavailable reason={unavailableReason}>
+      <Button variant="outline" size="sm" disabled={unavailableReason !== null} onClick={() => router.push(href)}>
         <Icon size={14} />
         {children}
       </Button>
     </Unavailable>
   );
 }
-type ProfileButtonProps = { hasProfile: boolean; href: string; icon: LucideIcon; children: string };
+type ProfileButtonProps = { unavailableReason: string | null; href: string; icon: LucideIcon; children: string };
 
 export function EncryptionCard() {
   const router = useRouter();
-  const { data: profile, isLoading } = useProfile();
+  const query = useProfile();
+  const { data: profile } = query;
+  const availability = useAvailability(query);
   const { data: rotation } = useRotationAvailability();
   const hasProfile = !!profile?.hasEncryptionProfile;
+  const unavailableReason = hasProfile
+    ? null
+    : profile
+      ? 'No encryption profile set up'
+      : "Your profile hasn't been loaded";
 
   return (
     <Card>
@@ -75,12 +84,14 @@ export function EncryptionCard() {
         <CardTitle>Encryption</CardTitle>
       </CardHeader>
       <CardContent className={s.securityBody}>
-        {isLoading ? <EncryptionStatusSkeleton /> : <EncryptionStatus setUpAt={profile?.encryptionProfileCreatedAt} />}
+        {availability === 'loading' && <EncryptionStatusSkeleton />}
+        {availability === 'unavailable' && <NotAvailable compact />}
+        {profile && <EncryptionStatus setUpAt={profile.encryptionProfileCreatedAt} />}
 
         <div className={s.divider} />
 
         <ActionRow label="Passphrase" description="Change the passphrase used to protect your secrets and seals.">
-          <ProfileButton hasProfile={hasProfile} href="/change-passphrase" icon={KeyRound}>
+          <ProfileButton unavailableReason={unavailableReason} href="/change-passphrase" icon={KeyRound}>
             Change
           </ProfileButton>
         </ActionRow>
@@ -119,7 +130,7 @@ export function EncryptionCard() {
           label="Backup recovery file"
           description="Download a recovery file so you can regain access if you forget your passphrase."
         >
-          <ProfileButton hasProfile={hasProfile} href="/backup-recovery" icon={Download}>
+          <ProfileButton unavailableReason={unavailableReason} href="/backup-recovery" icon={Download}>
             Backup
           </ProfileButton>
         </ActionRow>
@@ -127,7 +138,7 @@ export function EncryptionCard() {
         <div className={s.divider} />
 
         <ActionRow label="Recover access" description="Lost your passphrase? Use a recovery file to regain access.">
-          <ProfileButton hasProfile={hasProfile} href="/recover" icon={LifeBuoy}>
+          <ProfileButton unavailableReason={unavailableReason} href="/recover" icon={LifeBuoy}>
             Recover
           </ProfileButton>
         </ActionRow>
