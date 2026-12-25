@@ -14,7 +14,7 @@ export function useRevealCountdown({ paused, onExpire }: { paused: boolean; onEx
 
   useEffect(() => {
     if (!remaining || paused) return;
-    const timer = setTimeout(() => {
+    const timer = setInterval(() => {
       if (remaining.seconds > 1) {
         setRemaining({ ...remaining, seconds: remaining.seconds - 1 });
       } else {
@@ -22,7 +22,7 @@ export function useRevealCountdown({ paused, onExpire }: { paused: boolean; onEx
         onExpire();
       }
     }, 1000);
-    return () => clearTimeout(timer);
+    return () => clearInterval(timer);
   }, [remaining, paused, onExpire]);
 
   const start = useCallback(() => setRemaining({ seconds: REVEAL_SECONDS, outOf: REVEAL_SECONDS }), []);
