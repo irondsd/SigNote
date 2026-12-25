@@ -1,8 +1,8 @@
 import { type NextRequest, NextResponse } from 'next/server';
 import { cleanupExpiredRows } from '@/controllers/cleanup';
-import { cleanupDeletedFiles, cleanupOrphanedFiles } from '@/controllers/files';
+import { cleanupDeletedFiles, cleanupOrphanedFiles } from '@/controllers/fileCleanup';
 import { getRotationService } from '@/server/rotation/instance';
-import { cleanupVaultExports } from '@/server/vaultExport/service';
+import { cleanupVaultExports } from '@/server/vaultExport/operation';
 import { getVaultImportService } from '@/server/vaultImport/instance';
 import { safeBearerMatch } from '../cronAuth';
 

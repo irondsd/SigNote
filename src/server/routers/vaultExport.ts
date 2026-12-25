@@ -1,17 +1,12 @@
-import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
 import { protectedProcedure, router } from '@/server/trpc';
-import { VaultConflictError } from '@/db/encryptionState';
 import { vaultExportStartEnabled } from '@/server/vaultExport/enablement';
-import {
-  beginVaultExport,
-  cancelVaultExport,
-  finishVaultExport,
-  getVaultExportAvailability,
-  getVaultExportSummary,
-  VaultExportError,
-} from '@/server/vaultExport/service';
+import { beginVaultExport } from '@/server/vaultExport/begin';
+import { VaultExportError } from '@/server/vaultExport/errors';
+import { cancelVaultExport, finishVaultExport } from '@/server/vaultExport/operation';
+import { getVaultExportAvailability, getVaultExportSummary } from '@/server/vaultExport/summary';
+import { mapError, withMappedErrors } from './_errors';
 
 const operationSchema = z.object({ operationId: z.uuid() }).strict();
 const selectionSchema = z
@@ -23,32 +18,14 @@ const selectionSchema = z
   })
   .strict();
 
-export function toVaultExportTRPCError(error: unknown): never {
-  if (error instanceof TRPCError) throw error;
-  if (error instanceof VaultConflictError) throw error;
-  if (error instanceof VaultExportError) {
-    const code =
-      error.code === 'NOT_FOUND'
-        ? 'NOT_FOUND'
-        : error.code === 'INVALID_SELECTION'
-          ? 'BAD_REQUEST'
-          : error.code === 'LIMIT'
-            ? 'PAYLOAD_TOO_LARGE'
-            : error.code === 'DISABLED'
-              ? 'FORBIDDEN'
-              : 'CONFLICT';
-    throw new TRPCError({ code, message: error.code });
-  }
-  throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'VAULT_EXPORT_FAILED' });
-}
-
-async function execute<T>(action: () => Promise<T>): Promise<T> {
-  try {
-    return await action();
-  } catch (error) {
-    return toVaultExportTRPCError(error);
-  }
-}
+const execute = withMappedErrors(
+  'VAULT_EXPORT_FAILED',
+  mapError(
+    VaultExportError,
+    { NOT_FOUND: 'NOT_FOUND', INVALID_SELECTION: 'BAD_REQUEST', LIMIT: 'PAYLOAD_TOO_LARGE', DISABLED: 'FORBIDDEN' },
+    'CONFLICT',
+  ),
+);
 
 export const vaultExportRouter = router({
   availability: protectedProcedure.query(({ ctx }) =>

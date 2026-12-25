@@ -16,14 +16,10 @@ import {
 } from '@/db/schema';
 import { collectChunks } from '@/lib/vaultBackup/stream';
 import { resetTestDb, setupTestDb, teardownTestDb } from '@/test/db';
-import {
-  beginVaultExport,
-  cancelVaultExport,
-  cleanupVaultExports,
-  finishVaultExport,
-  getVaultExportEntry,
-  getVaultExportSummary,
-} from '../service';
+import { beginVaultExport } from '../begin';
+import { getVaultExportEntry } from '../entries';
+import { cancelVaultExport, cleanupVaultExports, finishVaultExport } from '../operation';
+import { getVaultExportSummary } from '../summary';
 
 const USER = 'vault-export-user';
 const PROFILE = 'vault-export-profile';

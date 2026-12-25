@@ -1,6 +1,8 @@
 import sodium from 'libsodium-wrappers-sumo';
 
+import { TIERS } from '@/lib/tiers';
 import { readVaultBackupTarEntries } from './archive';
+import { ARCHIVE_PATH, isAttachmentPath } from './categories';
 import { decryptVaultBackupStream } from './envelope';
 import { VAULT_EXPORT_CATEGORIES, type VaultExportCategory } from './exportTypes';
 import {
@@ -24,7 +26,7 @@ import { collectChunks, readableStreamValues, type VaultBackupChunkSource } from
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
 const encoder = new TextEncoder();
-const categoryPaths = new Map(VAULT_EXPORT_CATEGORIES.map((category) => [`data/${category}.ndjson`, category]));
+const categoryPaths = new Map(VAULT_EXPORT_CATEGORIES.map((category) => [ARCHIVE_PATH.records(category), category]));
 
 export class VaultImportArchiveError extends Error {
   constructor(readonly code: 'INVALID_ARCHIVE' | 'WRONG_PASSWORD' | 'LIMIT' | 'CANCELLED') {
@@ -119,7 +121,7 @@ function assertRelationships(
   const tagIds = new Set(tags.map((tag) => tag.sourceId));
   const byId = new Map(attachments.map((attachment) => [attachment.id, attachment]));
   const referenced = new Set<string>();
-  for (const category of ['notes', 'secrets', 'seals'] as const) {
+  for (const category of TIERS) {
     for (const record of records[category] as PortableTierRecord[]) {
       if (new Set(record.tagRefs).size !== record.tagRefs.length) throw new VaultImportArchiveError('INVALID_ARCHIVE');
       for (const tagId of record.tagRefs) if (!tagIds.has(tagId)) throw new VaultImportArchiveError('INVALID_ARCHIVE');
@@ -167,22 +169,22 @@ export async function parseVaultImportArchive(
         sawManifest = true;
         continue;
       }
-      if (entry.path.startsWith('attachments/') && entry.path !== 'attachments/index.ndjson') {
+      if (isAttachmentPath(entry.path)) {
         checksums.push({ path: entry.path, bytes: entry.size, sha256: await hashOnly(entry.body, entry.size) });
         continue;
       }
       const { bytes, digest } = await readAndHash(entry.body, VAULT_IMPORT_LIMITS.maxMetadataBytes);
       if (bytes.byteLength !== entry.size) throw new VaultImportArchiveError('INVALID_ARCHIVE');
       checksums.push({ path: entry.path, bytes: bytes.byteLength, sha256: digest });
-      if (entry.path === 'profile.json') {
+      if (entry.path === ARCHIVE_PATH.profile) {
         const parsed = portableProfileSchema.safeParse(parseJson(bytes));
         if (!parsed.success || profile) throw new VaultImportArchiveError('INVALID_ARCHIVE');
         profile = parsed.data;
-      } else if (entry.path === 'data/tags.json') {
+      } else if (entry.path === ARCHIVE_PATH.tags) {
         const parsed = portableTagSchema.array().max(VAULT_IMPORT_LIMITS.maxTags).safeParse(parseJson(bytes));
         if (!parsed.success || tags) throw new VaultImportArchiveError('INVALID_ARCHIVE');
         tags = parsed.data;
-      } else if (entry.path === 'attachments/index.ndjson') {
+      } else if (entry.path === ARCHIVE_PATH.attachmentIndex) {
         const text = decoder.decode(bytes);
         const values = text ? (text.endsWith('\n') ? text.slice(0, -1).split('\n') : []) : [];
         if (text && !values.length) throw new VaultImportArchiveError('INVALID_ARCHIVE');
@@ -246,13 +248,11 @@ export async function parseVaultImportArchive(
   // order, with manifest.json last. Anything else — an extra category file,
   // an attachment body with no index line — is refused here, before upload.
   const expectedPaths = [
-    ...(profile ? ['profile.json'] : []),
-    ...VAULT_EXPORT_CATEGORIES.filter((category) => manifest.selection.includes(category)).map(
-      (category) => `data/${category}.ndjson`,
-    ),
-    'data/tags.json',
-    'attachments/index.ndjson',
-    ...attachments.map((attachment) => `attachments/${attachment.id}`),
+    ...(profile ? [ARCHIVE_PATH.profile] : []),
+    ...VAULT_EXPORT_CATEGORIES.filter((category) => manifest.selection.includes(category)).map(ARCHIVE_PATH.records),
+    ARCHIVE_PATH.tags,
+    ARCHIVE_PATH.attachmentIndex,
+    ...attachments.map((attachment) => ARCHIVE_PATH.attachment(attachment.id)),
   ];
   if (expectedPaths.length !== checksums.length || expectedPaths.some((path, index) => checksums[index].path !== path))
     throw new VaultImportArchiveError('INVALID_ARCHIVE');
@@ -266,7 +266,7 @@ export async function parseVaultImportArchive(
 
   const entryByPath = new Map(checksums.map((entry, ordinal) => [entry.path, { ...entry, ordinal }]));
   const analyzedAttachments = attachments.map((attachment) => {
-    const entry = entryByPath.get(`attachments/${attachment.id}`);
+    const entry = entryByPath.get(ARCHIVE_PATH.attachment(attachment.id));
     if (!entry || entry.bytes !== attachment.size) throw new VaultImportArchiveError('INVALID_ARCHIVE');
     return { ...attachment, checksum: entry.sha256, ordinal: entry.ordinal };
   });
@@ -286,8 +286,8 @@ export async function visitVaultImportAttachments(
     maxTotalBytes: VAULT_IMPORT_LIMITS.maxExpandedBytes,
   });
   for await (const entry of readableStreamValues(entries)) {
-    if (entry.path.startsWith('attachments/') && entry.path !== 'attachments/index.ndjson') {
-      const id = entry.path.slice('attachments/'.length);
+    if (isAttachmentPath(entry.path)) {
+      const id = entry.path.slice(ARCHIVE_PATH.attachment('').length);
       await visitor(id, await collectChunks(entry.body, MAX_USER_STORAGE_PER_OBJECT));
     } else {
       // Drain, don't cancel: modern-tar's decoder stalls on a cancelled entry

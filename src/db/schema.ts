@@ -18,6 +18,8 @@ import {
 import { v7 as uuidv7 } from 'uuid';
 
 import type { NoteColor, NotePattern } from '@/config/noteStyles';
+import type { VaultImportItemPayload } from '@/lib/vaultBackup/importTypes';
+import type { VaultExportManifest } from '@/lib/vaultBackup/manifest';
 import type { EncryptedPayload, KdfParams } from '@/types/crypto';
 
 /**
@@ -869,7 +871,7 @@ export const vaultImports = pgTable(
     generation: integer('generation').notNull(),
     phase: text('phase').$type<VaultImportPhase>().notNull().default('review'),
     manifestDigest: text('manifest_digest').notNull(),
-    manifest: jsonb('manifest').$type<Record<string, unknown>>().notNull(),
+    manifest: jsonb('manifest').$type<VaultExportManifest>().notNull(),
     profile: jsonb('profile').$type<PendingEncryptionMaterial>(),
     tagPolicy: text('tag_policy').$type<VaultImportTagPolicy>(),
     mode: text('mode').$type<VaultImportMode>().notNull().default('fresh'),
@@ -908,7 +910,7 @@ export const vaultImportItems = pgTable(
       .references(() => vaultImports.id, { onDelete: 'cascade' }),
     kind: text('kind').$type<VaultImportItemKind>().notNull(),
     resourceId: text('resource_id').notNull(),
-    payload: jsonb('payload').$type<Record<string, unknown>>(),
+    payload: jsonb('payload').$type<VaultImportItemPayload>(),
     sourceDigest: text('source_digest').notNull(),
     bytes: bigint('bytes', { mode: 'number' }).notNull(),
     ordinal: integer('ordinal').notNull(),

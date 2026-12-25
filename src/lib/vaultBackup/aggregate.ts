@@ -1,4 +1,4 @@
-import type { VaultExportCategory } from './exportTypes';
+import type { Tier } from '@/lib/tiers';
 import type { PortableAttachment, PortableAuthenticator, PortableTierRecord } from './importTypes';
 
 /**
@@ -62,8 +62,11 @@ export function attachmentAggregate(attachment: AttachmentLike) {
 
 type TierLike = Omit<
   PortableTierRecord,
-  'createdAt' | 'updatedAt' | 'deletedAt' | 'expiresAt' | 'snoozedUntil' | 'history'
+  'createdAt' | 'updatedAt' | 'deletedAt' | 'expiresAt' | 'snoozedUntil' | 'color' | 'pattern' | 'history'
 > & {
+  // Whatever the database holds; only the archive's own schema narrows them.
+  color: string | null;
+  pattern: string | null;
   createdAt: Datelike;
   updatedAt: Datelike;
   deletedAt: Datelike | null;
@@ -76,12 +79,7 @@ type TierLike = Omit<
  * @param tagNames the record's tags as normalized names, in the record's order
  * @param attachments the record's attachments (any order)
  */
-export function tierAggregate(
-  category: Exclude<VaultExportCategory, 'authenticators'>,
-  record: TierLike,
-  tagNames: string[],
-  attachments: AttachmentLike[],
-) {
+export function tierAggregate(category: Tier, record: TierLike, tagNames: string[], attachments: AttachmentLike[]) {
   return {
     category,
     id: record.id,

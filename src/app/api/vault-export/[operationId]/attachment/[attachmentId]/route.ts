@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 
 import { withSession } from '@/server/auth/routeAuth';
 import { vaultExportErrorResponse } from '@/server/vaultExport/http';
-import { getVaultExportAttachment } from '@/server/vaultExport/service';
+import { getVaultExportAttachment } from '@/server/vaultExport/entries';
 
 export const runtime = 'nodejs';
 
