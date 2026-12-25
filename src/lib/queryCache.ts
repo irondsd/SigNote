@@ -7,7 +7,7 @@ import type { Tier } from '@/lib/tiers';
 export type WithId = { _id: string; archived: boolean; snoozedUntil?: string | Date | null };
 
 /** Whether the list under `queryKey` is one the note would appear in, filters aside. */
-function belongsInView(queryKey: QueryKey, note: WithId): boolean {
+export function belongsInView(queryKey: QueryKey, note: WithId): boolean {
   const { view } = readTierQueryKey(queryKey);
   return view === 'all' || isInArchive(note) === (view === 'archived');
 }

@@ -23,6 +23,11 @@ export function tierQueryKey(tier: Tier, userId: string | undefined, filters: Ti
   return tags?.length ? [...base, `${tagMode}:${[...tags].sort().join(',')}`] : base;
 }
 
+function readTagFilter(filter: string) {
+  const separator = filter.indexOf(':');
+  return { mode: filter.slice(0, separator) as 'or' | 'and', tags: filter.slice(separator + 1).split(',') };
+}
+
 export function readTierQueryKey([, , view, search, tagFilter]: QueryKey) {
   return {
     view: view as TierView,
@@ -30,5 +35,6 @@ export function readTierQueryKey([, , view, search, tagFilter]: QueryKey) {
     isSearch: !!search,
     /** Shows a subset of its view, which only the server can decide. */
     isFiltered: !!search || !!tagFilter,
+    tagFilter: typeof tagFilter === 'string' && tagFilter ? readTagFilter(tagFilter) : null,
   };
 }

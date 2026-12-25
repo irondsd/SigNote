@@ -17,13 +17,27 @@ export const newId = z.union([z.uuidv7(), z.string().regex(/^[0-9a-f]{24}$/)]);
  * What a device says about a change that may have waited there. Optional on the
  * tiers' mutations; without it they work as if it were being made right now.
  */
-export const op = z.object({
+const deviceOp = z.object({
   /** The same each time it is sent. A repeat is not applied again. */
   id: z.uuidv7(),
   editedAt: z.coerce.date(),
+  /** The device's clock at sending. Its clock may be wrong, but not how long ago the edit was. */
+  sentAt: z.coerce.date().optional(),
+  /** Whose change this is. By the time it is sent, the browser may be signed in to another account. */
+  account: z.string().optional(),
 });
+
+/** Puts `editedAt` on the server's clock. */
+const byServerClock = <T extends z.infer<typeof deviceOp>>({ sentAt, ...op }: T) => ({
+  ...op,
+  editedAt: sentAt ? new Date(Date.now() - (sentAt.getTime() - op.editedAt.getTime())) : op.editedAt,
+});
+
+export const op = deviceOp.transform(byServerClock);
 /** For edits and deletions: also the `contentRev` of the text they were based on. */
-export const contentOp = op.extend({ baseContentRev: z.number().int().nonnegative() });
+export const contentOp = deviceOp
+  .extend({ baseContentRev: z.number().int().nonnegative() })
+  .transform((input) => byServerClock(input));
 
 /** Pagination + filter params shared by the notes/secrets/seals list queries.
  *  search/limit/offset clamp rather than reject: an over-long search

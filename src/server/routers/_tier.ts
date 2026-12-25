@@ -57,10 +57,11 @@ export function makeTierRouterParts<C extends object, V extends Partial<C>>(repo
   /** Applies an operation, or repeats the answer if it already was. The caller holds the write lock. */
   const once = async (
     userId: string,
-    opId: string,
+    { id: opId, account = userId }: Op,
     action: string,
     work: () => Promise<OpAnswer<C> & { noteId: string }>,
   ): Promise<OpAnswer<C>> => {
+    if (account !== userId) throw new TRPCError({ code: 'FORBIDDEN', message: 'ACCOUNT_MISMATCH' });
     const name = `${tier}.${action}`;
     const receipt = await findReceipt(userId, opId);
     if (receipt) {
@@ -95,7 +96,7 @@ export function makeTierRouterParts<C extends object, V extends Partial<C>>(repo
         const { id } = input;
         if (!input.op) return reply(await mutate(userId, input, assertOwner(await repo.getById(userId, id), userId)));
 
-        const answer = await once(userId, input.op.id, action, async () => {
+        const answer = await once(userId, input.op, action, async () => {
           const note = await repo.getById(userId, id);
           // A note whose time is up takes no more changes, except the one that
           // cancels the timer; `getById` allows an hour for that.
@@ -136,7 +137,7 @@ export function makeTierRouterParts<C extends object, V extends Partial<C>>(repo
         if (await refusal(note.id)) throw taken();
         return create();
       }
-      const answer = await once(userId, op.id, 'create', async () => {
+      const answer = await once(userId, op, 'create', async () => {
         const reason = await refusal(note.id);
         if (note.id && reason) return { noteId: note.id, outcome: 'gone', reason, note: null };
         const created = await create();

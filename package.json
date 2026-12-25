@@ -74,6 +74,7 @@
     "clsx": "^2.1.1",
     "dompurify": "^3.4.17",
     "drizzle-orm": "^0.45.4",
+    "idb": "8.0.3",
     "idb-keyval": "^6.3.0",
     "jose": "^4.15.9",
     "jsonwebtoken": "^9.0.3",

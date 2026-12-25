@@ -1,0 +1,86 @@
+import type { CachedNote, CachedSealNote, Tier } from '@/lib/tiers';
+
+/** A note of any tier, as lists show it. */
+export type Row = Omit<CachedNote, 'content'> &
+  Partial<Pick<CachedNote, 'content'> & Pick<CachedSealNote, 'encryptedBody' | 'wrappedNoteKey'>>;
+
+/** What `contentRev` watches over: the title, and the body in the form its tier has. */
+export type NoteText = Partial<Pick<Row, 'title' | 'content' | 'encryptedBody' | 'wrappedNoteKey' | 'fileIds'>>;
+
+export type NoteMeta = Partial<Pick<Row, 'pinned' | 'expiresAt' | 'burnAfterReading'>>;
+
+/** Something the user did to one note. */
+export type Change =
+  | { kind: 'create'; note: NoteText & Pick<Row, 'title' | 'color' | 'pattern' | 'tags' | 'position'> }
+  | { kind: 'content'; text: NoteText }
+  /** Whether the note is there at all. */
+  | { kind: 'delete' }
+  | { kind: 'restore' }
+  /** Where it is kept. `position` is where ending a snooze puts it, until the server says so itself. */
+  | { kind: 'archived'; archived: boolean }
+  | { kind: 'snooze'; until: string | null; position?: number }
+  | { kind: 'color'; color: string | null }
+  | { kind: 'pattern'; pattern: string | null }
+  | { kind: 'tags'; tags: string[] }
+  | { kind: 'position'; position: number }
+  | { kind: 'meta'; meta: NoteMeta };
+
+/**
+ * The text a change was based on: the `contentRev` it had, or the unsent change
+ * that wrote it, which has no number yet.
+ */
+export type Base = number | { after: string };
+
+export type Problem = {
+  /**
+   * - `refused`: the server will not take it as it is.
+   * - `moved`: the note has gone up a tier, where this text may not follow unencrypted.
+   * - `erased`: the server does not know the note, nor why.
+   */
+  reason: 'refused' | 'moved' | 'erased';
+  message?: string;
+};
+
+/** A change on its way to the server. */
+export type PendingOp = Change & {
+  /** UUIDv7; the server recognises a repeat by it. */
+  id: string;
+  /** Sorts the changes of all notes. Kept when a newer change takes this one's place. */
+  order: string;
+  editedAt: string;
+  /** For `content` and `delete`. */
+  base?: Base;
+  /**
+   * - `queued`: never sent, so it can still be altered or dropped.
+   * - `sent`: at least once. The server may have applied it, so it stays as it is.
+   * - `blocked`: refused, and certainly not applied. Waits for the user.
+   */
+  state: 'queued' | 'sent' | 'blocked';
+  failures: number;
+  problem?: Problem;
+};
+
+/** Everything unsent about one note. Its changes go in order, one at a time. */
+export type NoteQueue = {
+  userId: string;
+  tier: Tier;
+  noteId: string;
+  /** The note without these changes, as the server last had it. Null if it never did. */
+  confirmed: Row | null;
+  ops: PendingOp[];
+};
+
+/** What an editor knows about the text it started from. */
+export type TextSource = {
+  contentRev?: number;
+  /** The unsent change that wrote it. */
+  textOp?: string;
+};
+
+/** The server's answer to one change; `OpAnswer` in `server/routers/_tier.ts`. */
+export type Answer = {
+  outcome: 'applied' | 'won' | 'lost' | 'gone';
+  reason: 'deleted' | 'expired' | 'moved' | 'unknown' | null;
+  versionId: string | null;
+  note: Row | null;
+};
