@@ -5,32 +5,69 @@ import { useMemo, useRef } from 'react';
 import { toast } from 'sonner';
 import { v7 as uuidv7 } from 'uuid';
 
+import { POSITION_STEP } from '@/config/constants';
 import posthog from '@/lib/analytics';
 import { snapshotLists, topPosition } from '@/lib/queryCache';
-import { addChange, pendingQueues } from '@/lib/sync/client';
 import { applyOps } from '@/lib/sync/applyPending';
+import { addChange, pendingQueues } from '@/lib/sync/client';
 import { knownNote } from '@/lib/sync/queryLists';
-import type { Change, Row, TextSource } from '@/lib/sync/types';
-import type { CachedNote } from '@/lib/tiers';
-import { POSITION_STEP } from '@/config/constants';
-import type { CommonUpdate } from './internal/tierClient';
-import type { CreateInput } from './internal/useTierMutations';
+import type { SealedSeal, SealedSecret } from '@/lib/sync/sealed';
+import type { Change, NoteText, Row, TextSource } from '@/lib/sync/types';
+import { TIER_ITEM, type Tier, type TierNotes } from '@/lib/tiers';
 
 /**
- * Notes are changed on this device first and sent from there; see `lib/sync`.
- * These mutations succeed as soon as the change is stored, with or without a
- * connection, and fail only if this device cannot keep it either.
+ * Notes, Secrets and Seals are changed on this device first and sent from there;
+ * see `lib/sync`. These mutations succeed as soon as the change is stored, with
+ * or without a connection, and fail only if this device cannot keep it either.
  */
 
+/** The body as the tier stores it. */
+type Body = { notes: { content: string }; secrets: SealedSecret; seals: SealedSeal };
+
+export type CreateInput<T extends Tier> = Body[T] & {
+  /** A Seal is encrypted for an id, so that has to exist first. */
+  id?: string;
+  title: string;
+  color?: string | null;
+  pattern?: string | null;
+  tags?: string[];
+};
+
+type NoteRef<T extends Tier> = {
+  id: string;
+  /** The note as it is shown, for the case that no list has it any more. */
+  note: TierNotes[T];
+};
+
+/** The metadata a note update may carry, whatever its tier. */
+export type MetaUpdate = {
+  archived?: boolean;
+  /** Sent with `archived`: a date snoozes the note, `null` ends its snooze. */
+  snoozedUntil?: string | null;
+  color?: string | null;
+  pattern?: string | null;
+  position?: number;
+  pinned?: boolean;
+  expiresAt?: string | null;
+  burnAfterReading?: boolean;
+  tags?: string[];
+};
+
+export type UpdateInput<T extends Tier> = NoteRef<T> &
+  MetaUpdate & {
+    title?: string;
+    /** With a title or body: what they were based on, and a name for what comes out. */
+    from?: TextSource;
+    opId?: string;
+  } & (Body[T] | { [K in keyof Body[T]]?: undefined });
+
 /** Keeps track of which text an open editor builds on, so that the server can tell whether it changed elsewhere. */
-export function useTextSource(note: CachedNote) {
+export function useTextSource(tier: Tier, note: TierNotes[Tier]) {
   const queryClient = useQueryClient();
   const source = useRef<TextSource | 'latest'>({ contentRev: note.contentRev, textOp: note.textOp });
   return useMemo(() => {
     const current = (): TextSource =>
-      source.current === 'latest'
-        ? { contentRev: knownNote(queryClient, 'notes', note._id)?.contentRev }
-        : source.current;
+      source.current === 'latest' ? { contentRev: knownNote(queryClient, tier, note._id)?.contentRev } : source.current;
     return {
       current,
       /** The editor's text is being saved: `from` is what it replaces, `opId` what it will be known by. */
@@ -45,36 +82,29 @@ export function useTextSource(note: CachedNote) {
         source.current = 'latest';
       },
     };
-  }, [note._id, queryClient]);
+  }, [note._id, queryClient, tier]);
 }
 
-type NoteRef = {
-  id: string;
-  /** The note as it is shown, for the case that no list has it any more. */
-  note: CachedNote;
-};
-export type UpdateNoteInput = NoteRef &
-  CommonUpdate & {
-    title?: string;
-    content?: string;
-    /** With a title or content: what they were based on, and a name for what comes out. */
-    from?: TextSource;
-    opId?: string;
-  };
-
 /** Above everything known to be in the lists, sent or not. */
-function useTopPosition() {
+function useTopPosition(tier: Tier) {
   const queryClient = useQueryClient();
   return () => {
-    const pending = pendingQueues().flatMap(({ tier, confirmed, ops, noteId }) =>
-      tier === 'notes' ? [applyOps(confirmed, ops, noteId)?.position ?? 0] : [],
+    const pending = pendingQueues().flatMap((queue) =>
+      queue.tier === tier ? [applyOps(queue.confirmed, queue.ops, queue.noteId)?.position ?? 0] : [],
     );
-    return Math.max(topPosition(snapshotLists<Row>(queryClient, 'notes')), ...pending.map((at) => at + POSITION_STEP));
+    return Math.max(topPosition(snapshotLists<Row>(queryClient, tier)), ...pending.map((at) => at + POSITION_STEP));
   };
+}
+
+const TEXT_FIELDS = ['title', 'content', 'encryptedBody', 'wrappedNoteKey', 'fileIds'] as const;
+
+function textIn(input: NoteText): NoteText | null {
+  const given = TEXT_FIELDS.filter((field) => input[field] !== undefined);
+  return given.length > 0 ? Object.fromEntries(given.map((field) => [field, input[field]])) : null;
 }
 
 /** The first field present wins, in this order; the UI only ever changes one thing at a time. */
-function changeOf(input: Omit<UpdateNoteInput, 'id' | 'note'>, top: () => number): Change {
+function changeOf(input: MetaUpdate & NoteText, top: () => number): Change {
   if ('snoozedUntil' in input) {
     const until = input.snoozedUntil ?? null;
     return { kind: 'snooze', until, ...(until === null && { position: top() }) };
@@ -84,13 +114,9 @@ function changeOf(input: Omit<UpdateNoteInput, 'id' | 'note'>, top: () => number
   if (input.pattern !== undefined) return { kind: 'pattern', pattern: input.pattern };
   if (input.tags) return { kind: 'tags', tags: input.tags };
   if (input.position !== undefined) return { kind: 'position', position: input.position };
-  const { title, content, pinned, expiresAt, burnAfterReading } = input;
-  if (title !== undefined || content !== undefined) {
-    return {
-      kind: 'content',
-      text: { ...(title !== undefined && { title }), ...(content !== undefined && { content }) },
-    };
-  }
+  const text = textIn(input);
+  if (text) return { kind: 'content', text };
+  const { pinned, expiresAt, burnAfterReading } = input;
   return {
     kind: 'meta',
     meta: {
@@ -101,57 +127,66 @@ function changeOf(input: Omit<UpdateNoteInput, 'id' | 'note'>, top: () => number
   };
 }
 
-const notStored = (operation: string, message: string) => () => {
-  posthog.capture('mutation_failed', { tier: 'note', operation });
-  toast.error(message, { description: 'This device has no room for it, or does not allow storing anything.' });
-};
-
-export const useCreateNote = () => {
-  const top = useTopPosition();
-  return useMutation({
-    mutationFn: async ({ color = null, pattern = null, tags = [], ...text }: CreateInput & { content: string }) => {
-      const noteId = uuidv7();
-      const note = { ...text, color, pattern, tags, position: top() };
-      await addChange({ tier: 'notes', noteId, change: { kind: 'create', note } });
-      return noteId;
-    },
-    onSuccess: () => posthog.capture('note_created'),
-    onError: notStored('create', 'Failed to create note'),
+const notStored = (tier: Tier, operation: string) => () => {
+  const verb = operation === 'update' ? 'save' : operation;
+  posthog.capture('mutation_failed', { tier: TIER_ITEM[tier], operation });
+  toast.error(`Failed to ${verb} ${TIER_ITEM[tier]}`, {
+    description: 'This device has no room for it, or does not allow storing anything.',
   });
 };
 
-export const useUpdateNote = () => {
-  const top = useTopPosition();
+const generationOf = (input: object) => (input as { generation?: number }).generation;
+
+export function useCreateNote<T extends Tier>(tier: T) {
+  const top = useTopPosition(tier);
   return useMutation({
-    mutationFn: ({ id, note, ...input }: UpdateNoteInput) =>
+    mutationFn: async (input: CreateInput<T>) => {
+      const { id: noteId = uuidv7(), title, color = null, pattern = null, tags = [] } = input;
+      const note = { ...textIn(input as NoteText), title, color, pattern, tags, position: top() };
+      await addChange({ tier, noteId, change: { kind: 'create', note }, generation: generationOf(input) });
+      return noteId;
+    },
+    onSuccess: () => posthog.capture(`${TIER_ITEM[tier]}_created`),
+    onError: notStored(tier, 'create'),
+  });
+}
+
+export function useUpdateNote<T extends Tier>(tier: T) {
+  const top = useTopPosition(tier);
+  return useMutation({
+    mutationFn: ({ id, note, ...input }: UpdateInput<T>) =>
       addChange({
-        tier: 'notes',
+        tier,
         noteId: id,
-        change: changeOf(input, top),
+        change: changeOf(input as MetaUpdate & NoteText, top),
         note: note as Row,
         from: input.from,
         id: input.opId,
+        generation: generationOf(input),
       }),
     onSuccess: (_data, input) => {
-      if ('snoozedUntil' in input) posthog.capture('note_snoozed', { snoozed: input.snoozedUntil !== null });
-      else if (input.archived !== undefined) posthog.capture('note_archived', { archived: input.archived });
-      else if (input.title !== undefined || input.content !== undefined) posthog.capture('note_updated');
+      const item = TIER_ITEM[tier];
+      if ('snoozedUntil' in input) posthog.capture(`${item}_snoozed`, { snoozed: input.snoozedUntil !== null });
+      else if (input.archived !== undefined) posthog.capture(`${item}_archived`, { archived: input.archived });
+      else if (textIn(input as NoteText)) posthog.capture(`${item}_updated`);
     },
-    onError: notStored('update', 'Failed to save note'),
+    onError: notStored(tier, 'update'),
   });
-};
+}
 
-export const useDeleteNote = () =>
-  useMutation({
-    mutationFn: ({ id, note, from }: NoteRef & { from: TextSource }) =>
-      addChange({ tier: 'notes', noteId: id, change: { kind: 'delete' }, note: note as Row, from }),
-    onSuccess: () => posthog.capture('note_deleted'),
-    onError: notStored('delete', 'Failed to delete note'),
+export function useDeleteNote<T extends Tier>(tier: T) {
+  return useMutation({
+    mutationFn: ({ id, note, from }: NoteRef<T> & { from: TextSource }) =>
+      addChange({ tier, noteId: id, change: { kind: 'delete' }, note: note as Row, from }),
+    onSuccess: () => posthog.capture(`${TIER_ITEM[tier]}_deleted`),
+    onError: notStored(tier, 'delete'),
   });
+}
 
-export const useUndeleteNote = () =>
-  useMutation({
-    mutationFn: ({ id, note }: NoteRef) =>
-      addChange({ tier: 'notes', noteId: id, change: { kind: 'restore' }, note: note as Row }),
-    onError: notStored('restore', 'Failed to restore note'),
+export function useUndeleteNote<T extends Tier>(tier: T) {
+  return useMutation({
+    mutationFn: ({ id, note }: NoteRef<T>) =>
+      addChange({ tier, noteId: id, change: { kind: 'restore' }, note: note as Row }),
+    onError: notStored(tier, 'restore'),
   });
+}

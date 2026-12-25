@@ -28,15 +28,20 @@ const blankRow = (id: string, at: string): Row => ({
 });
 
 function applyOp(row: Row | null, op: PendingOp, noteId: string): Row | null {
+  // Unreadable here. What the server has can be read, if it has anything.
+  if (op.kind === 'content' && op.problem?.reason === 'outdated') return row;
   if (op.kind === 'create') {
     // Already there: the note was created and only the answer got lost.
-    return row ?? { ...blankRow(noteId, op.editedAt), ...op.note, textOp: op.id };
+    if (row) return row;
+    const outdated = op.problem?.reason === 'outdated' ? op.problem.generation : undefined;
+    return { ...blankRow(noteId, op.editedAt), ...op.note, textOp: op.id, outdated };
   }
   if (op.kind === 'content') {
     // Like on the server, an edit brings a deleted note back.
     return {
       ...(row ?? blankRow(noteId, op.editedAt)),
       ...op.text,
+      ...(op.text.encryptedBody !== undefined && { outdated: undefined }),
       deletedAt: null,
       updatedAt: op.editedAt,
       textOp: op.id,

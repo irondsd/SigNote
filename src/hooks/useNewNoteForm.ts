@@ -67,24 +67,12 @@ export function useNewNoteForm({ type, onClose, initialContent, mek, sealKey }: 
     return { title: title.trim(), content: content.trim() };
   };
 
-  /**
-   * `showProgress` raises a loading toast for the whole request. The modal has
-   * already closed and the optimistic card can't be opened yet, so for a save
-   * that can take a while (a seal's two round trips, an attachment) this is the
-   * only sign that it is still going.
-   */
-  const save = (request: () => Promise<unknown>, { showProgress = false }: { showProgress?: boolean } = {}) => {
+  const save = (request: () => Promise<unknown>) => {
     bumpTagCounts(tags, []);
-    const name = type[0].toUpperCase() + type.slice(1);
-    const toastId = showProgress ? toast.loading(`Saving ${type}…`) : undefined;
     recovery.save(async () => {
       try {
-        const result = await request();
-        if (toastId !== undefined) toast.success(`${name} saved`, { id: toastId, duration: 2000 });
-        return result;
+        return await request();
       } catch (error) {
-        // The mutation raises its own error toast; this one just has to go.
-        if (toastId !== undefined) toast.dismiss(toastId);
         bumpTagCounts([], tags);
         throw error;
       }

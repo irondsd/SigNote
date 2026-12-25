@@ -8,7 +8,6 @@ import { useOpenSecret } from '@/components/SecretNoteModal/useOpenSecret';
 import { useEncryption } from '@/contexts/EncryptionContext';
 import { useDecryptedPreviews } from '@/hooks/useDecryptedPreviews';
 import { useInitialNoteId } from '@/hooks/useInitialNoteId';
-import { getStableKey } from '@/lib/stableKeyStore';
 import type { CachedSecretNote } from '@/lib/tiers';
 import { setNoteIdParam, clearNoteIdParam } from '@/utils/noteIdUrl';
 
@@ -17,7 +16,7 @@ export function SecretsGrid(props: TierGridProps<CachedSecretNote>) {
   const previews = useDecryptedPreviews(props.notes, mek);
   const { opened, open, close, passphraseDialog } = useOpenSecret({ onUndecryptable: clearNoteIdParam });
 
-  useInitialNoteId(props.notes, open, { ready: phase !== 'loading' });
+  useInitialNoteId(props.notes, open, { ready: phase !== 'loading', tier: 'secrets' });
 
   const preview = (note: CachedSecretNote) => (phase === 'unlocked' ? previews.get(note._id)?.content : undefined);
 
@@ -31,7 +30,7 @@ export function SecretsGrid(props: TierGridProps<CachedSecretNote>) {
       }}
       renderCard={(note, onClick, showArchivedBadge, isDragDisabled) => (
         <SortableEncryptedCard
-          key={getStableKey(note._id)}
+          key={note._id}
           note={note}
           onClick={onClick}
           decryptedContent={preview(note)}
@@ -54,6 +53,7 @@ export function SecretsGrid(props: TierGridProps<CachedSecretNote>) {
         <SecretNoteModal
           note={opened.note}
           decryptedContent={opened.content}
+          startInHistory={opened.history}
           onClose={() => {
             clearNoteIdParam();
             close();

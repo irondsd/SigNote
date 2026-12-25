@@ -3,6 +3,7 @@
 import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
+import { isOnline } from '@/lib/connectivity';
 import { extractFileIds } from '@/lib/fileIds';
 import { patchInPlace, snapshotLists } from '@/lib/queryCache';
 import { queueTierWrite } from '@/lib/tierWriteQueue';
@@ -37,7 +38,7 @@ export function useReportFiles({ tier, noteId, opened, versions, decrypt }: Opti
   const reported = useRef(false);
 
   useEffect(() => {
-    if (reported.current || !opened || !versions || !decrypt) return;
+    if (reported.current || !isOnline() || !opened || !versions || !decrypt) return;
     const headMissing = filesUnreported(opened);
     const missing = versions.filter(filesUnreported);
     if (!headMissing && missing.length === 0) return;

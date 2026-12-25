@@ -90,6 +90,8 @@ export type WizardDeps = {
   newOperationId(): string;
   scanDrafts?: () => DraftReadiness;
   prepareClient?: () => Promise<void>;
+  /** Sends this device's changes to Secrets and Seals, and returns how many could not be sent. */
+  sendChanges?: () => Promise<number>;
   /** Finish local key/cache cleanup before offering navigation out of the wizard. */
   afterCommit?: (generation: number) => Promise<void>;
 };
@@ -432,6 +434,15 @@ export function createRotationWizard(deps: WizardDeps) {
           });
           set({ operation: claimed, step: 'running' });
           return claimed;
+        }
+
+        // The new keys cannot open what is still waiting under the current ones.
+        const unsent = (await deps.sendChanges?.()) ?? 0;
+        if (unsent > 0) {
+          thawDraftWriting();
+          throw new RotationWizardError(
+            'Some changes to your Secrets or Seals have not reached your account yet. Send or discard them before continuing.',
+          );
         }
 
         const operation = await deps.rotation.begin({

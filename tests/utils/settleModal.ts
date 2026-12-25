@@ -37,7 +37,14 @@ export async function settleModal(page: Page): Promise<void> {
 }
 
 type ModalButton =
-  'edit-btn' | 'save-btn' | 'save-note-btn' | 'more-actions-btn' | 'decrypt-btn' | 'delete-btn' | 'save-secret-btn';
+  | 'edit-btn'
+  | 'save-btn'
+  | 'save-note-btn'
+  | 'more-actions-btn'
+  | 'decrypt-btn'
+  | 'delete-btn'
+  | 'save-secret-btn'
+  | 'save-seal-btn';
 
 /** Clicks one of the open modal's own buttons once the modal has settled. */
 export async function clickModalButton(page: Page, testId: ModalButton): Promise<void> {

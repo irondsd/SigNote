@@ -360,8 +360,8 @@ test.describe('tag management UI', () => {
       (r) => r.url().includes('/api/trpc/notes.') && r.request().method() === 'POST' && r.ok(),
     );
     await clickModalButton(page, 'save-note-btn');
-    const body = await trpcBatchData<{ tags: string[] }>(await created);
-    expect(body.tags).toEqual([tag._id]);
+    const body = await trpcBatchData<{ note: { tags: string[] } }>(await created);
+    expect(body.note.tags).toEqual([tag._id]);
 
     await expect(notesPage.noteCard(title).getByTestId('card-tags')).toContainText(name);
   });

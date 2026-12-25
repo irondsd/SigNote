@@ -1,13 +1,16 @@
 import 'fake-indexeddb/auto';
 
+import { eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
-import { POSITION_STEP } from '@/config/constants';
+import { MAX_VERSIONS, POSITION_STEP } from '@/config/constants';
 import { cleanupExpiredRows } from '@/controllers/cleanup';
 import { prepareNotePromotion, promoteNoteToSecret } from '@/controllers/promotions';
 import type { Db } from '@/db/client';
-import { notes, noteVersions, users } from '@/db/schema';
+import { encryptionStates, notes, noteVersions, secretNotes, secretNoteVersions, users } from '@/db/schema';
+import { ENCRYPTION_GENERATION_HEADER } from '@/lib/encryptionGeneration';
 import { notesRouter } from '@/server/routers/notes';
+import { secretsRouter } from '@/server/routers/secrets';
 import { tagsRouter } from '@/server/routers/tags';
 import { advance, useManualClock } from '@/test/clock';
 import { resetTestDb, setupTestDb, teardownTestDb } from '@/test/db';
@@ -16,7 +19,7 @@ import { showNote } from '../applyPending';
 import { createSync, type AddInput, type SyncEngine } from '../engine';
 import { openOutbox, type Outbox } from '../outbox';
 import { sendOp } from '../transport';
-import type { Change, Row, TextSource } from '../types';
+import type { Change, NoteText, PendingOp, Row, TextSource } from '../types';
 
 jest.mock('@/server/auth/routeAuth', () => ({
   ...jest.requireActual('@/server/auth/routeAuth'),
@@ -32,6 +35,9 @@ jest.mock('@/server/auth/routeAuth', () => ({
  * note, in its history, or waiting for the user. Not kept are only texts that
  * someone had in front of them when they saved another over them or deleted the
  * note, and notes that destroyed themselves.
+ *
+ * With Secrets, the account's keys are also replaced from time to time. Nothing
+ * encrypted with earlier ones may reach the server any more.
  */
 
 jest.setTimeout(60_000);
@@ -40,9 +46,17 @@ const OWNER = 'owner';
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
-const ctx = () => ({ req: new Request('http://localhost/api/trpc') }) as never;
-const noteApi = notesRouter.createCaller(ctx);
-const tagApi = tagsRouter.createCaller(ctx);
+/** The generation of the account's keys, as the server has it. */
+let generation = 0;
+const ctx = (claimed = 0) => ({
+  req: new Request('http://localhost/api/trpc', { headers: { [ENCRYPTION_GENERATION_HEADER]: String(claimed) } }),
+});
+type Tier = 'notes' | 'secrets';
+const callerFor = (tier: Tier, claimed: number) =>
+  (tier === 'notes' ? notesRouter : secretsRouter).createCaller(ctx(claimed) as never) as ReturnType<
+    typeof notesRouter.createCaller
+  >;
+const tagApi = () => tagsRouter.createCaller(ctx(generation) as never);
 
 let db: Db;
 beforeAll(async () => {
@@ -52,6 +66,7 @@ afterAll(teardownTestDb);
 beforeEach(async () => {
   await resetTestDb(db);
   await db.insert(users).values({ id: OWNER, displayName: 'Owner' });
+  generation = 0;
   useManualClock();
 });
 afterEach(() => {
@@ -60,38 +75,58 @@ afterEach(() => {
 
 const overTheWire = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
-/** The routers behind an interface like the browser's client. */
-const api = {
-  notes: Object.fromEntries(
-    Object.keys(notesRouter._def.record)
-      .filter((name) => name !== 'versions')
-      .map((name) => [
-        name,
-        {
-          mutate: async (input: unknown) => {
-            const sent = overTheWire(input);
-            await null;
-            try {
-              return overTheWire(await (noteApi[name as 'delete'] as (input: unknown) => Promise<unknown>)(sent));
-            } catch (error) {
-              const { message, code } = error as { message: string; code?: string };
-              throw Object.assign(new Error(message), { data: { code: code ?? 'INTERNAL_SERVER_ERROR' } });
-            }
+/** The routers behind an interface like the browser's client. `claimed` is what the device takes for the generation. */
+const apiFor = (tier: Tier, claimed: () => number) =>
+  ({
+    [tier]: Object.fromEntries(
+      Object.keys(notesRouter._def.record)
+        .filter((name) => name !== 'versions')
+        .map((name) => [
+          name,
+          {
+            mutate: async (input: unknown) => {
+              const sent = overTheWire(input);
+              const caller = callerFor(tier, claimed());
+              await null;
+              try {
+                return overTheWire(await (caller[name as 'delete'] as (input: unknown) => Promise<unknown>)(sent));
+              } catch (error) {
+                const { message, code } = error as { message: string; code?: string };
+                throw Object.assign(new Error(message), { data: { code: code ?? 'INTERNAL_SERVER_ERROR' } });
+              }
+            },
           },
-        },
-      ]),
-  ),
-} as unknown as Parameters<typeof sendOp>[0];
+        ]),
+    ),
+  }) as unknown as Parameters<typeof sendOp>[0];
+
+/** Stands in for encryption: what matters is which keys a text was made with. */
+const seal = (text: string, madeWith: number) => ({
+  alg: 'A256GCM' as const,
+  iv: 'AAAAAAAAAAAAAAAA',
+  ciphertext: btoa(`${madeWith}|${text}`),
+});
+const unseal = (ciphertext: string) => atob(ciphertext).split('|') as [madeWith: string, text: string];
+
+const bodyFor = (tier: Tier, text: string, madeWith: number): NoteText =>
+  tier === 'notes' ? { content: text } : { encryptedBody: seal(text, madeWith) };
+const textIn = ({ content, encryptedBody }: Pick<NoteText, 'content' | 'encryptedBody'>): string =>
+  encryptedBody ? unseal(encryptedBody.ciphertext)[1] : (content ?? '');
+const textOfOp = (op: PendingOp) =>
+  op.kind === 'content' ? textIn(op.text) : op.kind === 'create' ? textIn(op.note) : '';
 
 type Editor = { noteId: string; note: Row; text: string; from: TextSource };
 
 class Crash extends Error {}
 
-function makeDevice(name: string, clockError: number, random: () => number, network: { bad: boolean }) {
+function makeDevice(tier: Tier, name: string, clockError: number, random: () => number, network: { bad: boolean }) {
   const pick = <T>(items: T[]): T | undefined => items[Math.floor(random() * items.length)];
   let outbox: Outbox;
   let engine: SyncEngine;
   let crashIn = Infinity;
+  /** The generation this device is at. */
+  let known = 0;
+  const api = apiFor(tier, () => known);
   /** What the lists hold: the server's answers, without anything pending. */
   let rows = new Map<string, Row>();
   let editors: Editor[] = [];
@@ -107,7 +142,7 @@ function makeDevice(name: string, clockError: number, random: () => number, netw
   };
 
   const start = async () => {
-    const opened = openOutbox(`convergence-${name}`);
+    const opened = openOutbox(`convergence-${tier}-${name}`);
     /** The app can disappear between any two accesses to the disk. */
     const mayCrash =
       <A extends unknown[], R>(work: (...args: A) => Promise<R>) =>
@@ -120,6 +155,7 @@ function makeDevice(name: string, clockError: number, random: () => number, netw
     engine = createSync({
       userId: OWNER,
       outbox,
+      generation: () => known,
       send: async (queue, op) => {
         const luck = network.bad ? random() : 1;
         if (luck < 0.15) throw new Error('request lost');
@@ -131,9 +167,9 @@ function makeDevice(name: string, clockError: number, random: () => number, netw
       onEvent: (event) => {
         if (event.type !== 'answered') return;
         const { noteId, answer } = event;
-        const known = rows.get(noteId);
+        const listed = rows.get(noteId);
         if (!answer.note) rows.delete(noteId);
-        else if ((answer.note.rev ?? 0) >= (known?.rev ?? -1)) rows.set(noteId, answer.note);
+        else if ((answer.note.rev ?? 0) >= (listed?.rev ?? -1)) rows.set(noteId, answer.note);
       },
     });
     await engine.reload();
@@ -149,13 +185,17 @@ function makeDevice(name: string, clockError: number, random: () => number, netw
       const pending = new Map(queues.map((queue) => [queue.noteId, queue]));
       const ids = [...new Set([...rows.keys(), ...pending.keys()])].sort();
       return ids.flatMap((noteId) => {
-        const queue = pending.get(noteId) ?? { userId: OWNER, tier: 'notes', noteId, confirmed: null, ops: [] };
+        const queue = pending.get(noteId) ?? { userId: OWNER, tier, noteId, confirmed: null, ops: [] };
         const note = showNote(queue, rows.get(noteId));
         return note ? [note] : [];
       });
     },
     /** What waits for the user, and what waits for that. */
     blocked: () => stuck().flatMap(({ ops }) => ops),
+    blockedOf: (noteId: string) =>
+      engine
+        .queues()
+        .flatMap((queue) => (queue.noteId === noteId ? queue.ops.filter(({ state }) => state === 'blocked') : [])),
     unsent: () => engine.queues().filter((queue) => !stuck().includes(queue)),
     async restart() {
       engine.stop();
@@ -163,10 +203,13 @@ function makeDevice(name: string, clockError: number, random: () => number, netw
       editors = [];
       await start();
     },
+    /** Learns of a key change, as every request would tell it, and reads the lists. */
     async refresh() {
+      known = generation;
+      const caller = callerFor(tier, known);
       const all = overTheWire([
-        ...(await noteApi.list({ archived: false, limit: 100 })),
-        ...(await noteApi.list({ archived: true, limit: 100 })),
+        ...(await caller.list({ archived: false, limit: 100 })),
+        ...(await caller.list({ archived: true, limit: 100 })),
       ]) as unknown as Row[];
       rows = new Map(all.map((note) => [note._id, note]));
     },
@@ -174,10 +217,18 @@ function makeDevice(name: string, clockError: number, random: () => number, netw
     crashSoon() {
       crashIn = Math.floor(random() * 6);
     },
+    bodyFor: (text: string) => bodyFor(tier, text, known),
+    /** Opens a text made with replaced keys, as the old passphrase allows. */
+    async reopen() {
+      for (const queue of engine.queues()) {
+        const op = queue.ops.find(({ problem }) => problem?.reason === 'outdated');
+        if (op) await engine.rewrite(queue, op.id, bodyFor(tier, textOfOp(op), known)).catch(ignoreCrash);
+      }
+    },
     /** False if the app went away before the change was safe. */
     async add(input: Omit<AddInput, 'tier'>): Promise<boolean> {
       try {
-        await byOwnClock(() => engine.add({ tier: 'notes', ...input }));
+        await byOwnClock(() => engine.add({ tier, generation: known, ...input }));
         return true;
       } catch (error) {
         ignoreCrash(error);
@@ -188,7 +239,7 @@ function makeDevice(name: string, clockError: number, random: () => number, netw
       const editor = {
         noteId: note._id,
         note,
-        text: note.content!,
+        text: textIn(note),
         from: { contentRev: note.contentRev, textOp: note.textOp },
       };
       editors.push(editor);
@@ -210,16 +261,22 @@ const ignoreCrash = (error: unknown) => {
   }
 };
 
-const SEEDS = [1, 2, 3, 4, 7, 27];
+const SEEDS = [1, 2, 3, 4, 27, 1012];
 
-it.each(SEEDS)('nothing is lost and everyone agrees in the end (seed %i)', async (seed) => {
+const CASES = SEEDS.flatMap((seed) => (['notes', 'secrets'] as const).map((tier) => [tier, seed] as const));
+
+it.each(CASES)('nothing is lost and everyone agrees in the end (%s, seed %i)', async (tier, seed) => {
+  const [headTable, versionTable] = (tier === 'notes' ? [notes, noteVersions] : [secretNotes, secretNoteVersions]) as [
+    typeof notes,
+    typeof noteVersions,
+  ];
   const random = randomFrom(seed);
   const pick = <T>(items: T[]): T | undefined => items[Math.floor(random() * items.length)];
   const network = { bad: true };
   const devices = [
-    makeDevice(`${seed}-exact`, 0, random, network),
-    makeDevice(`${seed}-slow`, -3 * HOUR, random, network),
-    makeDevice(`${seed}-fast`, 2 * HOUR, random, network),
+    makeDevice(tier, `${seed}-exact`, 0, random, network),
+    makeDevice(tier, `${seed}-slow`, -3 * HOUR, random, network),
+    makeDevice(tier, `${seed}-fast`, 2 * HOUR, random, network),
   ];
   for (const device of devices) await device.start();
   type Device = (typeof devices)[number];
@@ -234,13 +291,21 @@ it.each(SEEDS)('nothing is lost and everyone agrees in the end (seed %i)', async
   const destroyed = new Set<string>();
   const log: string[] = [];
 
+  const readable = ({ encryptedBody }: NoteText) => {
+    if (encryptedBody) expect(unseal(encryptedBody.ciphertext)[0]).toBe(String(generation));
+  };
   const observe = async () => {
-    for (const { id, content, deletedAt, expiresAt } of await db.select().from(notes)) {
-      arrived.add(content);
+    for (const row of await db.select().from(headTable)) {
+      const { id, deletedAt, expiresAt } = row;
+      readable(row);
+      arrived.add(textIn(row));
       if (deletedAt) wasDeleted.add(id);
       if (expiresAt && expiresAt <= new Date()) destroyed.add(id);
     }
-    for (const { content } of await db.select().from(noteVersions)) arrived.add(content);
+    for (const row of await db.select().from(versionTable)) {
+      readable(row);
+      arrived.add(textIn(row));
+    }
   };
 
   const save = async (device: Device, editor: Editor) => {
@@ -248,7 +313,7 @@ it.each(SEEDS)('nothing is lost and everyone agrees in the end (seed %i)', async
     const id = uuidv7();
     const change: Change = {
       kind: 'content',
-      text: random() < 0.7 ? { title: text, content: text } : { content: text },
+      text: { ...(random() < 0.7 && { title: text }), ...device.bodyFor(text) },
     };
     log.push(`${device.name}: ${text} over ${editor.text} in ${editor.noteId.slice(-4)}`);
     if (!(await device.add({ noteId: editor.noteId, change, note: editor.note, from: editor.from, id }))) return;
@@ -274,7 +339,8 @@ it.each(SEEDS)('nothing is lost and everyone agrees in the end (seed %i)', async
       const text = `text ${++texts}`;
       const noteId = uuidv7();
       const top = Math.max(0, ...device.shows().map(({ position }) => position));
-      const note = { title: text, content: text, color: null, pattern: null, tags: [], position: top + POSITION_STEP };
+      const look = { color: null, pattern: null, tags: [], position: top + POSITION_STEP };
+      const note = { title: text, ...device.bodyFor(text), ...look };
       log.push(`${device.name}: create ${text} as ${noteId.slice(-4)}`);
       if (await device.add({ noteId, change: { kind: 'create', note } })) saved.set(text, noteId);
     },
@@ -285,10 +351,12 @@ it.each(SEEDS)('nothing is lost and everyone agrees in the end (seed %i)', async
     },
     openOnly: onShown(async (device, note) => device.openEditor(note)),
     remove: onShown(async (device, note) => {
+      // A change that waits for the user is marked on the card, and goes with the note.
+      const waiting = device.blockedOf(note._id).map(textOfOp);
       const from = { contentRev: note.contentRev, textOp: note.textOp };
-      log.push(`${device.name}: delete ${note._id.slice(-4)} showing ${note.content}`);
+      log.push(`${device.name}: delete ${note._id.slice(-4)} showing ${textIn(note)}`);
       if (!(await device.add({ noteId: note._id, change: { kind: 'delete' }, note, from }))) return;
-      seenAndReplaced.add(note.content!);
+      for (const text of [textIn(note), ...waiting]) seenAndReplaced.add(text);
       wasDeleted.add(note._id);
       if (random() < 0.4) {
         if (random() < 0.5) await device.push();
@@ -304,7 +372,7 @@ it.each(SEEDS)('nothing is lost and everyone agrees in the end (seed %i)', async
     pin: change((note) => ({ kind: 'meta', meta: { pinned: !note.pinned } })),
     tag: change(async () => ({
       kind: 'tags',
-      tags: (await tagApi.list()).tags.map(({ _id }) => _id).filter(() => random() < 0.5),
+      tags: (await tagApi().list()).tags.map(({ _id }) => _id).filter(() => random() < 0.5),
     })),
     destroy: async (device) => {
       if (random() < 0.3) {
@@ -315,7 +383,7 @@ it.each(SEEDS)('nothing is lost and everyone agrees in the end (seed %i)', async
       }
     },
     promote: async () => {
-      if (random() < 0.7) return;
+      if (random() < 0.7 || tier !== 'notes') return;
       const head = pick((await db.select().from(notes)).filter(({ deletedAt, expiresAt }) => !deletedAt && !expiresAt));
       if (!head) return;
       log.push(`promote ${head.id.slice(-4)}`);
@@ -330,6 +398,20 @@ it.each(SEEDS)('nothing is lost and everyone agrees in the end (seed %i)', async
         fileReplacements: [],
       });
     },
+    // What the wizard does to the server's copy: everything is encrypted anew, all at once.
+    changeKeys: async () => {
+      if (random() < 0.5 || tier === 'notes') return;
+      generation += 1;
+      log.push(`keys replaced: ${generation}`);
+      await db.update(encryptionStates).set({ generation });
+      for (const table of [secretNotes, secretNoteVersions]) {
+        for (const row of await db.select().from(table)) {
+          const encryptedBody = row.encryptedBody && seal(textIn(row), generation);
+          await db.update(table).set({ encryptedBody }).where(eq(table.id, row.id));
+        }
+      }
+    },
+    reopen: async (device) => device.reopen(),
     dailyJob: async () => {
       if (random() > 0.3) return;
       log.push('two hours later: clean up');
@@ -348,7 +430,7 @@ it.each(SEEDS)('nothing is lost and everyone agrees in the end (seed %i)', async
     },
     closeEditors: async (device) => device.closeEditors(),
   };
-  for (const name of ['one', 'two', 'three']) await tagApi.create({ name });
+  for (const name of ['one', 'two', 'three']) await tagApi().create({ name });
 
   const often = ['create', 'edit', 'edit', 'edit', 'editAgain', 'editAgain', 'push', 'push', 'refresh', 'refresh'];
   const names = [...Object.keys(steps), ...often];
@@ -360,7 +442,10 @@ it.each(SEEDS)('nothing is lost and everyone agrees in the end (seed %i)', async
 
   // The connection is good again. Sending may give another device something new to say.
   network.bad = false;
-  for (const device of devices) await device.restart();
+  for (const device of devices) {
+    await device.restart();
+    await device.refresh();
+  }
   for (let round = 0; round < 3; round++) for (const device of devices) await device.push();
   await observe();
   expect(devices.flatMap((device) => device.unsent())).toEqual([]);
@@ -369,34 +454,30 @@ it.each(SEEDS)('nothing is lost and everyone agrees in the end (seed %i)', async
   const shown: Row[][] = [];
   for (const device of devices) {
     await device.refresh();
-    shown.push(device.shows().filter(({ pending }) => !pending));
+    shown.push(device.shows());
   }
-  expect(shown[1]).toEqual(shown[0]);
-  expect(shown[2]).toEqual(shown[0]);
+  // A device that has something to ask the user shows that note in its own way.
+  const inQuestion = new Set(shown.flatMap((rows) => rows.filter(({ pending }) => pending).map(({ _id }) => _id)));
+  const [first, ...others] = shown.map((rows) => rows.filter(({ _id }) => !inQuestion.has(_id)));
+  for (const other of others) expect(other).toEqual(first);
 
   // Nothing lost.
-  const heads = await db.select().from(notes);
-  const versions = await db.select().from(noteVersions);
+  const heads = await db.select().from(headTable);
+  const versions = await db.select().from(versionTable);
   const kept = new Set([
-    ...versions.map(({ content }) => content),
-    ...heads.filter(({ deletedAt }) => !deletedAt).map(({ content }) => content),
-    ...devices.flatMap((device) =>
-      device
-        .blocked()
-        .map((op) => (op.kind === 'content' ? op.text.content : op.kind === 'create' ? op.note.content : '')),
-    ),
+    ...versions.map(textIn),
+    ...heads.filter(({ deletedAt }) => !deletedAt).map(textIn),
+    ...devices.flatMap((device) => device.blocked().map(textOfOp)),
   ]);
   const lost = [...saved].filter(
     ([text, noteId]) =>
       !kept.has(text) &&
       !seenAndReplaced.has(text) &&
       !destroyed.has(noteId) &&
+      // Pushed out of a full history by later ones.
+      !(arrived.has(text) && versions.filter((version) => version.noteId === noteId).length >= MAX_VERSIONS) &&
       // In the history of a note that somebody deleted knowingly, later on.
-      !(
-        arrived.has(text) &&
-        wasDeleted.has(noteId) &&
-        !heads.some(({ id, content }) => id === noteId && content === text)
-      ),
+      !(arrived.has(text) && wasDeleted.has(noteId) && !heads.some((row) => row.id === noteId && textIn(row) === text)),
   );
   expect({ lost, log: lost.length > 0 ? log : [] }).toEqual({ lost: [], log: [] });
 });

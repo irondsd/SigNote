@@ -13,8 +13,6 @@ export type EncryptedNoteCardProps = {
   decryptedContent?: string;
   showArchivedBadge?: boolean;
   showTags?: boolean;
-  /** The note is still being created. */
-  saving?: boolean;
 };
 
 export function EncryptedNoteCard({
@@ -23,7 +21,6 @@ export function EncryptedNoteCard({
   decryptedContent,
   showArchivedBadge = false,
   showTags = true,
-  saving = false,
 }: EncryptedNoteCardProps) {
   // The page already refreshes tags. Cards can reuse a fresh result.
   const { resolve } = useTags({ refetchOnMount: true });
@@ -41,7 +38,7 @@ export function EncryptedNoteCard({
       snoozedUntil={note.snoozedUntil}
       pinned={note.pinned}
       hasExpiry={Boolean(note.expiresAt || note.burnAfterReading)}
-      pending={saving ? 'sending' : undefined}
+      pending={note.pending}
       tags={resolve(showTags ? note.tags : undefined)}
       content={
         note.burnAfterReading || !decryptedContent ? (

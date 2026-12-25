@@ -1,4 +1,4 @@
-import { createStore, del, get, set, clear } from 'idb-keyval';
+import { createStore, delMany, del, get, keys, set } from 'idb-keyval';
 
 import type { EncryptedPayload, KdfParams } from '@/types/crypto';
 
@@ -46,7 +46,14 @@ export const loadStoredMaterial = (userId: string): Promise<StoredMaterial | nul
 export const clearStoredMaterial = (userId: string): Promise<void> => del(keyFor(userId), getMaterialStore());
 
 /** Sign-out and account erasure: no user id needed, and none is trusted. */
-export const clearAllStoredMaterial = (): Promise<void> => clear(getMaterialStore());
+export async function clearAllStoredMaterial(except: readonly string[] = []): Promise<void> {
+  const kept = except.map(keyFor);
+  const stored = await keys<string>(getMaterialStore());
+  await delMany(
+    stored.filter((key) => !kept.includes(key)),
+    getMaterialStore(),
+  );
+}
 
 /**
  * Whether this device may keep `serverShare`, as far as the caller currently

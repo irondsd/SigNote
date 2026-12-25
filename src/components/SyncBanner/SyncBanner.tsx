@@ -63,8 +63,8 @@ export function SyncBanner() {
             <span>You&apos;re offline{unsent && ` – ${changes(waiting)} waiting`}</span>
             <TooltipOrPopover trigger={<Info className="h-3.5 w-3.5 shrink-0 cursor-help" />}>
               <p className="max-w-xs">
-                You can keep writing and changing Notes. They are kept on this device and sent when you&apos;re back
-                online. Changing Secrets and Seals needs a connection.
+                You can keep writing and changing your notes. Changes are kept on this device and sent when you&apos;re
+                back online.
               </p>
             </TooltipOrPopover>
           </>

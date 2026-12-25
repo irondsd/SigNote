@@ -118,8 +118,11 @@ test.describe('changing Notes without a connection', () => {
 
     await goOnline(context);
     await allSent(reopened);
+    // A deletion on its way shows nowhere, so ask the server.
+    await expect
+      .poll(async () => (await saved(reopened)).map(({ title }) => title))
+      .toEqual(['Offline note', 'To edit']);
     const kept = await saved(reopened);
-    expect(kept.map(({ title }) => title)).toEqual(['Offline note', 'To edit']);
     expect(kept[0].content).toContain('second thoughts');
     expect(kept[1].content).toContain('New body');
   });
@@ -193,7 +196,7 @@ test.describe('a note changed on two devices', () => {
     await expect(page.getByTestId('sync-banner')).toContainText('1 change needs your attention', { timeout: 20_000 });
     await page.getByTestId('sync-banner').getByRole('button', { name: 'Review' }).click();
     await expect(page.getByTestId('blocked-change')).toContainText('The only copy');
-    await page.getByRole('button', { name: 'Save as a new note' }).click();
+    await page.getByRole('button', { name: 'Save it again' }).click();
     await expect(page.getByTestId('blocked-change')).toHaveCount(0);
     await page.getByTestId('changes-dialog').getByRole('button', { name: 'Close' }).click();
 

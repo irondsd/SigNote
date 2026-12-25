@@ -12,7 +12,6 @@ import { watchedFetch } from '@/lib/connectivity';
 import { getSessionClientHeaders } from '@/lib/sessionClient';
 import { getQueryClient } from '@/utils/getQueryClient';
 import { setActiveAccountId } from '@/lib/accountScope';
-import { clearStableKeys } from '@/lib/stableKeyStore';
 import { claimLegacyDrafts } from '@/lib/draft';
 import { startSync } from '@/lib/sync/client';
 
@@ -31,7 +30,7 @@ const QueryCacheGuard: FC = () => {
   useEffect(() => {
     if (status === 'loading') return;
     const userId = status === 'authenticated' ? (session?.user.id ?? null) : null;
-    const changed = setActiveAccountId(userId);
+    setActiveAccountId(userId);
     if (userId) claimLegacyDrafts(userId);
 
     // Clear on every confirmed sign-out and on a direct authenticated A → B
@@ -40,7 +39,6 @@ const QueryCacheGuard: FC = () => {
     if (status === 'unauthenticated' || (previousUserId.current !== undefined && previousUserId.current !== userId)) {
       queryClient.clear();
     }
-    if (changed) clearStableKeys();
     previousUserId.current = userId;
   }, [session?.user.id, status, queryClient]);
   return null;

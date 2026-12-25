@@ -137,7 +137,7 @@ The JSON API is **tRPC** (`@trpc/server` v11). Only auth (NextAuth/SIWE/OAuth re
 - **tRPC routers** (`src/server/routers/`) validate input with Zod and call controllers. `_app.ts` is the root router; `_tier.ts` holds the procedures notes/secrets/seals share (`setColor`/`setTags`/`setMeta`/versions/…), `_meta.ts` the pure pin/expiry/burn mutex, `_errors.ts` the mapping from a service's error codes to tRPC ones. Auth is enforced by `protectedProcedure` (`src/server/trpc.ts`), which reuses `authenticateRequest` from `server/auth/routeAuth.ts`. Fetch handler: `src/app/api/trpc/[trpc]/route.ts`.
 - **Controllers** (`src/controllers/`) are the database operations of one domain each; the note-tier routers use the repositories in `src/db/tiers.ts` directly
 - **Multi-step operations** — key rotation, vault export, vault import — are modules under `src/server/`, one file per stage (`begin`/`plan`/`staging`/`apply`/`commit`/`cleanup`…). `operation.ts` holds the lock and fence every stage goes through
-- **Client** uses two tRPC clients: `trpc` (`@trpc/react-query`, in `lib/trpc.ts`) for the `tags` hooks, and a vanilla `trpcClient` (`lib/trpcClient.ts`) used inside the note-tier/version/session/etc. hooks that keep the hand-tuned optimistic cache (`lib/queryCache.ts`, `hooks/internal/tierPagination.ts`). The polymorphic update is mapped to discrete procedures by `hooks/internal/tierClient.ts`. A shared `unauthorizedLink` (`lib/trpcLinks.ts`) does 401→sign-out.
+- **Client** uses two tRPC clients: `trpc` (`@trpc/react-query`, in `lib/trpc.ts`) for the `tags` hooks, and a vanilla `trpcClient` (`lib/trpcClient.ts`) used by the note-tier/version/session/etc. hooks and by the sync engine. Changes to notes of all three tiers go through the outbox instead, see below. A shared `unauthorizedLink` (`lib/trpcLinks.ts`) does 401→sign-out.
 - **Hooks** (`src/hooks/`) wrap TanStack Query v5 — `useNotes`, `useSecrets`, `useSeals` for infinite queries; `useNoteMutations` etc. for mutations
 - **Components** consume hooks and render UI; `TiptapEditor` handles rich text input
 
@@ -163,11 +163,14 @@ Notes are changed on the device first and sent from there, online or not (`src/l
 `applyPending` (what a list shows meanwhile), `engine` (sending), `client` (the app's one engine).
 
 - **The query cache holds only what the server said.** `useNoteTier` lays pending changes on top. Don't write
-  optimistic values into the cache for Notes: they would be shown twice or survive a refusal.
+  optimistic values into the cache: they would be shown twice or survive a refusal.
 - **A mutation succeeds once the change is on disk.** Work the server does with a note, such as restoring a
   version or moving it up a tier, first waits for `settleNote`.
 - **A change that was sent is never altered or dropped before its answer**: the server may have applied it.
 - An editor passes the `TextSource` its text came from, or an edit made elsewhere is overwritten silently.
+- **Text of Secrets and Seals is encrypted before it is queued** (`sealed.ts`) and carries the encryption
+  generation of its keys. After a key change `supersede` sets it aside as `outdated`; never relabel it. A row
+  with `outdated` holds a body of replaced keys. `rescue.ts` has the ways out for blocked texts.
 - `convergence.random.test.ts` runs several devices against the real routers and loses requests, answers
   and tabs. Run it after any change here, and keep a seed that failed as a fixed case.
 

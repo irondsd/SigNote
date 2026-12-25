@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/core';
 import { useTagCountBump } from '@/hooks/useTagMutations';
 import { useBurnArming } from '@/hooks/useBurnArming';
-import { isOnline } from '@/lib/connectivity';
 import { isInArchive, isSnoozeDue } from '@/lib/snooze';
 import type { CachedNote } from '@/lib/tiers';
 
@@ -49,8 +48,6 @@ export function useNoteModalMeta(
   save: (patch: MetaPatch) => Promise<unknown>,
   options?: {
     burnReady?: boolean;
-    /** Changes are kept while there is no connection, instead of failing. */
-    worksOffline?: boolean;
     startInHistory?: boolean;
   },
 ) {
@@ -114,20 +111,17 @@ export function useNoteModalMeta(
   };
 
   // First open of a note that came back from a snooze: make it an ordinary
-  // active note again. Skipped where that could only fail: the note then keeps
-  // its marker until it is next opened with a connection.
+  // active note again.
   const wokeRef = useRef(false);
   const saveRef = useRef(save);
-  const worksOffline = options?.worksOffline ?? false;
   useEffect(() => {
     saveRef.current = save;
   }, [save]);
   useEffect(() => {
     if (wokeRef.current || !returnedFromSnooze) return;
-    if (!worksOffline && !isOnline()) return;
     wokeRef.current = true;
     saveRef.current({ id: noteId, archived: false, snoozedUntil: null }).catch(() => {});
-  }, [noteId, returnedFromSnooze, worksOffline]);
+  }, [noteId, returnedFromSnooze]);
 
   const handleColorChange = (newColor: string | null) => {
     setColor(newColor);

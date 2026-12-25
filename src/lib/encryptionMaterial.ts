@@ -1,5 +1,10 @@
 import { trpcClient } from '@/lib/trpcClient';
-import { resolveMaterial, type MaterialCachePolicy, type StoredMaterial } from '@/lib/encryptionMaterialStore';
+import {
+  loadStoredMaterial,
+  resolveMaterial,
+  type MaterialCachePolicy,
+  type StoredMaterial,
+} from '@/lib/encryptionMaterialStore';
 
 const UNLOCK_MATERIAL_PRELOAD_TTL_MS = 60_000;
 
@@ -13,6 +18,21 @@ export class EncryptionMaterialUnavailableError extends Error {
   }
 }
 
+/** In memory only, for `materialInUse`. */
+let lastUsed: { userId: string; material: StoredMaterial } | null = null;
+
+/**
+ * What this device last unlocked the vault with, for the moment another device
+ * has replaced the keys and unsent changes still need the old ones.
+ */
+export async function materialInUse(userId: string): Promise<StoredMaterial | null> {
+  return lastUsed?.userId === userId ? lastUsed.material : loadStoredMaterial(userId);
+}
+
+export function forgetMaterialInUse(): void {
+  lastUsed = null;
+}
+
 /**
  * The one call that fetches unlock material, bound to the storage policy.
  *
@@ -23,7 +43,9 @@ export class EncryptionMaterialUnavailableError extends Error {
  */
 export async function fetchEncryptionMaterial(policy: MaterialCachePolicy): Promise<StoredMaterial> {
   try {
-    return await resolveMaterial(() => trpcClient.encryption.material.query(), policy);
+    const material = await resolveMaterial(() => trpcClient.encryption.material.query(), policy);
+    if (policy.userId) lastUsed = { userId: policy.userId, material };
+    return material;
   } catch (error) {
     throw new EncryptionMaterialUnavailableError(error);
   }

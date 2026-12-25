@@ -2,7 +2,10 @@ import type { CachedNote, CachedSealNote, Tier } from '@/lib/tiers';
 
 /** A note of any tier, as lists show it. */
 export type Row = Omit<CachedNote, 'content'> &
-  Partial<Pick<CachedNote, 'content'> & Pick<CachedSealNote, 'encryptedBody' | 'wrappedNoteKey'>>;
+  Partial<Pick<CachedNote, 'content'> & Pick<CachedSealNote, 'encryptedBody' | 'wrappedNoteKey'>> & {
+    /** Only on this device: the body is of this encryption generation, whose keys have been replaced. */
+    outdated?: number;
+  };
 
 /** What `contentRev` watches over: the title, and the body in the form its tier has. */
 export type NoteText = Partial<Pick<Row, 'title' | 'content' | 'encryptedBody' | 'wrappedNoteKey' | 'fileIds'>>;
@@ -14,7 +17,11 @@ export type Change =
   | { kind: 'create'; note: NoteText & Pick<Row, 'title' | 'color' | 'pattern' | 'tags' | 'position'> }
   | { kind: 'content'; text: NoteText }
   /** Whether the note is there at all. */
-  | { kind: 'delete' }
+  | {
+      kind: 'delete';
+      /** Blocked changes that go with the note. They come back if it stays after all. */
+      aside?: PendingOp[];
+    }
   | { kind: 'restore' }
   /** Where it is kept. `position` is where ending a snooze puts it, until the server says so itself. */
   | { kind: 'archived'; archived: boolean }
@@ -36,9 +43,12 @@ export type Problem = {
    * - `refused`: the server will not take it as it is.
    * - `moved`: the note has gone up a tier, where this text may not follow unencrypted.
    * - `erased`: the server does not know the note, nor why.
+   * - `outdated`: encrypted with keys that have been replaced since.
    */
-  reason: 'refused' | 'moved' | 'erased';
+  reason: 'refused' | 'moved' | 'erased' | 'outdated';
   message?: string;
+  /** With `outdated`: the encryption generation that can read it. */
+  generation?: number;
 };
 
 /** A change on its way to the server. */
@@ -68,6 +78,8 @@ export type NoteQueue = {
   /** The note without these changes, as the server last had it. Null if it never did. */
   confirmed: Row | null;
   ops: PendingOp[];
+  /** Secrets and Seals: the encryption generation of all ciphertext in here, `outdated` changes aside. */
+  generation?: number;
 };
 
 /** What an editor knows about the text it started from. */

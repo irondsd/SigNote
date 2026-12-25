@@ -33,15 +33,14 @@ export function NoteModal({ note, onClose, cardRect, startInHistory }: NoteModal
   const [savedContent, setSavedContent] = useState(note.content);
   const [promotionOpen, setPromotionOpen] = useState(false);
 
-  const deleteNote = useDeleteNote();
-  const undeleteNote = useUndeleteNote();
-  const updateNote = useUpdateNote();
-  const createNote = useCreateNote();
+  const deleteNote = useDeleteNote('notes');
+  const undeleteNote = useUndeleteNote('notes');
+  const updateNote = useUpdateNote('notes');
+  const createNote = useCreateNote('notes');
   const promoteNote = usePromoteNoteToSecret();
 
-  const textSource = useTextSource(note);
+  const textSource = useTextSource('notes', note);
   const meta = useNoteModalMeta(note, (patch) => updateNote.mutateAsync({ ...patch, note }), {
-    worksOffline: true,
     startInHistory,
   });
   const { noteId, editing, setEditing, title, setTitle, savedTitle, setSavedTitle, color, pattern, tags } = meta;

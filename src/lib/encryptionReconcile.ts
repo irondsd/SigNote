@@ -18,7 +18,9 @@
 
 import { clearDeviceShare } from '@/lib/crypto';
 import { SOFT_LOCK_TS_KEY } from '@/config/constants';
+import { forgetMaterialInUse, materialInUse } from '@/lib/encryptionMaterial';
 import { clearStoredMaterial } from '@/lib/encryptionMaterialStore';
+import { keepKeysForChanges } from '@/lib/sync/client';
 import { announceVaultRemoval, removeVault } from '@/lib/otpStore';
 import { loadDrafts, clearDraft } from '@/lib/draft';
 import { queryCacheStorage } from '@/lib/idb';
@@ -113,6 +115,10 @@ export async function reconcileToGeneration({
   await step(queryClient.cancelQueries());
   queryClient.clear();
 
+  // Unsent changes stay. Those encrypted with the old keys can still be opened
+  // with the old passphrase, if this device had what goes with it.
+  await step(materialInUse(userId).then((material) => keepKeysForChanges(userId, material)));
+  forgetMaterialInUse();
   await step(clearStoredMaterial(userId));
 
   if (!keepAuthenticator) {

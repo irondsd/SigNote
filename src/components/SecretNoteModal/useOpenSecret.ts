@@ -6,7 +6,8 @@ import { useProtectedAction } from '@/hooks/useProtectedAction';
 import { decryptSecretBody } from '@/lib/crypto';
 import type { CachedSecretNote } from '@/lib/tiers';
 
-type OpenSecret = { note: CachedSecretNote; content: string };
+type Options = { history?: boolean };
+type OpenSecret = { note: CachedSecretNote; content: string } & Options;
 
 /**
  * Opens a Secret from a list: gets the MEK however it can, then decrypts.
@@ -18,18 +19,19 @@ type OpenSecret = { note: CachedSecretNote; content: string };
 export function useOpenSecret({ onUndecryptable }: { onUndecryptable?: () => void } = {}) {
   const [opened, setOpened] = useState<OpenSecret | null>(null);
   // Which card was clicked: the MEK may take a passphrase to arrive.
-  const requestedRef = useRef<CachedSecretNote | null>(null);
+  const requestedRef = useRef<({ note: CachedSecretNote } & Options) | null>(null);
 
   const openRequested = async (mek: CryptoKey) => {
-    const note = requestedRef.current;
+    const requested = requestedRef.current;
     requestedRef.current = null;
-    if (!note) return;
+    if (!requested) return;
+    const { note } = requested;
     if (!note.encryptedBody) {
-      setOpened({ note, content: '' });
+      setOpened({ ...requested, content: '' });
       return;
     }
     try {
-      setOpened({ note, content: await decryptSecretBody(mek, note.encryptedBody) });
+      setOpened({ ...requested, content: await decryptSecretBody(mek, note.encryptedBody) });
     } catch {
       toast.error('Could not decrypt this Secret. Lock and unlock your vault, then try again.');
       onUndecryptable?.();
@@ -37,8 +39,8 @@ export function useOpenSecret({ onUndecryptable }: { onUndecryptable?: () => voi
   };
   const { run, passphraseDialog } = useProtectedAction({ open: openRequested });
 
-  const open = (note: CachedSecretNote) => {
-    requestedRef.current = note;
+  const open = (note: CachedSecretNote, options?: Options) => {
+    requestedRef.current = { note, ...options };
     return run('open');
   };
   const close = useCallback(() => setOpened(null), []);

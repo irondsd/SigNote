@@ -3,8 +3,22 @@ import { v7 as uuidv7 } from 'uuid';
 import type { Tier } from '@/lib/tiers';
 import { classifyFailure } from './classifyFailure';
 import type { Outbox } from './outbox';
-import { addOp, block, createAsEdit, discard, markFailed, markSent, settle, unblock, type NewOp } from './queue';
-import type { Answer, Change, NoteQueue, PendingOp, Problem, Row, TextSource } from './types';
+import {
+  addOp,
+  block,
+  createAsEdit,
+  discard,
+  markFailed,
+  markSent,
+  outdate,
+  recreate,
+  rewrite,
+  settle,
+  supersede,
+  unblock,
+  type NewOp,
+} from './queue';
+import type { Answer, Change, NoteQueue, NoteText, PendingOp, Problem, Row, TextSource } from './types';
 
 /**
  * One account's unsent changes: takes them in, keeps them on disk, and sends
@@ -31,6 +45,8 @@ export type SyncDeps = {
   /** Runs `work` while no other tab does. */
   exclusively?: (work: () => Promise<void>) => Promise<void>;
   isOnline?: () => boolean;
+  /** The account's encryption generation, as far as this device knows. */
+  generation?: () => number;
   /** Runs in every tab, before the changes in question leave `queues()`. */
   onEvent?: (event: SyncEvent) => void | Promise<void>;
   /** The account's other tabs. */
@@ -47,6 +63,8 @@ export type AddInput = {
   from?: TextSource;
   /** For an editor that has to refer to this change before it is stored. */
   id?: string;
+  /** The generation of the keys that the text of a Secret or Seal was encrypted with. */
+  generation?: number;
 };
 
 export class PendingChangesError extends Error {
@@ -59,7 +77,7 @@ export class PendingChangesError extends Error {
 export type SyncEngine = ReturnType<typeof createSync>;
 
 type NoteRef = Pick<NoteQueue, 'tier' | 'noteId'>;
-type Unsaved = NewOp & NoteRef & { note: Row | null };
+type Unsaved = NewOp & NoteRef & { note: Row | null; generation?: number };
 
 const isOf =
   ({ tier, noteId }: NoteRef) =>
@@ -74,6 +92,7 @@ export function createSync({
   send,
   exclusively = (work) => work(),
   isOnline = () => true,
+  generation = () => 0,
   onEvent,
   channel,
 }: SyncDeps) {
@@ -89,8 +108,12 @@ export function createSync({
   let reads = 0;
   let lastRead = 0;
 
-  const take = (queue: NoteQueue, { note, ...op }: Unsaved): NoteQueue =>
-    addOp(queue.ops.length === 0 ? { ...queue, confirmed: note } : queue, op, landedAs);
+  const take = (queue: NoteQueue, { note, generation: madeWith, ...op }: Unsaved): NoteQueue => {
+    const current = supersede(queue.ops.length === 0 ? { ...queue, confirmed: note } : queue, generation());
+    const next = addOp(current, op, landedAs);
+    const isOutdated = op.tier !== 'notes' && madeWith !== undefined && madeWith !== current.generation;
+    return isOutdated ? outdate(next, op.id, madeWith) : next;
+  };
 
   const publish = () => {
     let next = onDisk;
@@ -161,11 +184,15 @@ export function createSync({
       if (!queue || stopped || !isOnline()) break;
 
       const { tier, noteId } = queue;
-      const [op] = (await outbox.update(queue, (now) => markSent(now, queue.ops[0].id))).ops;
-      // Altered by another tab in between.
+      const marked = await outbox.update(queue, (now) => markSent(supersede(now, generation()), queue.ops[0].id));
+      const [op] = marked.ops;
+      if (op?.problem?.reason === 'outdated') await tell({ type: 'blocked', tier, noteId, problem: op.problem });
+      // Altered by another tab in between, or outdated.
       if (op?.state !== 'sent') continue;
       // Someone else may be signed in by now.
       if (stopped) break;
+      // Or the keys have been replaced, and the request would claim to know the new ones.
+      if (tier !== 'notes' && marked.generation !== generation()) continue;
 
       let answer: Answer;
       try {
@@ -243,8 +270,9 @@ export function createSync({
    * Resolves once the change is safe: on disk, or, where the disk refuses, with
    * the server. Rejects if it is in neither place, and then it is not shown either.
    */
-  const add = async ({ tier, noteId, change, note = null, from, id = uuidv7() }: AddInput): Promise<void> => {
-    const op: Unsaved = { tier, noteId, change, from, id, editedAt: new Date().toISOString(), note: unmarked(note) };
+  const add = async ({ note = null, id = uuidv7(), ...input }: AddInput): Promise<void> => {
+    const { tier, noteId } = input;
+    const op: Unsaved = { ...input, id, editedAt: new Date().toISOString(), note: unmarked(note) };
     unsaved = [...unsaved, op];
     publish();
     try {
@@ -269,7 +297,7 @@ export function createSync({
     const { tier, noteId } = unsavedOp;
     const queue = take({ userId, tier, noteId, confirmed: null, ops: [] }, unsavedOp);
     const [op] = queue.ops;
-    if (!op || !isOnline()) throw new PendingChangesError();
+    if (!op || op.state === 'blocked' || !isOnline()) throw new PendingChangesError();
     const answer = await send(queue, op);
     if (answer.outcome === 'gone') throw new PendingChangesError();
     await tell({ type: 'answered', tier, noteId, op, answer, landed: settle(queue, op.id, answer, uuidv7).landed });
@@ -299,6 +327,16 @@ export function createSync({
       await alter(note, (queue) => unblock(queue, opId));
       await push();
     },
+    /** Creates a note anew that the server does not know any more. */
+    async recreate(note: NoteRef, opId: string): Promise<void> {
+      await alter(note, (queue) => recreate(queue, opId, uuidv7));
+      await push();
+    },
+    /** Replaces a text that was encrypted with earlier keys. */
+    async rewrite(note: NoteRef, opId: string, text: NoteText): Promise<void> {
+      await alter(note, (queue) => rewrite(supersede(queue, generation()), opId, text));
+      await push();
+    },
     /** Gives up a change that has certainly not been applied. */
     discard: (note: NoteRef, opId: string) => alter(note, (queue) => discard(queue, opId)),
 
@@ -311,10 +349,10 @@ export function createSync({
       if (await waiting()) throw new PendingChangesError();
     },
 
-    /** Forgets everything unsent, on an explicit sign-out. */
-    async clear(): Promise<void> {
-      unsaved = [];
-      await outbox.clear(userId);
+    /** Forgets everything unsent, or that of some tiers. */
+    async clear(tiers?: readonly Tier[]): Promise<void> {
+      unsaved = unsaved.filter(({ tier }) => tiers && !tiers.includes(tier));
+      await outbox.clear(userId, tiers);
       await reload();
       channel?.post({ userId });
     },

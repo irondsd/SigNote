@@ -143,6 +143,7 @@ export function usePromoteSecretToSeal() {
     mutationFn: ({ id, mek, onProgress }: PromotionInput) =>
       queueTierWrite('secrets', id, async () => {
         onProgress?.('Preparing secret…');
+        await settleNote('secrets', id);
         const prepared = await trpcClient.promotions.prepareSecret.query({ id });
         const ciphertext = [
           prepared.secret.encryptedBody,

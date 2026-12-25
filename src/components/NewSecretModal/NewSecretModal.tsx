@@ -7,10 +7,9 @@ import { useEncryption } from '@/contexts/EncryptionContext';
 import { FileEncryptionProvider } from '@/contexts/FileEncryptionContext';
 import { useEncryptedCreate } from '@/hooks/useEncryptedCreate';
 import { useNewNoteForm } from '@/hooks/useNewNoteForm';
-import { useCreateSecret } from '@/hooks/useSecretMutations';
-import { encryptSecretBody } from '@/lib/crypto';
+import { useCreateNote } from '@/hooks/useNoteMutations';
 import type { DraftContent } from '@/lib/draft';
-import { extractFileIds } from '@/lib/fileIds';
+import { sealSecret } from '@/lib/sync/sealed';
 
 type NewSecretModalProps = {
   onClose: () => void;
@@ -20,18 +19,15 @@ type NewSecretModalProps = {
 export function NewSecretModal({ onClose, initialContent }: NewSecretModalProps) {
   const { mek, phase } = useEncryption();
   const form = useNewNoteForm({ type: 'secret', onClose, initialContent, mek });
-  const createSecret = useCreateSecret();
+  const createSecret = useCreateNote('secrets');
 
   const { handleSave, saving, passphraseDialog } = useEncryptedCreate({
     form,
     onClose,
     submit: async ({ title, content }, currentMek) => {
       const { color, pattern, tags } = form;
-      const encryptedBody = content ? await encryptSecretBody(currentMek, content) : null;
-      const fileIds = extractFileIds(content);
-      form.save(() => createSecret.mutateAsync({ title, encryptedBody, color, pattern, fileIds, tags }), {
-        showProgress: fileIds.length > 0,
-      });
+      const body = await sealSecret(currentMek, content);
+      form.save(() => createSecret.mutateAsync({ title, ...body, color, pattern, tags }));
     },
   });
 

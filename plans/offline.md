@@ -12,7 +12,7 @@ Tick a step when it is done and tested, and write down here anything that turned
 | [0. Safe ground](#phase-0-safe-ground)                       | Offline reading that never wipes itself or misleads; test tools | M    | done   |
 | [1. Server protocol](#phase-1-server-protocol)               | Nothing visible: safe retries, conflict detection, change feed  | L    | done   |
 | [2. Notes offline](#phase-2-notes-offline)                   | Create, edit, organise and delete Notes offline                 | L    | done   |
-| [3. Secrets and Seals offline](#phase-3-secrets-and-seals)   | The same for the encrypted tiers                                | M    | –      |
+| [3. Secrets and Seals offline](#phase-3-secrets-and-seals)   | The same for the encrypted tiers                                | M    | done   |
 | [4. Everything on the device](#phase-4-everything-on-device) | Every note readable offline, search, archive, tag filters       | L    | –      |
 | [5. Tags offline](#phase-5-tags)                             | Create, rename, recolour and delete tags                        | S    | –      |
 | [6. Attachments offline](#phase-6-attachments)               | Open and add files                                              | L    | –      |
@@ -365,23 +365,36 @@ The first phase the user notices, and the one that answers the original request.
 
 ### Phase 3: Secrets and Seals
 
-- [ ] **3.1 Metadata and deletion.** No key needed, so the same as for Notes.
-- [ ] **3.2 Content.** Encrypt first, then queue. Needs an unlocked vault. After an offline reload that
-      is possible only with "Unlock without a network" on; otherwise explain it and point to the setting.
-      Remove the two-step creation of Seals: with an id from the browser, one write is enough. Do this
-      first: two devices that both give an empty Seal its key would leave a version nobody can read.
-- [ ] **3.3 Key changes.** Queued ciphertext is useless once the key it was made with is replaced.
-  - The wizard on _this_ device sends everything first and does not start otherwise. The outbox joins
-    `scanDrafts` and the draft freeze.
-  - On _another_ device `reconcileToGeneration` must not delete the outbox. Notes and metadata hold no
-    ciphertext and are sent under the new generation. Queued Secret and Seal bodies are re-encrypted if
-    this device can still get the old key (vault open, or old passphrase and stored material).
-    Otherwise they are listed as unreadable, by title, until the user dismisses them.
-  - Never relabel old ciphertext with a new generation: that is what the generation check is there for.
+- [x] **3.1 Metadata and deletion.** No key needed, so the same as for Notes, with the vault locked too.
+- [x] **3.2 Content.** Encrypted first (`src/lib/sync/sealed.ts`), then queued. After an offline reload that
+      is possible only with "Unlock without a network" on; otherwise the unlock dialog says so. A Seal is
+      created in one write.
+- [x] **3.3 Key changes.** Queued ciphertext is useless once the key it was made with is replaced. The
+      wizard on _this_ device sends everything first and does not start otherwise. On _another_ device the
+      outbox stays, and `supersede` sets aside what was encrypted with the old keys.
 
-**Tests.** Unit: extend the convergence test with ciphertext and a key change in the middle; nothing in
-`signote-sync` contains the plaintext of a Secret or Seal. E2E: create and edit both offline, locked and
-unlocked; change keys on one device while another has unsent changes. All `rotation*` specs.
+**Tests.** `convergence.random.test.ts` runs with Notes and with Secrets, whose keys are replaced now and
+then: no text of an earlier generation may arrive at the server. `keyChange`, `sealed` and `rescue` have the
+rules by themselves. E2E: `offline-sealed.spec.ts`. `save-failure` and `optimistic` changed on purpose: a
+Secret or Seal the server failed to save stays and waits, like a Note.
+
+**What turned out differently**
+
+- **Two devices that both give an empty Seal its key** now choose the same one: the first key is derived
+  from the vault's key and the Seal's id (`mintFirstSealKey`), and a Seal gets it when it is created.
+- **A queue knows its generation**, and so does the text of an editor (`AddInput.generation`). What does not
+  match is `blocked` as `outdated`, never sent. The engine checks once more right before sending, because
+  the number can change in between.
+- **Outdated texts can be opened with the old passphrase** if this device had what goes with it, that is,
+  with "Unlock without a network" on. It is kept (`oldKeys`) only as long as there is such a text. The
+  session usually ends with the key change, so the end of a session leaves it alone too as long as there
+  are unsent changes to Secrets or Seals. Without it the change is listed by title until it is discarded.
+- **An edit follows its Note to the Secrets** after asking for the passphrase, and an edit of a Secret that
+  became a Seal can stay as a Secret of its own.
+- What an erased note leaves behind is saved again under the same id, not as a new note.
+
+**Known limit.** Erasing the encryption profile and setting up a new one does not change the generation. If
+another device still has unsent Secrets of the erased vault, they arrive and nobody can read them.
 
 ### Phase 4: everything on device
 

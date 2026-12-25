@@ -9,6 +9,7 @@ jest.mock('next/navigation', () => ({ useRouter: jest.fn() }));
 jest.mock('next-auth/react', () => ({
   useSession: () => ({ status: 'authenticated', data: { user: { id: 'user' } } }),
 }));
+jest.mock('@/lib/sync/client', () => ({ settleNote: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/trpcClient', () => ({
   trpcClient: {
     promotions: {
@@ -18,6 +19,7 @@ jest.mock('@/lib/trpcClient', () => ({
   },
 }));
 
+import { settleNote } from '@/lib/sync/client';
 import { trpcClient } from '@/lib/trpcClient';
 import { usePromoteSecretToSeal } from '@/hooks/usePromotions';
 import { useRouter } from 'next/navigation';
@@ -73,6 +75,8 @@ it('waits for the source version query to be cancelled before promotion starts',
     finishCancellation();
     await promotion;
   });
+  // What this device has not sent yet has to be a part of what moves.
+  expect(settleNote).toHaveBeenCalledWith('secrets', 'secret-id');
   expect(prepareSecret).toHaveBeenCalledWith({ id: 'secret-id' });
   expect(commitPromotion).toHaveBeenCalledTimes(1);
 

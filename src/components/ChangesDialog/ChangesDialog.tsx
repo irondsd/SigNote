@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useId, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 
 import {
@@ -13,17 +13,20 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import { useCreateNote } from '@/hooks/useNoteMutations';
+import { PassphraseField } from '@/components/PromotionDialog/PassphraseField';
+import { useOneTimeVaultKey } from '@/hooks/useOneTimeVaultKey';
 import { usePendingQueues } from '@/hooks/usePendingChanges';
 import { applyOps } from '@/lib/sync/applyPending';
-import { discardChange, retryChange } from '@/lib/sync/client';
+import { discardChange, recreateNote, retryChange } from '@/lib/sync/client';
+import { canReopen, followToSecrets, keepAsNewSecret, reopenChange, textOfChange } from '@/lib/sync/rescue';
 import type { NoteQueue, PendingOp, Problem } from '@/lib/sync/types';
 import { sanitizeNoteHtml } from '@/lib/sanitizeNoteHtml';
 
 const REASONS: Record<Problem['reason'], string> = {
   refused: 'The server did not accept this change.',
-  moved: 'This note was moved to Secrets on another device. Your edit is not encrypted, so it was not sent there.',
+  moved: 'This note was moved up a tier on another device. Your edit was made for the old place, so it was not sent.',
   erased: 'This note no longer exists in your account.',
+  outdated: 'Your encryption keys were replaced on another device before this was sent.',
 };
 
 function plainText(html: string): string {
@@ -33,16 +36,41 @@ function plainText(html: string): string {
   return element.textContent?.trim() ?? '';
 }
 
-const titleIn = (op: PendingOp) =>
-  op.kind === 'content' ? op.text.title : op.kind === 'create' ? op.note.title : undefined;
-const bodyIn = (op: PendingOp) =>
-  op.kind === 'content' ? op.text.content : op.kind === 'create' ? op.note.content : undefined;
+type Rescue = { label: string; run: () => Promise<void> } | { label: string; needs: 'key' | 'oldKey' } | null;
+
+/** What can be done with a blocked change besides giving it up. */
+function useRescue(queue: NoteQueue, op: PendingOp): Rescue {
+  const reason = op.problem?.reason ?? 'refused';
+  const [reopenable, setReopenable] = useState(false);
+  useEffect(() => {
+    let active = true;
+    if (reason === 'outdated') void canReopen(queue, op).then((can) => active && setReopenable(can));
+    return () => {
+      active = false;
+    };
+  }, [op, queue, reason]);
+
+  switch (reason) {
+    case 'refused':
+      return { label: 'Try again', run: () => retryChange(queue, op.id) };
+    case 'erased':
+      return { label: 'Save it again', run: () => recreateNote(queue, op.id) };
+    case 'moved':
+      return queue.tier === 'notes'
+        ? { label: 'Add to the Secret', needs: 'key' }
+        : { label: 'Save as a new Secret', run: () => keepAsNewSecret(queue, op) };
+    case 'outdated':
+      return reopenable ? { label: 'Open with the old passphrase', needs: 'oldKey' } : null;
+  }
+}
 
 function BlockedChange({ queue, op }: { queue: NoteQueue; op: PendingOp }) {
   const [busy, setBusy] = useState(false);
-  const createNote = useCreateNote();
-  const title = titleIn(op) ?? applyOps(queue.confirmed, queue.ops, queue.noteId)?.title ?? '';
-  const body = bodyIn(op);
+  const [askingKey, setAskingKey] = useState(false);
+  const rescue = useRescue(queue, op);
+  const text = textOfChange(op);
+  const title = text?.title ?? applyOps(queue.confirmed, queue.ops, queue.noteId)?.title ?? '';
+  const body = queue.tier === 'notes' ? text?.content : undefined;
   const reason = op.problem?.reason ?? 'refused';
 
   const act = async (work: () => Promise<unknown>) => {
@@ -59,55 +87,132 @@ function BlockedChange({ queue, op }: { queue: NoteQueue; op: PendingOp }) {
   return (
     <li className="rounded-md border border-border p-3 text-sm" data-testid="blocked-change">
       <p className="font-medium">{title.trim() || 'Untitled'}</p>
-      <p className="mt-1 text-muted-foreground">{REASONS[reason]}</p>
+      <p className="mt-1 text-muted-foreground">
+        {REASONS[reason]}
+        {reason === 'outdated' && !rescue && ' This device no longer has what is needed to read it.'}
+      </p>
       {body !== undefined && (
         <p className="mt-2 max-h-28 overflow-y-auto whitespace-pre-wrap break-words">{plainText(body)}</p>
       )}
-      <div className="mt-3 flex flex-wrap gap-2">
-        {reason === 'refused' ? (
-          <Button size="sm" disabled={busy} onClick={() => void act(() => retryChange(queue, op.id))}>
-            Try again
-          </Button>
-        ) : (
-          body !== undefined && (
+      {askingKey && rescue && 'needs' in rescue ? (
+        <RescueForm
+          queue={queue}
+          op={op}
+          needsOldKey={rescue.needs === 'oldKey'}
+          onCancel={() => setAskingKey(false)}
+        />
+      ) : (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {rescue && (
             <Button
               size="sm"
               disabled={busy}
+              onClick={() => ('run' in rescue ? void act(rescue.run) : setAskingKey(true))}
+            >
+              {rescue.label}
+            </Button>
+          )}
+          {body !== undefined && (
+            <Button
+              size="sm"
+              variant="outline"
               onClick={() =>
                 void act(async () => {
-                  await createNote.mutateAsync({ title, content: body });
-                  await discardChange(queue, op.id);
+                  await navigator.clipboard.writeText(`${title}\n\n${plainText(body)}`.trim());
+                  toast.success('Copied');
                 })
               }
             >
-              Save as a new note
+              Copy text
             </Button>
-          )
-        )}
-        {body !== undefined && (
+          )}
           <Button
             size="sm"
-            variant="outline"
-            onClick={() =>
-              void act(async () => {
-                await navigator.clipboard.writeText(`${title}\n\n${plainText(body)}`.trim());
-                toast.success('Copied');
-              })
-            }
+            variant="destructive"
+            disabled={busy}
+            onClick={() => void act(() => discardChange(queue, op.id))}
           >
-            Copy text
+            Discard
           </Button>
-        )}
-        <Button
-          size="sm"
-          variant="destructive"
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** Asks for what it takes to encrypt a change with the keys of today. */
+function RescueForm({
+  queue,
+  op,
+  needsOldKey,
+  onCancel,
+}: {
+  queue: NoteQueue;
+  op: PendingOp;
+  needsOldKey: boolean;
+  onCancel: () => void;
+}) {
+  const oldId = useId();
+  const currentId = useId();
+  const vaultKey = useOneTimeVaultKey();
+  const [oldPassphrase, setOldPassphrase] = useState('');
+  const [passphrase, setPassphrase] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const isComplete = (!needsOldKey || oldPassphrase) && (!vaultKey.needsPassphrase || passphrase);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const mek = await vaultKey.acquire(passphrase);
+      if (needsOldKey) await reopenChange(queue, op, { oldPassphrase, mek });
+      else await followToSecrets(queue, op, mek);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'That did not work. Nothing was removed.');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="mt-3 grid gap-3" onSubmit={(event) => void submit(event)}>
+      {needsOldKey && (
+        <PassphraseField
+          id={oldId}
+          label="Passphrase before the key change"
+          value={oldPassphrase}
+          onChange={setOldPassphrase}
+          autoComplete="current-password"
           disabled={busy}
-          onClick={() => void act(() => discardChange(queue, op.id))}
-        >
-          Discard
+          autoFocus
+        />
+      )}
+      {vaultKey.needsPassphrase && (
+        <PassphraseField
+          id={currentId}
+          label={needsOldKey ? 'Passphrase now' : 'Passphrase'}
+          value={passphrase}
+          onChange={setPassphrase}
+          autoComplete="current-password"
+          disabled={busy}
+          autoFocus={!needsOldKey}
+        />
+      )}
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
+      <div className="flex gap-2">
+        <Button size="sm" type="submit" disabled={busy || !vaultKey.isReady || !isComplete}>
+          {busy ? 'Encrypting…' : 'Encrypt and send'}
+        </Button>
+        <Button size="sm" type="button" variant="outline" disabled={busy} onClick={onCancel}>
+          Cancel
         </Button>
       </div>
-    </li>
+    </form>
   );
 }
 

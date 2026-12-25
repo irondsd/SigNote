@@ -13,16 +13,16 @@ import { useCloseOnLock } from '@/hooks/useCloseOnLock';
 import { useDecryptedVersions } from '@/hooks/useDecryptedVersions';
 import { useDraftRecovery } from '@/hooks/useDraftRecovery';
 import { useNoteModalMeta } from '@/hooks/useNoteModalMeta';
+import { useCreateNote, useDeleteNote, useTextSource, useUndeleteNote, useUpdateNote } from '@/hooks/useNoteMutations';
 import { usePromoteSecretToSeal } from '@/hooks/usePromotions';
 import { useProtectedAction } from '@/hooks/useProtectedAction';
 import { filesUnreported, useReportFiles } from '@/hooks/useReportFiles';
-import { useCreateSecret, useDeleteSecret, useUndeleteSecret, useUpdateSecret } from '@/hooks/useSecretMutations';
 import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
 import { useVersions, type PlainVersion } from '@/hooks/useVersions';
-import { decryptSecretBody, encryptSecretBody } from '@/lib/crypto';
+import { decryptSecretBody } from '@/lib/crypto';
 import { deleteNoteWithUndo } from '@/lib/deleteNoteWithUndo';
-import { extractFileIds } from '@/lib/fileIds';
 import { getNoteSaveError } from '@/lib/noteSaveValidation';
+import { sealSecret } from '@/lib/sync/sealed';
 import type { CachedSecretNote } from '@/lib/tiers';
 import type { EncryptedPayload } from '@/types/crypto';
 
@@ -35,28 +35,27 @@ type SecretNoteModalProps = {
   note: CachedSecretNote;
   decryptedContent: string;
   onClose: () => void;
+  startInHistory?: boolean;
 };
 
-/** An empty body is stored as no body at all, not as encrypted nothing. */
-const encryptBody = async (mek: CryptoKey, content: string) =>
-  content.trim() ? encryptSecretBody(mek, content) : null;
-
-export function SecretNoteModal({ note, decryptedContent, onClose }: SecretNoteModalProps) {
+export function SecretNoteModal({ note, decryptedContent, onClose, startInHistory }: SecretNoteModalProps) {
   const { mek, phase } = useEncryption();
   const [content, setContent] = useState(decryptedContent);
   // The body as last saved. Ticking a checkbox saves without entering edit
   // mode, so this moves on its own rather than following the `note` prop.
   const savedContentRef = useRef(decryptedContent);
+  const savedBodyRef = useRef(note.encryptedBody);
   const [saving, setSaving] = useState(false);
   const [promotionOpen, setPromotionOpen] = useState(false);
 
-  const deleteSecret = useDeleteSecret();
-  const undeleteSecret = useUndeleteSecret();
-  const updateSecret = useUpdateSecret();
-  const createSecret = useCreateSecret();
+  const deleteSecret = useDeleteNote('secrets');
+  const undeleteSecret = useUndeleteNote('secrets');
+  const updateSecret = useUpdateNote('secrets');
+  const createSecret = useCreateNote('secrets');
   const promoteSecret = usePromoteSecretToSeal();
 
-  const meta = useNoteModalMeta(note, updateSecret.mutateAsync);
+  const textSource = useTextSource('secrets', note);
+  const meta = useNoteModalMeta(note, (patch) => updateSecret.mutateAsync({ ...patch, note }), { startInHistory });
   const { noteId, editing, setEditing, title, setTitle, savedTitle, setSavedTitle, color, pattern, tags } = meta;
 
   const isDirty = editing && (title !== savedTitle || content !== savedContentRef.current);
@@ -90,14 +89,14 @@ export function SecretNoteModal({ note, decryptedContent, onClose }: SecretNoteM
     }
     setSaving(true);
     try {
-      const encryptedBody = await encryptBody(currentMek, content);
-      const fileIds = extractFileIds(content);
+      const body = await sealSecret(currentMek, content);
       recovery.save(
-        () => updateSecret.mutateAsync({ id: noteId, title, encryptedBody, fileIds }),
+        () => updateSecret.mutateAsync({ id: noteId, note, title, ...body, ...textSource.replace() }),
         () => setEditing(true),
         () => {
           setSavedTitle(title);
           savedContentRef.current = content;
+          savedBodyRef.current = body.encryptedBody;
         },
       );
       meta.finishEditing();
@@ -132,12 +131,11 @@ export function SecretNoteModal({ note, decryptedContent, onClose }: SecretNoteM
     setContent(html);
     if (editing || !mek) return;
     recovery.save(
-      async () =>
-        updateSecret.mutateAsync({
-          id: noteId,
-          encryptedBody: await encryptBody(mek, html),
-          fileIds: extractFileIds(html),
-        }),
+      async () => {
+        const body = await sealSecret(mek, html);
+        await updateSecret.mutateAsync({ id: noteId, note, ...body, ...textSource.replace() });
+        savedBodyRef.current = body.encryptedBody;
+      },
       () => setEditing(true),
       () => {
         savedContentRef.current = html;
@@ -150,27 +148,23 @@ export function SecretNoteModal({ note, decryptedContent, onClose }: SecretNoteM
     meta.applyRestoredTitle(version.title);
     setContent(version.content);
     savedContentRef.current = version.content;
+    textSource.restored();
   };
 
   const handleDuplicate = (version: { title: string; content: string }) => {
     void execute(async (currentMek) => {
-      const encryptedBody = await encryptBody(currentMek, version.content);
-      createSecret.mutate({
-        title: version.title,
-        encryptedBody,
-        color,
-        pattern,
-        fileIds: extractFileIds(version.content),
-      });
+      const body = await sealSecret(currentMek, version.content);
+      createSecret.mutate({ title: version.title, ...body, color, pattern });
     });
   };
 
   const handleDelete = () => {
+    const current = { ...note, title: savedTitle, encryptedBody: savedBodyRef.current, ...meta.saved };
     deleteNoteWithUndo(
       'Secret',
-      () => deleteSecret.mutate(noteId),
+      () => deleteSecret.mutate({ id: noteId, note: current, from: textSource.current() }),
       onClose,
-      () => undeleteSecret.mutate({ id: noteId, note }),
+      () => undeleteSecret.mutate({ id: noteId, note: current }),
     );
   };
 

@@ -22,6 +22,13 @@ function without(ops: PendingOp[], op: PendingOp, base: Base): PendingOp[] {
 
 const withOps = (queue: NoteQueue, ops: PendingOp[]): NoteQueue => ({ ...queue, ops });
 
+/** Every change, also those that only wait to see whether the note is deleted. */
+export const everyOp = ({ ops }: NoteQueue): PendingOp[] =>
+  ops.flatMap((op) => (op.kind === 'delete' && op.aside ? [op, ...op.aside] : [op]));
+
+const withAside = (ops: PendingOp[], op: PendingOp): PendingOp[] =>
+  op.kind === 'delete' && op.aside ? [...op.aside, ...ops].sort((a, b) => (a.order < b.order ? -1 : 1)) : ops;
+
 export type NewOp = {
   change: Change;
   id: string;
@@ -69,13 +76,14 @@ export function addOp(
       // The server never hears of a note that came and went on this device.
       if (isUnsentCreate(first)) return withOps(queue, []);
       if (last?.kind === 'restore' && isOpen(last)) return withOps(queue, ops.slice(0, -1));
+      const aside = ops.filter((other) => other.state === 'blocked');
       const wanted = ops.filter((other) => other.state !== 'blocked');
-      const blocked = ops.find((other) => other.id === from.textOp && other.state === 'blocked');
+      const blocked = aside.find((other) => other.id === from.textOp);
       const base = blocked && typeof blocked.base === 'number' ? blocked.base : baseIn(wanted);
-      return withOps(queue, [...wanted, { ...op, ...change, base }]);
+      return withOps(queue, [...wanted, { ...op, ...change, base, ...(aside.length > 0 && { aside }) }]);
     }
     case 'restore':
-      if (last?.kind === 'delete' && isOpen(last)) return withOps(queue, ops.slice(0, -1));
+      if (last?.kind === 'delete' && isOpen(last)) return withOps(queue, withAside(ops.slice(0, -1), last));
       break;
     case 'content': {
       if (isUnsentCreate(first) && from.textOp === first.id) {
@@ -116,13 +124,65 @@ export function addOp(
   ]);
 }
 
+const textOfOp = (op: PendingOp): NoteText | null =>
+  op.kind === 'content' ? op.text : op.kind === 'create' ? op.note : null;
+
+const withText = (op: PendingOp, text: NoteText): PendingOp => {
+  if (op.kind === 'content') return { ...op, text };
+  return op.kind === 'create' ? { ...op, note: { ...op.note, ...text } } : op;
+};
+
+/** What a change is whose text was encrypted with the keys of `generation`, which are not the account's any more. */
+const asOutdated = (generation: number) => ({
+  state: 'blocked' as const,
+  problem: { reason: 'outdated' as const, generation },
+});
+export const outdate = (queue: NoteQueue, opId: string, generation: number): NoteQueue =>
+  updateOp(queue, opId, asOutdated(generation));
+
+/**
+ * Brings a Secret's or Seal's queue to the account's current keys. What was
+ * encrypted with earlier ones must never be sent as if it belonged to the new:
+ * nobody could read it again. Everything else stays as it is.
+ */
+export function supersede(queue: NoteQueue, generation: number): NoteQueue {
+  if (queue.tier === 'notes' || queue.generation === generation) return queue;
+  const { generation: before } = queue;
+  if (before === undefined) return { ...queue, generation };
+  const age = (op: PendingOp): PendingOp => {
+    if (op.kind === 'delete' && op.aside) return { ...op, aside: op.aside.map(age) };
+    const text = textOfOp(op);
+    if (!text || op.problem?.reason === 'outdated') return op;
+    if (text.encryptedBody) return { ...op, ...asOutdated(before) };
+    // The server has the Seal's key wrapped anew, and must keep that one.
+    return text.wrappedNoteKey ? withText(op, { ...text, wrappedNoteKey: undefined }) : op;
+  };
+  const { confirmed } = queue;
+  const aged = confirmed?.encryptedBody
+    ? { ...confirmed, outdated: confirmed.outdated ?? before }
+    : confirmed && { ...confirmed, wrappedNoteKey: undefined };
+  return { ...queue, generation, confirmed: aged, ops: queue.ops.map(age) };
+}
+
+/** Puts a readable text in the place of an outdated one. The id stays: if the server had it after all, it says so. */
+export const rewrite = (queue: NoteQueue, opId: string, text: NoteText): NoteQueue =>
+  withOps(
+    queue,
+    queue.ops.map((op) =>
+      op.id === opId ? { ...withText(op, text), state: 'queued', problem: undefined, failures: 0 } : op,
+    ),
+  );
+
 const updateOp = (queue: NoteQueue, opId: string, patch: Partial<Pick<PendingOp, 'state' | 'failures' | 'problem'>>) =>
   withOps(
     queue,
     queue.ops.map((op) => (op.id === opId ? { ...op, ...patch } : op)),
   );
 
-export const markSent = (queue: NoteQueue, opId: string) => updateOp(queue, opId, { state: 'sent' });
+export const markSent = (queue: NoteQueue, opId: string) =>
+  queue.ops.some(({ id, state }) => id === opId && state === 'blocked')
+    ? queue
+    : updateOp(queue, opId, { state: 'sent' });
 
 /** No usable answer: it may or may not have been applied, and is sent again as it is. */
 export const markFailed = (queue: NoteQueue, opId: string) =>
@@ -175,7 +235,8 @@ export function settle(queue: NoteQueue, opId: string, answer: Answer, newId: ()
   if (answer.outcome === 'gone') return { queue: noteGone(queue, op, answer.reason, newId) };
 
   const landed = op.kind === 'content' || op.kind === 'create' ? baseAfter(op, answer.note) : undefined;
-  const ops = without(queue.ops, op, landed ?? op.base ?? 0);
+  const left = without(queue.ops, op, landed ?? op.base ?? 0);
+  const ops = answer.outcome === 'lost' ? withAside(left, op) : left;
   // A repeated answer has no note if it has been removed since. The next change will be told why.
   const confirmed = answer.note ?? (ops.length > 0 ? applyOps(queue.confirmed, [op], queue.noteId) : null);
   return { queue: { ...queue, confirmed, ops }, landed };
@@ -202,38 +263,78 @@ function noteGone(queue: NoteQueue, op: PendingOp, reason: Answer['reason'], new
   const isReplaced = ({ id }: PendingOp) =>
     ops.some(({ kind, base }) => kind === 'content' && typeof base === 'object' && base.after === id);
   const edits = ops.filter((other) => (other.kind === 'content' || other.kind === 'create') && !isReplaced(other));
-  const textAfter = (edit?: PendingOp) => textOf(edit ? applyOps(confirmed, [edit], noteId)! : final);
+  /** The note with this one of its texts, even if that cannot be read here. */
+  const rowWith = (edit?: PendingOp): Row => {
+    if (!edit) return final;
+    const row = applyOps(confirmed, [{ ...edit, problem: undefined }], noteId)!;
+    return edit.problem?.reason === 'outdated' ? { ...row, outdated: edit.problem.generation } : row;
+  };
 
   // Nobody deleted it, as far as the server knows. If it once had the note, everything was erased.
   if (reason === 'moved' || (reason === 'unknown' && confirmed?.contentRev !== undefined)) {
     const problem: Problem = { reason: reason === 'moved' ? 'moved' : 'erased' };
-    const keep = (edit?: PendingOp) =>
-      add(
-        { kind: 'content', text: textAfter(edit) },
-        { base: 0, state: 'blocked', problem, editedAt: edit?.editedAt ?? op.editedAt },
-      );
+    const keep = (edit?: PendingOp) => {
+      const row = rowWith(edit);
+      const more = { base: 0, state: 'blocked' as const, problem, editedAt: edit?.editedAt ?? op.editedAt };
+      return add({ kind: 'content', text: textOf(row) }, { ...more, ...ageOf(row) });
+    };
     return withOps(queue, edits.length > 0 ? edits.map(keep) : [keep()]);
   }
 
-  const { color, pattern, tags, position, pinned, expiresAt, burnAfterReading, archived, snoozedUntil } = final;
   const [first, ...others] = edits;
-  const text = textAfter(first);
+  const source = rowWith(first);
   return {
     ...queue,
     confirmed: null,
-    ops: [
+    ops: creation(
+      { ...final, ...textOf(source), outdated: source.outdated },
+      add,
+      first?.editedAt ?? op.editedAt,
+      (create) => [
+        create,
+        ...others.map((edit) => {
+          const row = rowWith(edit);
+          return add({ kind: 'content', text: textOf(row) }, { base: 0, editedAt: edit.editedAt, ...ageOf(row) });
+        }),
+      ],
+    ),
+  };
+}
+
+/** A text under replaced keys may be kept, but not sent. */
+const ageOf = ({ outdated }: Row) => (outdated === undefined ? {} : asOutdated(outdated));
+
+/** The operations that make the note anew as it is. `withTexts` says where else its texts go. */
+function creation(
+  note: Row,
+  add: ReturnType<typeof replacing>,
+  editedAt: string,
+  withTexts: (create: PendingOp) => PendingOp[] = (create) => [create],
+): PendingOp[] {
+  const { color, pattern, tags, position, pinned, expiresAt, burnAfterReading, archived, snoozedUntil } = note;
+  return [
+    ...withTexts(
       add(
-        { kind: 'create', note: { ...text, title: text.title ?? '', color, pattern, tags, position } },
-        { editedAt: first?.editedAt ?? op.editedAt },
+        { kind: 'create', note: { ...textOf(note), title: note.title, color, pattern, tags, position } },
+        { editedAt, ...ageOf(note) },
       ),
-      ...others.map((edit) => add({ kind: 'content', text: textAfter(edit) }, { base: 0, editedAt: edit.editedAt })),
-      ...(archived
-        ? [add(snoozedUntil ? { kind: 'snooze', until: snoozedUntil } : { kind: 'archived', archived })]
-        : []),
-      ...(pinned || expiresAt || burnAfterReading
-        ? [add({ kind: 'meta', meta: { pinned, expiresAt, burnAfterReading } })]
-        : []),
-    ],
+    ),
+    ...(archived ? [add(snoozedUntil ? { kind: 'snooze', until: snoozedUntil } : { kind: 'archived', archived })] : []),
+    ...(pinned || expiresAt || burnAfterReading
+      ? [add({ kind: 'meta', meta: { pinned, expiresAt, burnAfterReading } })]
+      : []),
+  ];
+}
+
+/** Makes a note the server does not know any more anew, with the text of one blocked edit. */
+export function recreate(queue: NoteQueue, opId: string, newId: () => string): NoteQueue {
+  const op = queue.ops.find(({ id }) => id === opId);
+  const note = op?.kind === 'content' ? applyOps(queue.confirmed, [op], queue.noteId) : null;
+  if (!op || !note) return queue;
+  return {
+    ...queue,
+    confirmed: null,
+    ops: [...creation(note, replacing(op, newId), op.editedAt), ...queue.ops.filter((other) => other !== op)],
   };
 }
 

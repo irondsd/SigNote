@@ -78,7 +78,7 @@ const reconnect = async () => {
 };
 
 it('a note made offline is done at once, on top, and sent when the connection returns', async () => {
-  const { result } = renderHook(() => useCreateNote(), { wrapper });
+  const { result } = renderHook(() => useCreateNote('notes'), { wrapper });
   await act(async () => {
     await result.current.mutateAsync({ title: 'One', content: '1' });
     await result.current.mutateAsync({ title: 'Two', content: '2' });
@@ -93,7 +93,7 @@ it('a note made offline is done at once, on top, and sent when the connection re
 });
 
 it('survives closing the app, and never goes out under another account', async () => {
-  const { result } = renderHook(() => useCreateNote(), { wrapper });
+  const { result } = renderHook(() => useCreateNote('notes'), { wrapper });
   await act(async () => void (await result.current.mutateAsync({ title: 'One', content: '1' })));
   stop();
   setActiveAccountId('u2');
@@ -111,7 +111,9 @@ it('survives closing the app, and never goes out under another account', async (
 });
 
 it('edits from one editor follow each other, also across the answer', async () => {
-  const { result } = renderHook(() => ({ update: useUpdateNote(), source: useTextSource(NOTE) }), { wrapper });
+  const { result } = renderHook(() => ({ update: useUpdateNote('notes'), source: useTextSource('notes', NOTE) }), {
+    wrapper,
+  });
   const save = (content: string) =>
     act(async () => {
       const { update, source } = result.current;
@@ -130,9 +132,12 @@ it('edits from one editor follow each other, also across the answer', async () =
 });
 
 it('keeps several changes of a note in order, and nothing of a note deleted before it was sent', async () => {
-  const { result } = renderHook(() => ({ create: useCreateNote(), update: useUpdateNote(), remove: useDeleteNote() }), {
-    wrapper,
-  });
+  const { result } = renderHook(
+    () => ({ create: useCreateNote('notes'), update: useUpdateNote('notes'), remove: useDeleteNote('notes') }),
+    {
+      wrapper,
+    },
+  );
   await act(async () => {
     await result.current.update.mutateAsync({ id: 'a', note: NOTE, color: 'red' });
     await result.current.update.mutateAsync({ id: 'a', note: NOTE, pinned: true });
@@ -146,7 +151,7 @@ it('keeps several changes of a note in order, and nothing of a note deleted befo
 });
 
 it('says so when this device cannot store the change', async () => {
-  const { result } = renderHook(() => useCreateNote(), { wrapper });
+  const { result } = renderHook(() => useCreateNote('notes'), { wrapper });
   const put = jest.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
     throw new DOMException('full', 'QuotaExceededError');
   });

@@ -8,7 +8,6 @@ import { NoteStylePicker } from '@/components/NoteStylePicker/NoteStylePicker';
 import { TagStrip } from '@/components/TagStrip/TagStrip';
 import { useTagStripPref } from '@/hooks/useTagStripPref';
 import type { NoteModalMeta } from '@/hooks/useNoteModalMeta';
-import { isTempId } from '@/lib/tempId';
 import { Backdrop } from '@/components/Backdrop/Backdrop';
 import { Modal } from '@/components/Modal/Modal';
 import { RelativeDate } from '@/components/RelativeDate/RelativeDate';
@@ -60,7 +59,6 @@ export function SharedNoteModal({
   children,
 }: SharedNoteModalProps) {
   const {
-    noteId,
     editing,
     title,
     color,
@@ -206,7 +204,7 @@ export function SharedNoteModal({
                   burnAfterReading={burnAfterReading}
                   onSetExpiry={meta.handleSetExpiry}
                   snoozedUntil={snoozedUntil}
-                  onSnooze={isTempId(noteId) ? undefined : meta.handleSnooze}
+                  onSnooze={meta.handleSnooze}
                   onVersionHistory={onOpenHistory}
                   onOpenChange={(open) => open && meta.setMenuOpened(true)}
                   promotion={

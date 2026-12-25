@@ -1,5 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 
+import type { StoredMaterial } from '@/lib/encryptionMaterialStore';
 import type { Tier } from '@/lib/tiers';
 import type { NoteQueue } from './types';
 
@@ -10,11 +11,20 @@ import type { NoteQueue } from './types';
  * here until the same account signs in again.
  */
 
+/**
+ * What the old passphrase needs to open changes that were encrypted before the
+ * account's keys were replaced. Exists only while there are such changes.
+ */
+type OldKeys = { userId: string; generation: number; material: StoredMaterial };
+
 interface SyncDb extends DBSchema {
   queues: { key: [userId: string, tier: Tier, noteId: string]; value: NoteQueue; indexes: { byUser: string } };
+  oldKeys: { key: [userId: string, generation: number]; value: OldKeys };
 }
 
-const VERSION = 1;
+const VERSION = 2;
+
+const ofUser = (userId: string) => IDBKeyRange.bound([userId], [userId, []]);
 
 export type Outbox = ReturnType<typeof openOutbox>;
 
@@ -24,8 +34,11 @@ export function openOutbox(name = 'signote-sync') {
   const open = () => {
     if (opening) return opening;
     const current = openDB<SyncDb>(name, VERSION, {
-      upgrade(db) {
-        db.createObjectStore('queues', { keyPath: ['userId', 'tier', 'noteId'] }).createIndex('byUser', 'userId');
+      upgrade(db, from) {
+        if (from < 1) {
+          db.createObjectStore('queues', { keyPath: ['userId', 'tier', 'noteId'] }).createIndex('byUser', 'userId');
+        }
+        if (from < 2) db.createObjectStore('oldKeys', { keyPath: ['userId', 'generation'] });
       },
       // Another tab runs a newer version that has to change the database.
       blocking() {
@@ -54,6 +67,12 @@ export function openOutbox(name = 'signote-sync') {
 
     all: async (userId: string): Promise<NoteQueue[]> => (await open()).getAllFromIndex('queues', 'byUser', userId),
 
+    /** The accounts whose unsent changes only the vault's keys can open. */
+    async sealedOwners(): Promise<string[]> {
+      const queues = await (await open()).getAll('queues');
+      return [...new Set(queues.flatMap(({ tier, userId }) => (tier === 'notes' ? [] : [userId])))];
+    },
+
     /**
      * Changes the queue of one note and resolves once that is on disk. Reading
      * and writing are one transaction, so tabs cannot undo each other's changes.
@@ -72,10 +91,19 @@ export function openOutbox(name = 'signote-sync') {
       return after;
     },
 
-    async clear(userId: string): Promise<void> {
-      const tx = (await open()).transaction('queues', 'readwrite');
-      for (const key of await tx.store.index('byUser').getAllKeys(userId)) void tx.store.delete(key);
+    async clear(userId: string, tiers?: readonly Tier[]): Promise<void> {
+      const tx = (await open()).transaction(['queues', 'oldKeys'], 'readwrite');
+      const queues = tx.objectStore('queues');
+      for (const key of await queues.index('byUser').getAllKeys(userId)) {
+        if (!tiers || tiers.includes(key[1])) void queues.delete(key);
+      }
+      void tx.objectStore('oldKeys').delete(ofUser(userId));
       await tx.done;
     },
+
+    keepOldKeys: async (keys: OldKeys): Promise<void> => void (await (await open()).put('oldKeys', keys)),
+    oldKeys: async (userId: string, generation: number): Promise<StoredMaterial | undefined> =>
+      (await (await open()).get('oldKeys', [userId, generation]))?.material,
+    dropOldKeys: async (userId: string): Promise<void> => (await open()).delete('oldKeys', ofUser(userId)),
   };
 }

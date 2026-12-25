@@ -43,6 +43,8 @@ export const ENC_SESSION_KEY = 'enc_device_share_v1';
 export const HKDF_INFO_SECRET_BODY = 'secret-body:v1';
 export const HKDF_INFO_VERIFY_KEY = 'key-verify:v1';
 export const HKDF_INFO_SEAL_WRAP_PREFIX = 'seal-wrap:v1';
+/** The first key of a Seal; see `deriveFirstSealKey`. */
+export const HKDF_INFO_SEAL_KEY_PREFIX = 'seal-key:v1';
 export const HKDF_INFO_FILE_ENC = 'file-enc:v1';
 export const HKDF_INFO_OTP_VAULT = 'otp-vault:v1';
 export const HKDF_INFO_DRAFT = 'draft:v1';
