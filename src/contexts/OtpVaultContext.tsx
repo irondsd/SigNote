@@ -22,6 +22,7 @@ import {
   updateVault,
   type OtpCachedRecord,
 } from '@/lib/otpStore';
+import { isOnline } from '@/lib/connectivity';
 import { handleOtpUnauthorized, otpTrpcClient } from '@/lib/otpTrpcClient';
 import { decryptAll, isClockSuspect, toCached } from './otpVault/records';
 import type { AuthRecord, OtpPhase, OtpSyncState, OtpVaultValue } from './otpVault/types';
@@ -291,7 +292,7 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
       if (await handleOtpUnauthorized(err)) {
         setSyncState('signed-out');
       } else {
-        setSyncState(navigator.onLine ? 'error' : 'offline');
+        setSyncState(isOnline() ? 'error' : 'offline');
       }
     }
   }, [vaultUserId, sessionStatus, refresh, disarm]);

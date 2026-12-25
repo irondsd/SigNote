@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, type FC, type ReactNode } from 'react';
 
 import { trpc } from '@/lib/trpc';
 import { batchGenerationHeaders, generationLink, unauthorizedLink } from '@/lib/trpcLinks';
+import { watchedFetch } from '@/lib/connectivity';
 import { getSessionClientHeaders } from '@/lib/sessionClient';
 import { getQueryClient } from '@/utils/getQueryClient';
 import { setActiveAccountId } from '@/lib/accountScope';
@@ -21,7 +22,7 @@ const QueryPersister = dynamic(() => import('./QueryPersister'), { ssr: false })
 // tRPC query keys don't carry the userId, so the in-memory cache must be cleared
 // on sign-out to prevent a subsequent user (same tab, no reload) from reading
 // the previous user's cached data. The persisted IDB copy is dropped separately
-// in AuthSessionProvider's SessionCleanup.
+// by AuthSessionProvider's purgeAccountData, once the server confirms it.
 const QueryCacheGuard: FC = () => {
   const { data: session, status } = useSession();
   const queryClient = useQueryClient();
@@ -56,6 +57,7 @@ export const ReactQueryProvider: FC<{ children: ReactNode }> = ({ children }) =>
         generationLink,
         httpBatchLink({
           url: '/api/trpc',
+          fetch: watchedFetch,
           headers: ({ opList }) => ({ ...getSessionClientHeaders(), ...batchGenerationHeaders(opList) }),
         }),
       ],

@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import type { useSession } from 'next-auth/react';
 
+import { isOnline, subscribeConnectivity } from '@/lib/connectivity';
 import type { OtpPhase } from './types';
 
 const SYNC_INTERVAL_MS = 5 * 60 * 1000;
@@ -39,15 +40,10 @@ export function useSyncTriggers({ phase, sessionStatus, sync, onOffline }: SyncT
    * every phase change, because resolving a vault resets the sync state.
    */
   useEffect(() => {
-    const onOnline = () => {
-      if (phase === 'ready' && sessionStatus === 'authenticated') void sync();
-    };
-    window.addEventListener('offline', onOffline);
-    window.addEventListener('online', onOnline);
-    if (!navigator.onLine) onOffline();
-    return () => {
-      window.removeEventListener('offline', onOffline);
-      window.removeEventListener('online', onOnline);
-    };
+    if (!isOnline()) onOffline();
+    return subscribeConnectivity(() => {
+      if (!isOnline()) onOffline();
+      else if (phase === 'ready' && sessionStatus === 'authenticated') void sync();
+    });
   }, [phase, sessionStatus, sync, onOffline]);
 }

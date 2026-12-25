@@ -2,11 +2,13 @@
 
 import { type ComponentType } from 'react';
 import { useSession } from 'next-auth/react';
+import { NotAvailable } from '@/components/NotAvailable/NotAvailable';
 import { UnauthenticatedState } from '@/components/UnauthenticatedState/UnauthenticatedState';
 import { EncryptionSetup } from '@/components/EncryptionSetup/EncryptionSetup';
 import { EmptyStateArchive } from '@/components/EmptyStateArchive/EmptyStateArchive';
 import { ArchivePageHeader } from '@/components/ArchivePageHeader/ArchivePageHeader';
 import { useEncryption } from '@/contexts/EncryptionContext';
+import { useAvailability } from '@/hooks/useAvailability';
 import type { TierGridProps } from '@/components/BaseGrid/BaseGrid';
 import { gridProps, type TierListQuery } from '@/components/BaseGrid/gridProps';
 import { PageLoading, PageShell } from '@/components/PageShell/PageShell';
@@ -35,8 +37,8 @@ export function VaultArchivePage<T>({
   const grid = gridProps(query);
 
   const isAuthenticated = !!session?.user?.id;
-  const showLoadingState =
-    query.isLoading || status === 'loading' || (status === 'authenticated' && phase === 'loading');
+  const availability = useAvailability(query);
+  const showLoadingState = availability === 'loading' || (status === 'authenticated' && phase === 'loading');
 
   return (
     <PageShell>
@@ -46,6 +48,8 @@ export function VaultArchivePage<T>({
         <PageLoading />
       ) : !isAuthenticated ? (
         <UnauthenticatedState />
+      ) : phase === 'unavailable' || (phase !== 'setup' && availability === 'unavailable') ? (
+        <NotAvailable />
       ) : phase === 'setup' ? (
         <EncryptionSetup />
       ) : grid.notes.length === 0 ? (

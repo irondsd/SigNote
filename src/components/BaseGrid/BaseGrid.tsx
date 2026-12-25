@@ -16,6 +16,7 @@ import {
 import { SortableContext } from '@dnd-kit/sortable';
 import { createVariableGridSortingStrategy, measureNaturalGridItemHeights } from '@/utils/variableGridSortingStrategy';
 import { useLoadMoreSentinel } from '@/hooks/useLoadMoreSentinel';
+import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { useReorder } from '@/hooks/useReorder';
 import { calculatePosition } from '@/utils/calculatePosition';
 import { ignoreReleaseClick } from '@/utils/ignoreReleaseClick';
@@ -70,7 +71,8 @@ export function BaseGrid<T extends BaseItem>({
   const [activeNote, setActiveNote] = useState<T | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const [naturalHeights, setNaturalHeights] = useState<number[] | null>(null);
-  const sentinelRef = useLoadMoreSentinel({ onLoadMore, hasMore, isLoadingMore });
+  const isOnline = useOnlineStatus();
+  const sentinelRef = useLoadMoreSentinel({ onLoadMore, hasMore: hasMore && isOnline, isLoadingMore });
   const reorderMutation = useReorder(tier);
 
   const pointerSensor = useSensor(PointerSensor, { activationConstraint: { distance: 8 } });
@@ -168,6 +170,10 @@ export function BaseGrid<T extends BaseItem>({
       </DndContext>
 
       {hasMore && <div ref={sentinelRef} style={{ height: '1px', visibility: 'hidden', marginTop: '20px' }} />}
+
+      {hasMore && !isOnline && (
+        <p className={s.moreOnline}>You have more notes. They will load when you&apos;re back online.</p>
+      )}
 
       {isLoadingMore && (
         <div className={s.loading}>

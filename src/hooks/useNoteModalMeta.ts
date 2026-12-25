@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/core';
 import { useTagCountBump } from '@/hooks/useTagMutations';
 import { useBurnArming } from '@/hooks/useBurnArming';
+import { isOnline } from '@/lib/connectivity';
 import { isInArchive, isSnoozeDue } from '@/lib/snooze';
 import type { CachedNote } from '@/lib/tiers';
 
@@ -117,7 +118,7 @@ export function useNoteModalMeta(
   }, [save]);
   useEffect(() => {
     if (wokeRef.current || !returnedFromSnooze) return;
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    if (!isOnline()) return;
     wokeRef.current = true;
     saveRef.current({ id: noteId, archived: false, snoozedUntil: null }).catch(() => {});
   }, [noteId, returnedFromSnooze]);

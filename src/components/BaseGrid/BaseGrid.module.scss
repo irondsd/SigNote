@@ -4,6 +4,13 @@
   @include grid.card-grid;
 }
 
+.moreOnline {
+  padding: 24px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+
 .loading {
   display: flex;
   justify-content: center;

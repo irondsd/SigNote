@@ -20,7 +20,9 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
+import { NotAvailable } from '@/components/NotAvailable/NotAvailable';
 import { TooltipOrPopover } from '@/components/TooltipOrPopover/TooltipOrPopover';
+import { useAvailability } from '@/hooks/useAvailability';
 import { useDesktopApp } from '@/hooks/useDesktopApp';
 import { useEmailMethod } from '@/hooks/useEmailAuth';
 import { useIdentities } from '@/hooks/useIdentities';
@@ -184,7 +186,9 @@ export default function PasskeysPage() {
   const router = useRouter();
   const isDesktop = useDesktopApp();
   const supportsPasskeys = usePasskeySupport();
-  const { data: passkeys, isLoading: passkeysLoading } = usePasskeys();
+  const query = usePasskeys();
+  const { data: passkeys } = query;
+  const availability = useAvailability(query);
   const { data: identities, isLoading: identitiesLoading } = useIdentities();
   const { data: emailMethod, isLoading: emailLoading } = useEmailMethod();
   const add = useAddPasskey();
@@ -197,7 +201,7 @@ export default function PasskeysPage() {
 
   if (status !== 'authenticated') return null;
 
-  const isLoading = passkeysLoading || identitiesLoading || emailLoading;
+  const isLoading = availability === 'loading' || identitiesLoading || emailLoading;
   const methodCount = (passkeys?.length ?? 0) + (identities?.length ?? 0) + (emailMethod?.email ? 1 : 0);
   const canRemove = methodCount > 1;
 
@@ -253,6 +257,8 @@ export default function PasskeysPage() {
                 <Loader2 size={20} className="animate-spin" aria-hidden="true" />
               </div>
             )}
+
+            {!isLoading && availability === 'unavailable' && <NotAvailable />}
 
             {!isLoading && passkeys && passkeys.length > 0 && (
               <div className={s.list}>

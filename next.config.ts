@@ -1,7 +1,12 @@
 import { withPostHogConfig } from '@posthog/nextjs-config';
 import withSerwistInit from '@serwist/next';
 import type { NextConfig } from 'next';
+import { randomUUID } from 'node:crypto';
+import { readdirSync } from 'node:fs';
+import path from 'node:path';
 import type { ChunkGroup, Compilation } from 'webpack';
+
+import { APP_SHELL_PARAM } from './src/config/constants';
 
 const isProduction = process.env.NODE_ENV === 'production';
 const posthogProjectId = process.env.POSTHOG_PROJECT_ID;
@@ -27,16 +32,38 @@ function walletOnlyFiles(compilation: Compilation) {
   return files;
 }
 
+/**
+ * Every page of the app, stored when the service worker installs so that it opens
+ * offline without having been visited before. They are all static and hold no
+ * account data. `sw.ts` looks them up by path when the network fails.
+ */
+function appShells() {
+  // One revision for all of them, new in each build: every page names that build's chunks.
+  const revision = randomUUID();
+  return readdirSync('src/app/(main)', { recursive: true, encoding: 'utf8' })
+    .filter((file) => path.basename(file) === 'page.tsx')
+    .map((file) => {
+      const segments = file.split(path.sep).slice(0, -1);
+      const route = segments.filter((segment) => !segment.startsWith('(')).join('/');
+      return { url: `/${route}?${APP_SHELL_PARAM}`, revision, size: 0 };
+    });
+}
+
 const withSerwist = withSerwistInit({
   swSrc: 'src/sw.ts',
   swDest: 'public/sw.js',
   manifestTransforms: [
     (entries, compilation) => {
       const excluded = walletOnlyFiles(compilation as Compilation);
-      return { manifest: entries.filter(({ url }) => !excluded.has(url.replace(/^\/_next\//, ''))) };
+      const assets = entries.filter(({ url }) => !excluded.has(url.replace(/^\/_next\//, '')));
+      return { manifest: [...assets, ...appShells()] };
     },
   ],
   disable: !isProduction,
+  // On by default: reload the page whenever the connection returns. That would
+  // lock an open vault and drop whatever is being typed. The app catches up by
+  // itself (`lib/connectivity.ts`).
+  reloadOnOnline: false,
 });
 
 /**

@@ -2,6 +2,7 @@ import { createTRPCClient, httpBatchLink } from '@trpc/client';
 
 import type { AppRouter } from '@/server/routers/_app';
 import { handleUnauthorized } from './authRedirect';
+import { watchedFetch } from './connectivity';
 import { getSessionClientHeaders } from './sessionClient';
 import { batchGenerationHeaders, generationLink } from './trpcLinks';
 
@@ -19,6 +20,7 @@ export const otpTrpcClient = createTRPCClient<AppRouter>({
     generationLink,
     httpBatchLink({
       url: '/api/trpc',
+      fetch: watchedFetch,
       headers: ({ opList }) => ({ ...getSessionClientHeaders(), ...batchGenerationHeaders(opList) }),
     }),
   ],

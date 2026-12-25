@@ -1,4 +1,6 @@
-import { QueryClient, defaultShouldDehydrateQuery, isServer } from '@tanstack/react-query';
+import { QueryClient, defaultShouldDehydrateQuery, isServer, onlineManager } from '@tanstack/react-query';
+
+import { isOnline, subscribeConnectivity } from '@/lib/connectivity';
 
 function makeQueryClient() {
   return new QueryClient({
@@ -24,6 +26,9 @@ function makeQueryClient() {
         // existing data either; on reconnect refetchOnReconnect freshens it.
         networkMode: 'online',
       },
+      // A change that cannot be sent has to say so. The default would leave its
+      // button spinning until the connection returns, and then send it.
+      mutations: { networkMode: 'always' },
       dehydrate: {
         // include pending queries in dehydration
         shouldDehydrateQuery: (query) => defaultShouldDehydrateQuery(query) || query.state.status === 'pending',
@@ -43,7 +48,15 @@ export function getQueryClient() {
     // This is very important, so we don't re-make a new client if React
     // suspends during the initial render. This may not be needed if we
     // have a suspense boundary BELOW the creation of the query client
-    if (!browserQueryClient) browserQueryClient = makeQueryClient();
+    if (!browserQueryClient) {
+      browserQueryClient = makeQueryClient();
+      // TanStack only listens for the browser's own events, which stay silent
+      // when the network is up but leads nowhere.
+      onlineManager.setEventListener((setOnline) => {
+        setOnline(isOnline());
+        return subscribeConnectivity(() => setOnline(isOnline()));
+      });
+    }
     return browserQueryClient;
   }
 }

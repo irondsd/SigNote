@@ -1,12 +1,19 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import { useRouter } from 'next/navigation';
 import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
 import { tierPrefetchOptions } from './internal/tierPagination';
 import { scheduleIdle } from '@/lib/scheduleIdle';
 
+// Reached through links that are not on screen most of the time, so the router
+// has not fetched them. Offline it then falls back to loading the document, which
+// works but forgets the unlocked vault.
+const PAGES = ['/archive', '/secrets/archive', '/seals/archive', '/tags', '/search'];
+
 export function useIdlePreload(): void {
+  const router = useRouter();
   const queryClient = useQueryClient();
   const { data: session } = useSession();
   const userId = session?.user?.id;
@@ -27,6 +34,7 @@ export function useIdlePreload(): void {
       preloaded.current = userId;
       queryClient.prefetchInfiniteQuery(tierPrefetchOptions('secrets', userId));
       queryClient.prefetchInfiniteQuery(tierPrefetchOptions('seals', userId));
+      for (const page of PAGES) router.prefetch(page);
     });
-  }, [userId, queryClient, busy]);
+  }, [userId, queryClient, router, busy]);
 }
