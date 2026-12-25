@@ -18,6 +18,7 @@ import { createVariableGridSortingStrategy, measureNaturalGridItemHeights } from
 import { useLoadMoreSentinel } from '@/hooks/useLoadMoreSentinel';
 import { useReorder } from '@/hooks/useReorder';
 import { calculatePosition } from '@/utils/calculatePosition';
+import { ignoreReleaseClick } from '@/utils/ignoreReleaseClick';
 import { isTempId } from '@/lib/tempId';
 import type { Tier } from '@/lib/tiers';
 import s from './BaseGrid.module.scss';
@@ -92,6 +93,7 @@ export function BaseGrid<T extends BaseItem>({
 
   const handleDragCancel = useCallback(() => {
     clearDragging();
+    ignoreReleaseClick();
     setActiveNote(null);
     setNaturalHeights(null);
   }, []);

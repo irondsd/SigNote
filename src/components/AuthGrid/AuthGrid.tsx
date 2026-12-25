@@ -23,6 +23,7 @@ import { useAuthCodes } from '@/hooks/useAuthCodes';
 import { useSecurityPreferences } from '@/hooks/useSecurityPreferences';
 import { isDegeneratePosition } from '@/lib/otp/order';
 import { calculatePosition } from '@/utils/calculatePosition';
+import { ignoreReleaseClick } from '@/utils/ignoreReleaseClick';
 import { createVariableGridSortingStrategy, measureNaturalGridItemHeights } from '@/utils/variableGridSortingStrategy';
 import type { NoteColor, NotePattern } from '@/config/noteStyles';
 import s from './AuthGrid.module.scss';
@@ -81,6 +82,7 @@ export function AuthGrid({ records, onEdit, onExport, onDelete }: AuthGridProps)
 
   const handleDragCancel = useCallback(() => {
     clearDragging();
+    ignoreReleaseClick();
     setActiveId(null);
     setNaturalHeights(null);
   }, []);
