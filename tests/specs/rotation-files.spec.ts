@@ -7,6 +7,7 @@ import { getOrCreateUserId } from '../fixtures/getOrCreateUserId';
 import { seedSeals } from '../fixtures/seedSeals';
 import { seedSecrets } from '../fixtures/seedSecrets';
 import { decryptStoredFile, seedEncryptedFile, type SeededFile } from '../fixtures/seedEncryptedFile';
+import { MAX_FILE_SIZE } from '../../src/config/fileConstants';
 import { encryptionStates, fileAttachments, rotationCleanup } from '../../src/db/schema';
 import { decryptSecretHead, mekFromPassphrase } from '../utils/vaultCrypto';
 
@@ -58,10 +59,10 @@ test.beforeEach(async () => {
 
 test.describe('transfer', () => {
   test('files across the size range come back byte-identical and keep their ids', async ({ page }) => {
-    // 16 bytes is the smallest an AES-GCM object can be (the tag alone), and
-    // just under 5 MiB is the largest the upload route accepts once the tag is
-    // added. Both boundaries, plus an ordinary one in between.
-    const vault = await vaultWithFiles(page, [16, 64 * 1024, 5 * 1024 * 1024 - 32]);
+    // The largest file is a full `MAX_FILE_SIZE` of plaintext, so its stored
+    // object is exactly `MAX_ENCRYPTED_FILE_SIZE`: the most the upload route
+    // accepts once the AES-GCM tag is added.
+    const vault = await vaultWithFiles(page, [16, 64 * 1024, MAX_FILE_SIZE]);
     const before = await testDb().select().from(fileAttachments).where(eq(fileAttachments.userId, vault.userId));
 
     await runToActivation(vault.rotationPage);
