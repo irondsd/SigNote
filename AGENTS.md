@@ -7,8 +7,9 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 ```bash
 bun run dev          # Start dev server on port 5000
 bun run build        # Production build
-bun run lint         # ESLint + TypeScript type check (tsc --noEmit)
-bun run format       # Prettier format
+bun run lint         # ESLint + TypeScript type check (also separately: lint:code, typecheck)
+bun run format       # Prettier format (format:check only reports)
+bun run check        # lint + format:check + unit tests: run before opening a PR
 bun run test         # Run unit tests (Jest)
 bun run test:e2e:prepare # Explicitly download PostgreSQL + Playwright Chromium
 bun run test:e2e     # Run all Playwright E2E tests (no Docker required)
@@ -68,10 +69,28 @@ Conventions worth knowing:
 - **Ids are `TEXT`, not `uuid`.** Live data holds two shapes: 24-char hex ids on older rows and UUIDv7 on everything newer. Both are permanent. An unknown id therefore can't raise a cast error — it just matches nothing, so a bad id 404s rather than 400s.
 - **The API still exposes `_id`.** `src/db/tier.ts` maps Postgres `id` → `_id` on the way out so no client code had to change. A rename is a deliberate follow-up, not an accident.
 - **`updatedAt` auto-bumps only on the auth tables** (`updatedAtAuto()` in the schema). On the note tiers it means "when the content was last saved", so a color/position/pin change must not touch it — it drives both the search sort and the "edited" label.
-- **Nothing expires rows on its own.** Postgres has no TTL index, so `src/controllers/cleanup.ts` is the only thing that deletes expired/soft-deleted rows, driven by the daily `/api/service/storage` cron. `cleanupOrphanedFiles` depends on it, since it detects an orphan by its parent note being physically gone.
-- **Search is a weighted `tsvector`.** Generated `search_tsv` columns (title weight A, tier-1 content weight B) with GIN indexes, queried through `buildPrefixTsQuery` in `src/db/tier.ts`, which appends `:*` to every term so incremental typing still matches.
+- **Nothing expires rows on its own.** Postgres has no TTL index, so `src/controllers/cleanup.ts` is the only thing that deletes expired/soft-deleted rows, driven by the daily `/api/service/storage` cron. `cleanupOrphanedFiles` (`fileCleanup.ts`) depends on it, since it detects an orphan by its parent note being physically gone.
+- **Search is a weighted `tsvector`.** Generated `search_tsv` columns (title weight A, tier-1 content weight B) with GIN indexes, queried through `buildPrefixTsQuery` in `src/db/tierSearch.ts`, which appends `:*` to every term so incremental typing still matches.
 
 ## Architecture
+
+### Where things live
+
+| Folder             | Holds                                                                                                                                     |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/app/`         | Routes. A page that outgrows one file keeps its cards, steps and hooks beside its `page.tsx`                                              |
+| `src/components/`  | UI shared between routes, one folder per component                                                                                        |
+| `src/hooks/`       | Queries, mutations and UI behaviour. `hooks/internal/` is the tier machinery the hooks are built from                                     |
+| `src/contexts/`    | App-wide client state: `EncryptionContext`, `OtpVaultContext` (split up in `contexts/otpVault/`)                                          |
+| `src/lib/`         | Framework-free client code, and code both sides share: crypto, rotation engine, backup format                                             |
+| `src/server/`      | tRPC routers, and everything that must never reach the browser: `auth/`, `mail/`, `storage/`, `rotation/`, `vaultExport/`, `vaultImport/` |
+| `src/controllers/` | Database operations by domain, called by routers and route handlers                                                                       |
+| `src/db/`          | Schema, connection and the tier repository                                                                                                |
+
+**Client code may import only _types_ from `@/server`, `@/db`, `@/controllers` and
+`@/config/auth`.** ESLint enforces it: a value import would pull the database client into
+the browser bundle. What the client knows about a response comes from the router itself, through
+`RouterOutputs` (`src/lib/routerOutputs.ts`) — don't restate or cast a response type.
 
 ### Three-Tier Note Security Model
 
@@ -83,7 +102,7 @@ Notes exist in three security tiers, each with its own table, tRPC router, and U
 | 2 – Secrets | `secrets`   | `secret_notes` + versions + tags        | AES-GCM, shared session key derived from MEK  |
 | 3 – Seals   | `seals`     | `seal_notes` + versions + tags          | AES-GCM, unique per-note key wrapped with MEK |
 
-The three tiers differ only in their content columns, so all shared behaviour — list/search/paginate, version recording with its compression window and `MAX_VERSIONS` cap, restore, tag replacement — lives once in `src/db/tier.ts` (`makeTierRepo`) and is wired per tier in `src/db/tiers.ts`. Version history is a child table ordered by a `seq` identity column (insertion order, **not** `createdAt` — a restore snapshot carries the displaced head's older save time, so sorting by timestamp breaks restore); tags are a join table with `sort_order`.
+The three tiers differ only in their content columns, so all shared behaviour — list/search/paginate, version recording with its compression window and `MAX_VERSIONS` cap, restore, tag replacement — lives once in `src/db/tier.ts` (`makeTierRepo`) and is wired per tier in `src/db/tiers.ts`. Code that sweeps all three iterates `NOTE_TIERS` in `src/db/tierTables.ts`; client code takes the tier names and cached row types from `src/lib/tiers.ts`. Version history is a child table ordered by a `seq` identity column (insertion order, **not** `createdAt` — a restore snapshot carries the displaced head's older save time, so sorting by timestamp breaks restore); tags are a join table with `sort_order`.
 
 ### Encryption Key Management
 
@@ -101,8 +120,9 @@ The Master Encryption Key (MEK) is never stored:
 
 The JSON API is **tRPC** (`@trpc/server` v11). Only auth (NextAuth/SIWE/OAuth redirects, nonce) and binary file up/download remain Next.js route handlers.
 
-- **tRPC routers** (`src/server/routers/`) validate input with Zod and call controllers. `_app.ts` is the root router; `_commonTier.ts` holds the discrete note-tier procedures (`setColor`/`setTags`/`setMeta`/…) shared by notes/secrets/seals, `_versions.ts` the version sub-routers, `_meta.ts` the pure pin/expiry/burn mutex. Auth is enforced by `protectedProcedure` (`src/server/trpc.ts`), which reuses `authenticateRequest` from `lib/routeAuth.ts`. Fetch handler: `src/app/api/trpc/[trpc]/route.ts`.
-- **Controllers** (`src/controllers/`) are thin wrappers over the Drizzle layer in `src/db/`; the three note tiers delegate to `makeTierRepo`
+- **tRPC routers** (`src/server/routers/`) validate input with Zod and call controllers. `_app.ts` is the root router; `_tier.ts` holds the procedures notes/secrets/seals share (`setColor`/`setTags`/`setMeta`/versions/…), `_meta.ts` the pure pin/expiry/burn mutex, `_errors.ts` the mapping from a service's error codes to tRPC ones. Auth is enforced by `protectedProcedure` (`src/server/trpc.ts`), which reuses `authenticateRequest` from `server/auth/routeAuth.ts`. Fetch handler: `src/app/api/trpc/[trpc]/route.ts`.
+- **Controllers** (`src/controllers/`) are the database operations of one domain each; the note-tier routers use the repositories in `src/db/tiers.ts` directly
+- **Multi-step operations** — key rotation, vault export, vault import — are modules under `src/server/`, one file per stage (`begin`/`plan`/`staging`/`apply`/`commit`/`cleanup`…). `operation.ts` holds the lock and fence every stage goes through
 - **Client** uses two tRPC clients: `trpc` (`@trpc/react-query`, in `lib/trpc.ts`) for the `tags` hooks, and a vanilla `trpcClient` (`lib/trpcClient.ts`) used inside the note-tier/version/session/etc. hooks that keep the hand-tuned optimistic cache (`lib/queryCache.ts`, `hooks/internal/tierPagination.ts`). The polymorphic update is mapped to discrete procedures by `hooks/internal/tierClient.ts`. A shared `unauthorizedLink` (`lib/trpcLinks.ts`) does 401→sign-out.
 - **Hooks** (`src/hooks/`) wrap TanStack Query v5 — `useNotes`, `useSecrets`, `useSeals` for infinite queries; `useNoteMutations` etc. for mutations
 - **Components** consume hooks and render UI; `TiptapEditor` handles rich text input
@@ -201,17 +221,17 @@ server renders them too) and reach `src/` through the `@email/*` alias.
 bun run email        # react-email preview app on :3001
 ```
 
-The send path is `src/lib/mailer.ts` (Resend transport) and
-`src/lib/notificationEmails.tsx` (recipient + opt-out + render). **`RESEND_API_KEY`
+The send path is `src/server/mail/mailer.ts` (Resend transport) and
+`src/server/mail/notificationEmails.tsx` (recipient + opt-out + render). **`RESEND_API_KEY`
 is optional**: without it each message is summarised to the server console
 instead of sent — the template's inputs (code, browser, os, when), never its
 rendered body. Who sends what:
 
-| Email        | Fired from                                                         | Opt-out              |
-| ------------ | ------------------------------------------------------------------ | -------------------- |
-| Welcome      | `config/auth.ts`, when a user row is created                       | none — one-time      |
-| New sign-in  | `lib/routeAuth.ts` / `lib/desktopSession.ts`, on a new session row | "New sign-ins"       |
-| Sign-in code | nothing yet — awaits the email sign-in flow                        | none — transactional |
+| Email        | Fired from                                                                         | Opt-out              |
+| ------------ | ---------------------------------------------------------------------------------- | -------------------- |
+| Welcome      | `config/auth.ts`, when a user row is created                                       | none — one-time      |
+| New sign-in  | `server/auth/routeAuth.ts` / `server/auth/desktopSession.ts`, on a new session row | "New sign-ins"       |
+| Sign-in code | `emailAuth.requestCode` / `requestLinkCode`                                        | none — transactional |
 
 The two courtesy emails go out through `after()` and swallow their errors; the
 sign-in code throws, because its caller is a sign-in that has to know.
