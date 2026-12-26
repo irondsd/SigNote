@@ -24,7 +24,10 @@ import {
 } from '@/lib/otpStore';
 import { isOnline } from '@/lib/connectivity';
 import { handleOtpUnauthorized, otpTrpcClient } from '@/lib/otpTrpcClient';
-import { decryptAll, isClockSuspect, toCached } from './otpVault/records';
+import { keysId, layOtpChanges } from '@/lib/otp/changes';
+import { keepOtpKeysForChanges, loadOtpChanges, otpChangesOf, setOtpSender, subscribeOtp } from '@/lib/otp/pending';
+import { exclusively, sendOtp, toCached } from '@/lib/otp/sync';
+import { decryptAll, isClockSuspect } from './otpVault/records';
 import type { AuthRecord, OtpPhase, OtpSyncState, OtpVaultValue } from './otpVault/types';
 import { useBiometricAutoLock } from './otpVault/useBiometricAutoLock';
 import { useOtpMutations } from './otpVault/useOtpMutations';
@@ -59,7 +62,6 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
   const [trusted, setTrusted] = useState(false);
   const [biometric, setBiometricState] = useState(false);
   const [vaultUserId, setVaultUserId] = useState<string | null>(null);
-  const [cached, setCached] = useState<OtpCachedRecord[]>([]);
   const [records, setRecords] = useState<AuthRecord[]>([]);
   const [serverTimeOffsetMs, setOffset] = useState(0);
   const [strandedUserIds, setStranded] = useState<string[]>([]);
@@ -73,10 +75,15 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
    *  enrollment made before the field existed. See `OtpVaultEntry`. */
   const generationRef = useRef<number | null>(null);
   const trustedRef = useRef(false);
+  /** The records as the server last had them, still encrypted. */
+  const cachedRef = useRef<OtpCachedRecord[]>([]);
+  const shownRef = useRef(0);
   const biometricWrapRef = useRef<BiometricWrap | null>(null);
   const vaultUserIdRef = useRef<string | null>(vaultUserId);
   const sessionUserIdRef = useRef<string | null>(sessionUserId);
   const syncGenerationRef = useRef(0);
+  const recordsRef = useRef(records);
+  recordsRef.current = records;
   vaultUserIdRef.current = vaultUserId;
   sessionUserIdRef.current = sessionUserId;
 
@@ -97,19 +104,31 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
     setBiometric(null);
     profileIdRef.current = null;
     generationRef.current = null;
-    setCached([]);
+    cachedRef.current = [];
     setRecords([]);
   }, [setKey, setBiometric]);
 
-  /** Re-derives the rendered list from the encrypted cache. */
-  const refresh = useCallback(async (next: OtpCachedRecord[]) => {
+  /** Which keys the vault on screen has, as unsent changes name them. */
+  const currentKeys = () =>
+    profileIdRef.current === null
+      ? null
+      : keysId({ profileId: profileIdRef.current, generation: generationRef.current });
+  const openVault = useCallback(() => {
+    const userId = vaultUserIdRef.current;
+    const keys = currentKeys();
+    return userId && keys !== null && keyRef.current ? { userId, keys } : null;
+  }, []);
+
+  /** Re-derives the rendered list from the encrypted records and the unsent changes. */
+  const refresh = useCallback(async (next: OtpCachedRecord[] = cachedRef.current) => {
     const userId = vaultUserIdRef.current;
     const key = keyRef.current;
-    const decrypted = key ? await decryptAll(key, next) : [];
+    const turn = ++shownRef.current;
+    cachedRef.current = next;
+    const decrypted = key ? await decryptAll(key, layOtpChanges(next, otpChangesOf(userId), currentKeys())) : [];
     // Account/key changes are allowed while AES operations are in flight. A
     // result belongs only to the exact vault that started the work.
-    if (userId === vaultUserIdRef.current && key === keyRef.current) {
-      setCached(next);
+    if (turn === shownRef.current && userId === vaultUserIdRef.current && key === keyRef.current) {
       setRecords(decrypted);
     }
   }, []);
@@ -163,10 +182,13 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
       }
 
       const next = await loadRecords(target);
+      // Without them the list is as it was before the changes, which is still right.
+      await loadOtpChanges(target).catch(() => undefined);
       // Behind biometrics the cache stays as ciphertext until a check produces
       // the key; `unlock` decrypts it then.
       const key = vault.biometric ? null : (vault.key ?? null);
-      const decrypted = key ? await decryptAll(key, next) : [];
+      const waiting = layOtpChanges(next, otpChangesOf(target), keysId(vault));
+      const decrypted = key ? await decryptAll(key, waiting) : [];
       if (cancelled) return;
 
       setKey(key, true);
@@ -174,7 +196,8 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
       profileIdRef.current = vault.profileId;
       generationRef.current = vault.generation ?? null;
       setOffset(vault.serverTimeOffsetMs);
-      setCached(next);
+      cachedRef.current = next;
+      shownRef.current++;
       setRecords(decrypted);
       setSyncState(sessionStatus === 'authenticated' ? 'idle' : 'signed-out');
       setPhase(key ? 'ready' : 'locked');
@@ -214,6 +237,12 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
     const persist = trustedRef.current;
     if (!userId || !key || sessionStatus !== 'authenticated' || sessionUserIdRef.current !== userId) return;
 
+    if (!isOnline()) {
+      setHydrated(true);
+      setSyncState('offline');
+      return;
+    }
+
     const generation = ++syncGenerationRef.current;
     const isCurrent = () =>
       generation === syncGenerationRef.current &&
@@ -222,7 +251,8 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
       keyRef.current === key;
 
     setSyncState('syncing');
-    try {
+    const run = async () => {
+      if (!isCurrent()) return;
       const [{ records: wire, serverTime }, profile] = await Promise.all([
         otpTrpcClient.otp.list.query(),
         otpTrpcClient.encryption.profile.query(),
@@ -248,6 +278,7 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
         (enrolledGeneration === null ? reported !== 0 : reported !== enrolledGeneration);
 
       if (!profile.exists || !profileId || profile.profileId !== profileId || generationStale) {
+        await keepOtpKeysForChanges([userId]).catch(() => undefined);
         try {
           await removeVault(userId);
         } finally {
@@ -283,7 +314,30 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
       await refresh(next);
       if (!isCurrent()) return;
       setHydrated(true);
+      const { records: answered, error } = await sendOtp({
+        userId,
+        keys: keysId({ profileId, generation: reported }),
+        key,
+        records: next,
+        isCurrent,
+        nameOf: (id) => {
+          const secrets = recordsRef.current.find((record) => record.id === id)?.secrets;
+          return secrets?.issuer || secrets?.account;
+        },
+        onAnswer: (records) => {
+          const changed = new Map(records.map((record) => [record.id, record]));
+          const others = cachedRef.current.filter(({ id }) => !changed.has(id));
+          if (isCurrent()) cachedRef.current = [...others, ...records];
+        },
+      });
+      if (!isCurrent()) return;
+      await refresh(answered);
+      if (error) throw error;
+      if (!isCurrent()) return;
       setSyncState('online');
+    };
+    try {
+      await exclusively(userId, run);
     } catch (err) {
       if (!isCurrent()) return;
       // The snapshot is as good as it is going to get; show the list (or the
@@ -304,6 +358,26 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
   const markOffline = useCallback(() => setSyncState((state) => (state === 'signed-out' ? state : 'offline')), []);
   useSyncTriggers({ phase, sessionStatus, sync, onOffline: markOffline });
 
+  // Any page can send what is waiting. This one can also read it.
+  const canSend = phase === 'ready' && sessionStatus === 'authenticated';
+  useEffect(() => {
+    if (!canSend) return;
+    setOtpSender(sync);
+    return () => setOtpSender(null);
+  }, [canSend, sync]);
+
+  useEffect(
+    () =>
+      subscribeOtp(() => {
+        const userId = vaultUserIdRef.current;
+        if (!userId || !keyRef.current) return;
+        // It may have been another tab that sent it, which then has stored the answer.
+        const latest = trustedRef.current ? loadRecords(userId) : Promise.resolve(cachedRef.current);
+        void latest.then((next) => (userId === vaultUserIdRef.current ? refresh(next) : undefined));
+      }),
+    [refresh],
+  );
+
   // ── Enrollment ─────────────────────────────────────────────────────────────
 
   const enroll = useCallback(
@@ -315,6 +389,7 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
       // the generation the server reports now is the one it belongs to.
       const { profileId, generation } = await currentProfile();
 
+      await keepOtpKeysForChanges([sessionUserId], keysId({ profileId, generation })).catch(() => undefined);
       if (trust) {
         try {
           await saveVault({
@@ -354,6 +429,7 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
       const key = await importOtpVaultKey(keyBits);
       const { profileId, generation } = await currentProfile();
       const existing = await loadVault(sessionUserId);
+      await keepOtpKeysForChanges([sessionUserId], keysId({ profileId, generation })).catch(() => undefined);
 
       try {
         // A fresh entry, not a patch: whatever plain key the device held
@@ -437,7 +513,7 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
 
   // ── The value ──────────────────────────────────────────────────────────────
 
-  const mutations = useOtpMutations({ vaultUserId, cached, records, keyRef, trustedRef, vaultUserIdRef, refresh });
+  const mutations = useOtpMutations({ records, keyRef, cachedRef, openVault, refresh, sync });
   const clockSuspect = useMemo(() => isClockSuspect(records, serverTimeOffsetMs), [records, serverTimeOffsetMs]);
 
   const stateResolved = resolvedSessionKey === sessionKey;

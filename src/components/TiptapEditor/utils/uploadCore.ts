@@ -2,8 +2,7 @@ import type { EditorView } from '@tiptap/pm/view';
 import { toast } from 'sonner';
 import posthog from '@/lib/analytics';
 import { MAX_FILE_SIZE, ALLOWED_MIME_TYPES, isImageMime, UPLOAD_COUNTER_KEY } from '@/config/fileConstants';
-import type { FileEncryptionContext } from './uploadFile';
-import { generationHeaders } from '@/lib/encryptionGeneration';
+import type { FileEncryptionContext } from '@/lib/attachments';
 import { releaseUploads } from '@/lib/releaseUploads';
 
 /** Uploads under way, by the `uploadId` of their node. */
@@ -48,31 +47,6 @@ function findUploadingNode(view: EditorView, uploadId: string | null): number | 
   return targetPos;
 }
 
-async function buildFormData(file: File, encryptionCtx?: FileEncryptionContext): Promise<FormData> {
-  const formData = new FormData();
-  if (encryptionCtx) {
-    const { encryptFileBytes, encryptSealFileBytes } = await import('@/lib/crypto');
-    const plainBytes = new Uint8Array(await file.arrayBuffer());
-    // A Seal's attachments are under the Seal's own note key, bound to its id.
-    const { iv, cipherBytes } =
-      'sealId' in encryptionCtx
-        ? await encryptSealFileBytes(encryptionCtx.noteKey, encryptionCtx.sealId, plainBytes)
-        : await encryptFileBytes(encryptionCtx.mek, plainBytes);
-    formData.append('file', new Blob([cipherBytes]), file.name);
-    formData.append('originalMimeType', file.type);
-    formData.append('originalSize', String(file.size));
-    formData.append('encrypted', 'true');
-    formData.append('encryptionIv', iv);
-    if ('sealId' in encryptionCtx) {
-      formData.append('keyScope', 'seal');
-      formData.append('keyNoteId', encryptionCtx.sealId);
-    }
-  } else {
-    formData.append('file', file);
-  }
-  return formData;
-}
-
 export async function uploadAndUpdateNode(
   view: EditorView,
   file: File,
@@ -86,28 +60,17 @@ export async function uploadAndUpdateNode(
   if (uploadId) running.set(uploadId, controller);
 
   try {
-    const formData = await buildFormData(file, encryptionCtx);
-
-    const res = await fetch('/api/files', {
-      method: 'POST',
-      body: formData,
-      headers: generationHeaders(),
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ error: 'Upload failed' }));
-      throw new Error(err.error || 'Upload failed');
-    }
-
-    const data = await res.json();
+    const { addFile } = await import('@/lib/attachments');
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const fileId = await addFile({ name: file.name, type: file.type, bytes }, encryptionCtx, controller.signal);
     const targetPos = findUploadingNode(view, uploadId);
 
     if (targetPos === null) {
-      await releaseUploads([data.fileId]);
+      await releaseUploads([fileId]);
     } else {
       const tr = view.state.tr.setNodeMarkup(targetPos, undefined, {
         ...attrs,
-        fileId: data.fileId,
+        fileId,
         uploadStatus: 'complete',
         uploadId: null,
         keyNoteId: encryptionCtx && 'sealId' in encryptionCtx ? encryptionCtx.sealId : null,

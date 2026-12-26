@@ -3,6 +3,7 @@
 import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
 import { Trash2, Download, Loader2, ImageOff } from 'lucide-react';
 import { Button } from '../ui/button';
+import { NOT_HERE } from '@/lib/attachments';
 import { useDecryptedFile } from '@/hooks/useDecryptedFile';
 import { useAttachmentActions } from '@/hooks/useAttachmentActions';
 import s from './ImageAttachmentView.module.scss';
@@ -24,7 +25,7 @@ export function ImageAttachmentView({ node, deleteNode, editor, selected }: Node
       ) : error ? (
         <div className={s.placeholder}>
           <ImageOff size={24} />
-          <span>Unable to load image</span>
+          <span>{error === NOT_HERE ? NOT_HERE : 'Unable to load image'}</span>
         </div>
       ) : blobUrl ? (
         <div className={`${s.imageContainer} ${selected && isEditable ? s.selected : ''}`}>

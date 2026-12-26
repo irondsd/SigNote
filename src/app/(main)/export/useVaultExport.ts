@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useUnsent } from '@/contexts/UnsentContext';
 import { trpcClient } from '@/lib/trpcClient';
 import { prepareVaultDownload, type PreparedVaultDownload } from '@/lib/vaultBackup/downloadSink';
 import type { VaultExportProgress, VaultExportSelection, VaultExportSummary } from '@/lib/vaultBackup/exportTypes';
@@ -40,6 +41,7 @@ type ExportRequest = {
  * archive was saved; anything less is cancelled on all three.
  */
 export function useVaultExport() {
+  const { send: sendChanges } = useUnsent();
   const [active, setActive] = useState(false);
   const [progress, setProgress] = useState<VaultExportProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -81,6 +83,9 @@ export function useVaultExport() {
       // This call stays at the start of the click handler so the native file
       // picker retains the browser's user-activation permission.
       sink.current = await prepareVaultDownload(predictedName, estimatedBytes);
+      if (runAbort.signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+      // The archive holds what the server has. The page says so if this does not work.
+      await sendChanges().catch(() => undefined);
       if (runAbort.signal.aborted) throw new DOMException('Cancelled', 'AbortError');
       const plan = await trpcClient.vaultExport.begin.mutate(selection);
       operationId.current = plan.operationId;

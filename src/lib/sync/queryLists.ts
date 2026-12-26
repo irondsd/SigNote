@@ -1,8 +1,11 @@
 import type { QueryClient } from '@tanstack/react-query';
+import { getQueryKey } from '@trpc/react-query';
 
 import { getNextPageParam } from '@/hooks/internal/tierPagination';
 import { snapshotLists } from '@/lib/queryCache';
+import type { RouterOutputs } from '@/lib/routerOutputs';
 import type { Tier } from '@/lib/tiers';
+import { trpc } from '@/lib/trpc';
 import { versionsKey } from '@/lib/versionsKey';
 import { placeNotes } from './applyPending';
 import type { SyncEvent } from './engine';
@@ -40,5 +43,28 @@ export async function showAnswer(
     queryClient.setQueryData(queryKey, placeNotes(data, queryKey, notes, { hasMore: hasMorePages(data.pages) }));
   }
   // The displaced text may have become a version.
-  if (op.kind === 'content') await queryClient.invalidateQueries({ queryKey: versionsKey(tier, noteId, userId) });
+  if (op.kind === 'content' || op.kind === 'dropVersion')
+    await queryClient.invalidateQueries({ queryKey: versionsKey(tier, noteId, userId) });
+}
+
+type TagList = RouterOutputs['tags']['list'];
+export const tagListKey = getQueryKey(trpc.tags.list, undefined, 'query');
+
+/** Puts a tag from an answer into the list of tags. */
+export async function showTagAnswer(
+  queryClient: QueryClient,
+  { id, tag }: Extract<SyncEvent, { type: 'tagAnswered' }>,
+): Promise<void> {
+  await queryClient.cancelQueries({ queryKey: tagListKey });
+  queryClient.setQueryData<TagList>(tagListKey, (list) => {
+    if (!list) return list;
+    if (!tag) return { ...list, tags: list.tags.filter(({ _id }) => _id !== id) };
+    // What a tag lacks here beyond `ClientTag` nothing on the client reads.
+    const answered = tag as TagList['tags'][number];
+    const isListed = list.tags.some(({ _id }) => _id === tag._id);
+    return {
+      ...list,
+      tags: isListed ? list.tags.map((other) => (other._id === tag._id ? answered : other)) : [answered, ...list.tags],
+    };
+  });
 }

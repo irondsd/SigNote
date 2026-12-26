@@ -9,12 +9,12 @@ import {
   getOwnedTagIds,
   isDuplicateKeyError,
   listTagsWithCounts,
-  normalizeTagName,
   tagNameTaken,
   touchTags,
   updateTag,
 } from '@/controllers/tags';
 import { noteTier, sealTier, secretTier } from '@/db/tiers';
+import { normalizeTagName } from '@/lib/tagName';
 
 let db: Db;
 

@@ -1,10 +1,13 @@
-import type { CachedNote, CachedSealNote, Tier } from '@/lib/tiers';
+import type { TagColor } from '@/config/noteStyles';
+import type { CachedNote, CachedSealNote, ClientTag, Tier } from '@/lib/tiers';
 
 /** A note of any tier, as lists show it. */
 export type Row = Omit<CachedNote, 'content'> &
   Partial<Pick<CachedNote, 'content'> & Pick<CachedSealNote, 'encryptedBody' | 'wrappedNoteKey'>> & {
     /** Only on this device: the body is of this encryption generation, whose keys have been replaced. */
     outdated?: number;
+    /** Only on screen: the encryption generation of a body that has not been sent. */
+    keys?: number;
   };
 
 /** What `contentRev` watches over: the title, and the body in the form its tier has. */
@@ -15,7 +18,13 @@ export type NoteMeta = Partial<Pick<Row, 'pinned' | 'expiresAt' | 'burnAfterRead
 /** Something the user did to one note. */
 export type Change =
   | { kind: 'create'; note: NoteText & Pick<Row, 'title' | 'color' | 'pattern' | 'tags' | 'position'> }
-  | { kind: 'content'; text: NoteText }
+  | {
+      kind: 'content';
+      text: NoteText;
+      /** Going back to an earlier version: the text it replaces goes into the history, however new it is. */
+      keepReplaced?: boolean;
+    }
+  | { kind: 'dropVersion'; versionId: string }
   /** Whether the note is there at all. */
   | {
       kind: 'delete';
@@ -96,3 +105,28 @@ export type Answer = {
   versionId: string | null;
   note: Row | null;
 };
+
+// ─── Tags ────────────────────────────────────────────────────────────────────
+
+export type TagChange =
+  | { kind: 'create'; name: string; color: TagColor }
+  | { kind: 'update'; patch: { name?: string; color?: TagColor } }
+  | { kind: 'delete' };
+
+/** Never `blocked`: what the server refuses about a tag is dropped, and said. */
+export type TagOp = TagChange &
+  Pick<PendingOp, 'id' | 'order' | 'editedAt' | 'failures'> & { state: 'queued' | 'sent' };
+
+/** Everything unsent about one tag. Kept with the notes' queues, so its fields have their names. */
+export type TagQueue = {
+  userId: string;
+  tier: 'tags';
+  /** The tag's id. */
+  noteId: string;
+  confirmed: ClientTag | null;
+  ops: TagOp[];
+};
+
+export type AnyQueue = NoteQueue | TagQueue;
+export const isTagQueue = (queue: AnyQueue): queue is TagQueue => queue.tier === 'tags';
+export const isNoteQueue = (queue: AnyQueue): queue is NoteQueue => queue.tier !== 'tags';

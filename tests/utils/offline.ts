@@ -112,3 +112,28 @@ export async function failRequests(page: Page, url: string): Promise<() => Promi
     .route(url, (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"down"}' }));
   return () => page.context().unroute(url);
 }
+
+/** Resolves once everything typed is safe on this device. A change shows a moment before that. */
+export async function savedOnDevice(page: Page): Promise<void> {
+  await page.waitForFunction(() => !Object.keys(localStorage).some((key) => key.startsWith('sn_draft')));
+}
+
+/** The ids of the attachments this device keeps, sent or not. */
+export function filesOnDevice(page: Page): Promise<string[]> {
+  return page.evaluate(
+    () =>
+      new Promise<string[]>((resolve, reject) => {
+        const open = indexedDB.open('signote-sync');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          const request = db.transaction('files', 'readonly').objectStore('files').getAll();
+          request.onsuccess = () => {
+            db.close();
+            resolve(request.result.map(({ id }: { id: string }) => id));
+          };
+          request.onerror = () => reject(request.error);
+        };
+      }),
+  );
+}

@@ -55,6 +55,29 @@ const answer = (patch: Partial<Answer> = {}): Answer => ({
   ...patch,
 });
 
+describe('going back to a version', () => {
+  const back: Change = { kind: 'content', text: { content: 'old' }, keepReplaced: true };
+
+  it('leaves the text it replaces in the queue, so that it gets into the history', () => {
+    let queue = add(empty(), 'a', edit('mine'), { contentRev: 5 });
+    queue = add(queue, 'b', back, { contentRev: 5, textOp: 'a' });
+    expect(brief(queue)).toMatchObject([
+      { id: 'a', base: 5 },
+      { id: 'b', base: { after: 'a' } },
+    ]);
+  });
+
+  it('does the same with a note that has not been sent', () => {
+    const queue = add(add(empty(null), 'a', creation), 'b', back, { textOp: 'a' });
+    expect(brief(queue)).toMatchObject([{ kind: 'create' }, { kind: 'content', base: { after: 'a' } }]);
+  });
+
+  it('still keeps the replaced text when what it brought back is edited at once', () => {
+    const queue = add(add(empty(), 'a', back, { contentRev: 5 }), 'b', edit('new'), { textOp: 'a' });
+    expect(queue.ops).toMatchObject([{ id: 'b', text: { content: 'new' }, keepReplaced: true, base: 5 }]);
+  });
+});
+
 describe('adding a change', () => {
   it('a newer edit from the same editor replaces the waiting one and keeps its base', () => {
     let queue = add(empty(), 'a', { kind: 'content', text: { title: 'new title', content: 'one' } }, { contentRev: 5 });

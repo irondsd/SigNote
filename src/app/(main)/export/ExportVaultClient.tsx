@@ -6,11 +6,12 @@ import { useEffect, useState } from 'react';
 import { Check, Download, X } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
+import { useUnsent } from '@/contexts/UnsentContext';
 import { formatBytes } from '@/utils/formatBytes';
 import { ArchivePasswordCard, isUsable, NO_PASSWORD } from './ArchivePasswordCard';
 import { CATEGORIES } from './categories';
 import { CategoryCard } from './CategoryCard';
-import { findObstacle, ObstacleNotice } from './ObstacleNotice';
+import { findObstacle, Notice, ObstacleNotice } from './ObstacleNotice';
 import { useExportSelection } from './useExportSelection';
 import { useVaultExport } from './useVaultExport';
 import s from './page.module.scss';
@@ -28,6 +29,7 @@ export function ExportVaultClient() {
     if (status === 'authenticated') void refresh();
   }, [refresh, router, status]);
 
+  const { unsent } = useUnsent();
   const obstacle = summary && findObstacle(summary, selection);
   const anySelected = CATEGORIES.some(({ key }) => selection[key]);
   const canStart = !!summary && anySelected && !obstacle && isUsable(archivePassword) && !active;
@@ -55,6 +57,12 @@ export function ExportVaultClient() {
         <CategoryCard {...exportSelection} disabled={active} />
 
         {obstacle && <ObstacleNotice obstacle={obstacle} />}
+        {unsent > 0 && (
+          <Notice>
+            {unsent === 1 ? 'One change has' : `${unsent} changes have`} not reached your account yet. The export will
+            be without {unsent === 1 ? 'it' : 'them'} unless {unsent === 1 ? 'it is' : 'they are'} sent first.
+          </Notice>
+        )}
 
         <ArchivePasswordCard value={archivePassword} onChange={setArchivePassword} disabled={active} />
 

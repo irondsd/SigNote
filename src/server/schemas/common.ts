@@ -36,7 +36,11 @@ const byServerClock = <T extends z.infer<typeof deviceOp>>({ sentAt, ...op }: T)
 export const op = deviceOp.transform(byServerClock);
 /** For edits and deletions: also the `contentRev` of the text they were based on. */
 export const contentOp = deviceOp
-  .extend({ baseContentRev: z.number().int().nonnegative() })
+  .extend({
+    baseContentRev: z.number().int().nonnegative(),
+    /** The text it replaces goes into the history, however briefly it stood. For going back to a version. */
+    keepReplaced: z.boolean().optional(),
+  })
   .transform((input) => byServerClock(input));
 
 /** Pagination + filter params shared by the notes/secrets/seals list queries.

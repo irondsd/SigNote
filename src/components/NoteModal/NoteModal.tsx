@@ -11,7 +11,7 @@ import { useNoteModalMeta } from '@/hooks/useNoteModalMeta';
 import { useCreateNote, useDeleteNote, useTextSource, useUndeleteNote, useUpdateNote } from '@/hooks/useNoteMutations';
 import { usePromoteNoteToSecret } from '@/hooks/usePromotions';
 import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
-import { useVersions, type PlainVersion } from '@/hooks/useVersions';
+import { useVersions } from '@/hooks/useVersions';
 import { deleteNoteWithUndo } from '@/lib/deleteNoteWithUndo';
 import { getNoteSaveError } from '@/lib/noteSaveValidation';
 import type { CachedNote } from '@/lib/tiers';
@@ -39,7 +39,7 @@ export function NoteModal({ note, onClose, cardRect, startInHistory }: NoteModal
   const createNote = useCreateNote('notes');
   const promoteNote = usePromoteNoteToSecret();
 
-  const textSource = useTextSource('notes', note);
+  const textSource = useTextSource(note);
   const meta = useNoteModalMeta(note, (patch) => updateNote.mutateAsync({ ...patch, note }), {
     startInHistory,
   });
@@ -49,15 +49,28 @@ export function NoteModal({ note, onClose, cardRect, startInHistory }: NoteModal
   const recovery = useDraftRecovery('note', { title, content, sourceId: noteId, color, pattern, tags }, isDirty);
   const { confirmClose, discardDialog } = useUnsavedChanges({ isDirty, onDiscard: recovery.discard, onClose });
 
-  const versionsQuery = useVersions('notes', noteId, {
+  const history = useVersions('notes', noteId, {
     enabled: (meta.menuOpened || meta.historyOpen) && !promotionOpen,
   });
 
-  const handleRestored = (version: PlainVersion) => {
-    meta.applyRestoredTitle(version.title);
-    setContent(version.content);
-    setSavedContent(version.content);
-    textSource.restored();
+  const restoreText = async ({ title, content }: { title: string; content: string }) => {
+    await updateNote.mutateAsync({
+      id: noteId,
+      note,
+      title,
+      content,
+      keepReplaced: true,
+      ...textSource.replace(),
+    });
+    meta.applyRestoredTitle(title);
+    setContent(content);
+    setSavedContent(content);
+  };
+
+  const handleRestore = async (version: { title: string; content: string }) => {
+    const previous = { title: savedTitle, content: savedContent };
+    await restoreText(version);
+    return () => restoreText(previous);
   };
 
   const handleDelete = () => {
@@ -110,13 +123,14 @@ export function NoteModal({ note, onClose, cardRect, startInHistory }: NoteModal
     return (
       <LazyVersionHistoryModal
         tier="notes"
-        noteId={noteId}
+        note={note}
         color={color}
         pattern={pattern}
         head={{ title, content, createdAt: meta.updatedAt }}
-        versions={versionsQuery.data}
+        versions={history.versions}
+        isUnavailable={history.isUnavailable}
         onClose={meta.closeHistory}
-        onRestored={handleRestored}
+        onRestore={handleRestore}
         onDuplicate={(version) => createNote.mutate({ title: version.title, content: version.content, color, pattern })}
       />
     );

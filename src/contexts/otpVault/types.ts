@@ -1,6 +1,7 @@
 import type { NoteColor, NotePattern } from '@/config/noteStyles';
 import type { OtpSecrets } from '@/lib/otp/record';
 import type { BiometricWrap } from '@/lib/otpBiometric';
+import type { PendingMark } from '@/lib/tiers';
 
 export type OtpPhase =
   /** Resolving the session and any local vault. Render nothing decisive yet. */
@@ -19,9 +20,9 @@ export type OtpSyncState =
   | 'idle'
   /** A request is in flight. */
   | 'syncing'
-  /** Last sync succeeded; writes are allowed. */
+  /** Last sync succeeded. */
   | 'online'
-  /** Network failed. Codes keep generating; writes are disabled. */
+  /** No network. Codes keep generating, and changes wait on this device. */
   | 'offline'
   /** Session termination is being handled. */
   | 'signed-out'
@@ -37,6 +38,8 @@ export type AuthRecord = {
   updatedAt: string;
   /** Null when this record could not be decrypted with the current key. */
   secrets: OtpSecrets | null;
+  /** Set while a change to it is only on this device. */
+  pending?: PendingMark;
 };
 
 export type AuthStyle = {

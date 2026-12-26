@@ -48,6 +48,25 @@ test.describe('opening the app offline', () => {
     await expect(page.getByTestId('note-title-input')).toHaveValue('Half typed');
   });
 
+  test('so does the desktop app', async ({ page, context }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'signoteDesktop', {
+        value: Object.freeze({
+          isDesktop: true,
+          platform: 'linux',
+          appVersion: '0.0.0-test',
+          startBrowserLogin: async () => undefined,
+          onAuthCallback: () => () => undefined,
+        }),
+      });
+    });
+    await setup(page);
+    await goOffline(context);
+    await page.reload();
+    await expect(card(page, 'First note')).toBeVisible();
+    await expect(banner(page)).toBeVisible();
+  });
+
   test('every page opens, visited before or not', async ({ page, context }) => {
     await setup(page);
     await goOffline(context);
@@ -81,12 +100,14 @@ test.describe('opening the app offline', () => {
 test.describe('without having looked at it before', () => {
   const many = Array.from({ length: 45 }, (_, i) => ({ title: `Note ${i + 1} of many` }));
 
-  test('the archive, a tag, the end of a long list and a search open offline', async ({ page, context }) => {
+  test('the archive, a tag, the end of a long list, a search and Secrets open offline', async ({ page, context }) => {
     await setup(
       page,
       [{ title: 'Archived one', archived: true }, { title: 'Recipe', content: '<p>Two cups of flour</p>' }, ...many],
       'Note 45 of many',
       async (seeded, address) => {
+        const { mekBytes } = await seedEncryptionProfile(address, PASSPHRASE);
+        await seedSecrets(address, mekBytes, [{ title: 'Kept secret', content: 'hush' }]);
         const [tag] = await seedTags(address, [{ name: 'cooking' }]);
         const recipe = seeded.find(({ title }) => title === 'Recipe')!;
         await testDb()
@@ -94,6 +115,7 @@ test.describe('without having looked at it before', () => {
           .values({ userId: recipe.userId, noteId: recipe.id, tagId: tag.id, sortOrder: 0 });
       },
     );
+    await expect.poll(() => offlineCopyHolds(page, 'encryption-profile')).toBe(true);
     await goOffline(context);
     await page.reload();
 
@@ -113,8 +135,11 @@ test.describe('without having looked at it before', () => {
     await page.goto('/search?q=nothing-like-this');
     await expect(page.getByText('No results found')).toBeVisible();
 
+    await page.goto('/secrets');
+    await expect(page.getByTestId('secret-card').filter({ hasText: 'Kept secret' })).toBeVisible();
+
     await page.goto('/tags');
-    await page.getByText('cooking').first().click();
+    await page.locator('a[href^="/search?tag="]').click();
     await expect(card(page, 'Recipe')).toBeVisible();
     await expect(card(page, 'Note 1 of many')).toHaveCount(0);
   });
@@ -185,6 +210,7 @@ test.describe('what is not on this device', () => {
   });
 
   test('Secrets does not offer to set up encryption that may exist', async ({ page, context }) => {
+    const restore = await loseRequests(page, '**/api/trpc/*encryption.profile*');
     const { address } = await setup(page);
     const { mekBytes } = await seedEncryptionProfile(address, PASSPHRASE);
     await seedSecrets(address, mekBytes, [{ title: 'Kept secret', content: 'hush' }]);
@@ -194,6 +220,7 @@ test.describe('what is not on this device', () => {
     await expect(notAvailable(page)).toBeVisible();
     await expect(page.getByText(/set up/i)).toBeHidden();
 
+    await restore();
     await goOnline(context);
     await expect(page.getByTestId('secret-card').filter({ hasText: 'Kept secret' })).toBeVisible({ timeout: 15_000 });
   });

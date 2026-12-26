@@ -1,8 +1,8 @@
 import type { InfiniteData } from '@tanstack/react-query';
 
 import type { TierFilters } from '@/lib/tierQueryKey';
-import type { Tier } from '@/lib/tiers';
-import { listLocally } from './localLists';
+import { TIERS, type ClientTag, type Tier } from '@/lib/tiers';
+import { isOver, listLocally } from './localLists';
 import { replica } from './stores';
 import type { Row } from './types';
 
@@ -31,6 +31,21 @@ export async function localRows(
   const found = listLocally(await replica.rows(userId, tier), filters);
   if (found.length === 0 && (!copy.complete || copy.recentDays !== undefined)) throw new NotOnDeviceError();
   return found.slice(offset, offset + limit);
+}
+
+/** The account's tags from this device's copy, and how many notes here have them. */
+export async function localTags(userId: string): Promise<{ tags: ClientTag[]; counts: Record<string, number> }> {
+  const copy = await replica.state(userId);
+  if (!copy?.complete) throw new NotOnDeviceError();
+  const counts: Record<string, number> = {};
+  const now = Date.now();
+  for (const tier of TIERS) {
+    for (const note of await replica.rows(userId, tier)) {
+      if (!isOver(note, now)) for (const id of note.tags) counts[id] = (counts[id] ?? 0) + 1;
+    }
+  }
+  const tags = (await replica.tags(userId)).sort((a, b) => a.name.localeCompare(b.name));
+  return { tags, counts };
 }
 
 type Pages = InfiniteData<unknown[], number>;

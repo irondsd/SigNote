@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 
 import { usePendingSummary } from '@/hooks/usePendingChanges';
 import { isOnline } from '@/lib/connectivity';
-import { forgetChanges, pendingQueues, pushChanges } from '@/lib/sync/client';
+import { forgetChanges, hasUnsentChanges, pushChanges } from '@/lib/sync/client';
 import { SignOutDialog } from './SignOutDialog';
 
 /** Stands between the user and signing out while something here is nowhere else. */
@@ -22,7 +22,7 @@ export function useSignOutGuard(): { guardSignOut: (signOut: () => void) => void
       toast.info('Signing out needs a connection', { description: 'Nothing on this device was changed.' });
       return;
     }
-    if (pendingQueues().length === 0) {
+    if (!hasUnsentChanges()) {
       signOut();
       return;
     }
@@ -39,7 +39,7 @@ export function useSignOutGuard(): { guardSignOut: (signOut: () => void) => void
   const send = async () => {
     setState('sending');
     await pushChanges().catch(() => undefined);
-    if (pendingQueues().length > 0) setState('failed');
+    if (hasUnsentChanges()) setState('failed');
     else await finish();
   };
 

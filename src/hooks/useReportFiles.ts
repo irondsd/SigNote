@@ -6,11 +6,11 @@ import { useSession } from 'next-auth/react';
 import { isOnline } from '@/lib/connectivity';
 import { extractFileIds } from '@/lib/fileIds';
 import { patchInPlace, snapshotLists } from '@/lib/queryCache';
-import { queueTierWrite } from '@/lib/tierWriteQueue';
 import type { CachedSealNote, CachedSecretNote } from '@/lib/tiers';
 import { trpcClient } from '@/lib/trpcClient';
 import type { EncryptedPayload } from '@/types/crypto';
-import { versionsKey, type EncryptedVersion } from './useVersions';
+import { versionsKey } from '@/lib/versionsKey';
+import type { EncryptedVersion } from '@/lib/versionsQuery';
 
 type Options = {
   tier: 'secrets' | 'seals';
@@ -57,14 +57,12 @@ export function useReportFiles({ tier, noteId, opened, versions, decrypt }: Opti
       );
       const fileIds = headMissing ? extractFileIds(opened.content) : undefined;
       if (!fileIds && bodies.flat().length === 0) return;
-      await queueTierWrite(tier, noteId, () =>
-        trpcClient[tier].reportFiles.mutate({
-          id: noteId,
-          updatedAt: opened.updatedAt,
-          fileIds,
-          versions: bodies.flat(),
-        }),
-      );
+      await trpcClient[tier].reportFiles.mutate({
+        id: noteId,
+        updatedAt: opened.updatedAt,
+        fileIds,
+        versions: bodies.flat(),
+      });
       if (fileIds) {
         patchInPlace(qc, snapshotLists<CachedSecretNote | CachedSealNote>(qc, tier), noteId, { fileIds });
       }

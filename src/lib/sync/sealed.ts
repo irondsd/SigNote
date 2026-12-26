@@ -5,11 +5,14 @@ import {
   decryptSecretBody,
   encryptSealForSave,
   encryptSecretBody,
+  importSealKey,
   mintFirstSealKey,
 } from '@/lib/crypto';
 import { boundGenerationUser, currentGeneration, INITIAL_GENERATION } from '@/lib/encryptionGeneration';
 import { syncGeneration } from '@/lib/encryptionGenerationClient';
 import { extractFileIds } from '@/lib/fileIds';
+import type { FileKeys } from '@/contexts/FileEncryptionContext';
+import type { FileEncryptionContext } from '@/lib/attachments';
 import type { NoteText } from './types';
 
 /**
@@ -21,7 +24,7 @@ import type { NoteText } from './types';
 export const vaultGeneration = (): number => currentGeneration() ?? INITIAL_GENERATION;
 
 /** A device that has just signed in may have opened the vault before it learned the number. */
-async function knownGeneration(): Promise<number> {
+export async function knownGeneration(): Promise<number> {
   const userId = boundGenerationUser();
   if (currentGeneration() === null && userId) await syncGeneration(userId);
   return vaultGeneration();
@@ -56,21 +59,35 @@ export async function sealSeal(
   return { encryptedBody, wrappedNoteKey: key, fileIds: extractFileIds(html), generation };
 }
 
-type Opened = { tier: 'secrets' | 'seals'; noteId: string; text: NoteText; oldMek: CryptoKey; mek: CryptoKey };
+type Opened = {
+  tier: 'secrets' | 'seals';
+  noteId: string;
+  text: NoteText;
+  oldMek: CryptoKey;
+  mek: CryptoKey;
+  /** Encrypts the text's attachments anew, and returns it with their new ids. */
+  moveFiles?: (html: string, from: FileKeys, to: FileEncryptionContext) => Promise<string>;
+};
 
 /** The same text under the keys the account has now. `currentKey` is that of a Seal the server already has. */
 export async function reseal(
-  { tier, noteId, text, oldMek, mek }: Opened,
+  { tier, noteId, text, oldMek, mek, moveFiles = async (html) => html }: Opened,
   currentKey?: EncryptedPayload | null,
 ): Promise<NoteText> {
   const { encryptedBody, wrappedNoteKey, title } = text;
   if (!encryptedBody) return text;
   if (tier === 'secrets') {
-    const { generation: _generation, ...body } = await sealSecret(mek, await decryptSecretBody(oldMek, encryptedBody));
+    const html = await moveFiles(await decryptSecretBody(oldMek, encryptedBody), { mek: oldMek }, { mek });
+    const { generation: _generation, ...body } = await sealSecret(mek, html);
     return { title, ...body };
   }
   if (!wrappedNoteKey) throw new Error('SEAL_WITHOUT_KEY');
-  const html = await decryptSealBody(oldMek, encryptedBody, wrappedNoteKey, noteId);
-  const { generation: _generation, ...body } = await sealSeal(mek, html, noteId, currentKey);
+  const key = currentKey ?? (await mintFirstSealKey(mek, noteId));
+  const html = await moveFiles(
+    await decryptSealBody(oldMek, encryptedBody, wrappedNoteKey, noteId),
+    { mek: oldMek, seal: { id: noteId, noteKey: await importSealKey(oldMek, noteId, wrappedNoteKey) } },
+    { sealId: noteId, noteKey: await importSealKey(mek, noteId, key) },
+  );
+  const { generation: _generation, ...body } = await sealSeal(mek, html, noteId, key);
   return { title, ...body };
 }

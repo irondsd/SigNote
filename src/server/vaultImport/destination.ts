@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { AnyPgColumn, PgTable } from 'drizzle-orm/pg-core';
 
-import { normalizeTagName } from '@/controllers/tags';
+import { normalizeTagName } from '@/lib/tagName';
 import type { Db } from '@/db/client';
 import { encryptionProfiles, fileAttachments, tags } from '@/db/schema';
 import type { Tier } from '@/lib/tiers';

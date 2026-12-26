@@ -1,15 +1,17 @@
 'use client';
 
 import { useCallback } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { v7 as uuidv7 } from 'uuid';
 import posthog from '@/lib/analytics';
-import { createTempId } from '@/lib/tempId';
-import type { RouterOutputs } from '@/lib/routerOutputs';
-import { TIERS } from '@/lib/tiers';
+import { addTagChange, pendingTags } from '@/lib/sync/client';
+import { layTagsOver } from '@/lib/sync/tagQueue';
+import type { TagChange } from '@/lib/sync/types';
+import { normalizeTagName } from '@/lib/tagName';
+import type { ClientTag } from '@/lib/tiers';
 import { trpc } from '@/lib/trpc';
-import { autoTagColor } from '@/config/noteStyles';
-import type { ClientTag } from './useTags';
+import { autoTagColor, type TagColor } from '@/config/noteStyles';
 
 /**
  * Optimistically adjust the per-tag usage counts in the tags cache when a
@@ -33,75 +35,47 @@ export function useTagCountBump() {
   );
 }
 
-type TagsCache = RouterOutputs['tags']['list'];
-
+/** Like notes, tags are changed on the device first and sent from there. A change succeeds once it is on disk. */
 export function useTagMutations() {
   const utils = trpc.useUtils();
-  const qc = useQueryClient();
 
-  // An optimistic tag lacks only the bookkeeping fields, which nothing on the client reads.
-  const patchTagsCache = (updater: (tags: ClientTag[]) => ClientTag[]) =>
-    utils.tags.list.setData(undefined, (old) => old && { ...old, tags: updater(old.tags) as TagsCache['tags'] });
+  const onServer = (): ClientTag[] => utils.tags.list.getData()?.tags ?? [];
+  const named = (name: string) => layTagsOver(onServer(), pendingTags()).find((tag) => tag.name === name);
+  const change = (id: string, made: TagChange) =>
+    addTagChange(id, made, onServer().find((tag) => tag._id === id) ?? null);
 
-  const create = trpc.tags.create.useMutation({
-    networkMode: 'always',
-    onMutate: async ({ name, color }) => {
-      await utils.tags.list.cancel();
-      const tempId = createTempId();
-      patchTagsCache((tags) => [
-        ...tags,
-        { _id: tempId, name: name.trim(), color: color ?? autoTagColor(name), createdAt: new Date().toISOString() },
-      ]);
-      return { tempId };
-    },
-    onSuccess: (tag, _vars, context) => {
-      patchTagsCache((tags) => tags.filter((t) => t._id !== context?.tempId));
+  const create = useMutation({
+    mutationFn: async ({ name: typed, color }: { name: string; color?: TagColor }): Promise<{ _id: string }> => {
+      const name = normalizeTagName(typed);
+      const existing = named(name);
+      if (existing) return existing;
+      const id = uuidv7();
+      await change(id, { kind: 'create', name, color: color ?? autoTagColor(name) });
       posthog.capture('tag_created');
-      // Insert immediately so chips/lookup reflect the new tag before refetch.
-      patchTagsCache((tags) =>
-        tags.some((t) => t._id === tag._id) ? tags : [...tags, tag].sort((a, b) => a.name.localeCompare(b.name)),
-      );
+      return { _id: id };
     },
-    onError: (_error, _vars, context) => {
-      patchTagsCache((tags) => tags.filter((t) => t._id !== context?.tempId));
-      toast.error('Failed to create tag');
-    },
-    onSettled: () => utils.tags.list.invalidate(),
+    onError: () => toast.error('Failed to create tag'),
   });
 
-  const update = trpc.tags.update.useMutation({
-    networkMode: 'always',
-    onMutate: async ({ id, ...patch }) => {
-      await utils.tags.list.cancel();
-      const snapshot = utils.tags.list.getData();
-      patchTagsCache((tags) => tags.map((t) => (t._id === id ? { ...t, ...patch } : t)));
-      return { snapshot };
+  const update = useMutation({
+    mutationFn: async ({ id, name: typed, color }: { id: string; name?: string; color?: TagColor }) => {
+      const name = typed === undefined ? undefined : normalizeTagName(typed);
+      const other = name === undefined ? undefined : named(name);
+      if (other && other._id !== id) {
+        toast.error('Failed to update tag', { description: 'There is already a tag with that name.' });
+        return;
+      }
+      await change(id, { kind: 'update', patch: { ...(name && { name }), ...(color && { color }) } });
     },
-    onError: (_err, _vars, context) => {
-      if (context?.snapshot) utils.tags.list.setData(undefined, context.snapshot);
-      toast.error('Failed to update tag');
-    },
-    onSettled: () => utils.tags.list.invalidate(),
+    onError: () => toast.error('Failed to update tag'),
   });
 
-  const remove = trpc.tags.delete.useMutation({
-    networkMode: 'always',
-    onMutate: async ({ id }) => {
-      await utils.tags.list.cancel();
-      const snapshot = utils.tags.list.getData();
-      patchTagsCache((tags) => tags.filter((t) => t._id !== id));
-      return { snapshot };
+  const remove = useMutation({
+    mutationFn: async ({ id }: { id: string }) => {
+      await change(id, { kind: 'delete' });
+      posthog.capture('tag_deleted');
     },
-    onSuccess: () => posthog.capture('tag_deleted'),
-    onError: (_err, _vars, context) => {
-      if (context?.snapshot) utils.tags.list.setData(undefined, context.snapshot);
-      toast.error('Failed to delete tag');
-    },
-    onSettled: () => {
-      utils.tags.list.invalidate();
-      // Cards/lists embed the deleted id; refresh so it's dropped server-side too.
-      for (const root of TIERS) qc.invalidateQueries({ queryKey: [root] });
-    },
+    onError: () => toast.error('Failed to delete tag'),
   });
 
   return { create, update, remove };

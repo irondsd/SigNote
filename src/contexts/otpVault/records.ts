@@ -1,12 +1,8 @@
 import { compareAuthRecords } from '@/lib/otp/order';
 import { decryptOtpRecord, type OtpSecrets } from '@/lib/otp/record';
 import type { OtpCachedRecord } from '@/lib/otpStore';
-import type { RouterOutputs } from '@/lib/routerOutputs';
+import type { ShownRecord } from '@/lib/otp/changes';
 import type { AuthRecord } from './types';
-
-export type WireRecord = RouterOutputs['otp']['list']['records'][number];
-
-export const toCached = (userId: string, record: WireRecord): OtpCachedRecord => ({ ...record, userId });
 
 async function decryptRecord(
   key: CryptoKey,
@@ -26,13 +22,13 @@ async function decryptRecord(
  * The rendered list. Tombstones stay in the cache so a later snapshot can still
  * reconcile them, but they are never part of what the UI shows.
  */
-export async function decryptAll(key: CryptoKey, cached: OtpCachedRecord[]): Promise<AuthRecord[]> {
+export async function decryptAll(key: CryptoKey, cached: ShownRecord[]): Promise<AuthRecord[]> {
   const decrypted = await Promise.all(
     cached.map(async (record): Promise<AuthRecord | null> => {
-      const { id, revision, position, archived, color, pattern, updatedAt, payload, deletedAt } = record;
+      const { id, revision, position, archived, color, pattern, updatedAt, payload, deletedAt, pending } = record;
       if (deletedAt !== null || payload === null) return null;
       const secrets = await decryptRecord(key, id, payload);
-      return { id, revision, position, archived, color, pattern, updatedAt, secrets };
+      return { id, revision, position, archived, color, pattern, updatedAt, secrets, pending };
     }),
   );
   return decrypted.filter((record) => record !== null).sort(compareAuthRecords);

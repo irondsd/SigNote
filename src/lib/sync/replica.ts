@@ -29,7 +29,7 @@ type Writing<Stores extends StoreNames<SyncDb>> = IDBPTransaction<SyncDb, Stores
 
 /** Takes the server's answer to a change into the copy; part of the transaction that takes the change off the queue. */
 export async function keepAnswer(
-  tx: Writing<'queues' | 'notes' | 'copies'>,
+  tx: Writing<'queues' | 'notes' | 'copies' | 'tagAliases'>,
   key: { userId: string; tier: Tier; id: string },
   { note }: Answer,
 ): Promise<void> {
@@ -44,6 +44,20 @@ export async function keepAnswer(
     if ((kept?.note.rev ?? -1) > (note.rev ?? -1)) return;
     void notes.put({ ...key, note, batch: state.batch });
   }
+  void tx.objectStore('copies').put({ ...state, version: state.version + 1 });
+}
+
+/** The same for a tag. */
+export async function keepTag(
+  tx: Writing<'queues' | 'tags' | 'copies' | 'tagAliases'>,
+  userId: string,
+  id: string,
+  tag: ClientTag | null,
+): Promise<void> {
+  const state = await tx.objectStore('copies').get(userId);
+  if (!state) return;
+  if (tag) void tx.objectStore('tags').put({ userId, id: tag._id, tag, batch: state.batch });
+  else void tx.objectStore('tags').delete([userId, id]);
   void tx.objectStore('copies').put({ ...state, version: state.version + 1 });
 }
 

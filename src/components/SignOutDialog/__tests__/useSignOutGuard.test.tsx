@@ -6,11 +6,14 @@ import { isOnline } from '@/lib/connectivity';
 import { forgetChanges, pendingQueues, pushChanges } from '@/lib/sync/client';
 import { useSignOutGuard } from '../useSignOutGuard';
 
+const mockNoTags: unknown[] = [];
 jest.mock('next-auth/react', () => ({ useSession: () => ({ data: { user: { id: 'u1' } } }) }));
 jest.mock('sonner', () => ({ toast: { info: jest.fn() } }));
 jest.mock('@/lib/connectivity', () => ({ isOnline: jest.fn() }));
 jest.mock('@/lib/sync/client', () => ({
   pendingQueues: jest.fn(),
+  hasUnsentChanges: () => jest.requireMock('@/lib/sync/client').pendingQueues().length > 0,
+  pendingTags: () => mockNoTags,
   pushChanges: jest.fn(),
   forgetChanges: jest.fn(),
   subscribePending: () => () => undefined,

@@ -39,8 +39,11 @@ export async function handleOtpUnauthorized(err: unknown): Promise<boolean> {
   return true;
 }
 
-/** A compare-and-set conflict carries the current row under `data.conflict`. */
-export function conflictRow<T>(err: unknown): T | null {
+/**
+ * A compare-and-set conflict carries the current row under `data.conflict`, or null
+ * if there is none any more. Undefined for any other error.
+ */
+export function conflictRow<T>(err: unknown): T | null | undefined {
   const data = (err as { data?: { code?: string; conflict?: T } } | undefined)?.data;
-  return data?.code === 'CONFLICT' ? (data.conflict ?? null) : null;
+  return data?.code === 'CONFLICT' && 'conflict' in data ? (data.conflict ?? null) : undefined;
 }

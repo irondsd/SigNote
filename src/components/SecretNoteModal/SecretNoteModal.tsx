@@ -18,11 +18,11 @@ import { usePromoteSecretToSeal } from '@/hooks/usePromotions';
 import { useProtectedAction } from '@/hooks/useProtectedAction';
 import { filesUnreported, useReportFiles } from '@/hooks/useReportFiles';
 import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
-import { useVersions, type PlainVersion } from '@/hooks/useVersions';
+import { useVersions } from '@/hooks/useVersions';
 import { decryptSecretBody } from '@/lib/crypto';
 import { deleteNoteWithUndo } from '@/lib/deleteNoteWithUndo';
 import { getNoteSaveError } from '@/lib/noteSaveValidation';
-import { sealSecret } from '@/lib/sync/sealed';
+import { sealSecret, type SealedSecret } from '@/lib/sync/sealed';
 import type { CachedSecretNote } from '@/lib/tiers';
 import type { EncryptedPayload } from '@/types/crypto';
 
@@ -54,7 +54,7 @@ export function SecretNoteModal({ note, decryptedContent, onClose, startInHistor
   const createSecret = useCreateNote('secrets');
   const promoteSecret = usePromoteSecretToSeal();
 
-  const textSource = useTextSource('secrets', note);
+  const textSource = useTextSource(note);
   const meta = useNoteModalMeta(note, (patch) => updateSecret.mutateAsync({ ...patch, note }), { startInHistory });
   const { noteId, editing, setEditing, title, setTitle, savedTitle, setSavedTitle, color, pattern, tags } = meta;
 
@@ -63,7 +63,7 @@ export function SecretNoteModal({ note, decryptedContent, onClose, startInHistor
   const { confirmClose, discardDialog } = useUnsavedChanges({ isDirty, onDiscard: recovery.discard, onClose });
   useCloseOnLock({ editing, onClose, closeHistory: meta.closeHistory });
 
-  const versionsQuery = useVersions('secrets', noteId, {
+  const history = useVersions('secrets', noteId, {
     enabled: (meta.menuOpened || meta.historyOpen || filesUnreported(note)) && !promotionOpen,
   });
   const decryptVersionBody = useCallback(
@@ -71,13 +71,13 @@ export function SecretNoteModal({ note, decryptedContent, onClose, startInHistor
       mek ? decryptSecretBody(mek, payload) : Promise.reject(new Error('Vault is locked')),
     [mek],
   );
-  const versions = useDecryptedVersions(versionsQuery.data, mek ? decryptVersionBody : null);
+  const versions = useDecryptedVersions(history.versions, mek ? decryptVersionBody : null);
   const [opened] = useState({ updatedAt: note.updatedAt, fileIds: note.fileIds, content: decryptedContent });
   useReportFiles({
     tier: 'secrets',
     noteId,
     opened,
-    versions: versionsQuery.data,
+    versions: history.saved,
     decrypt: mek ? decryptVersionBody : null,
   });
 
@@ -144,11 +144,27 @@ export function SecretNoteModal({ note, decryptedContent, onClose, startInHistor
     );
   };
 
-  const handleRestored = (version: PlainVersion) => {
-    meta.applyRestoredTitle(version.title);
-    setContent(version.content);
-    savedContentRef.current = version.content;
-    textSource.restored();
+  const handleRestore = async (version: { title: string; content: string }) => {
+    if (!mek) throw new Error('Vault is locked');
+    const previous = { title: savedTitle, content: savedContentRef.current };
+    const put = async ({ title, content }: typeof previous, body: SealedSecret) => {
+      await updateSecret.mutateAsync({
+        id: noteId,
+        note,
+        title,
+        ...body,
+        keepReplaced: true,
+        ...textSource.replace(),
+      });
+      meta.applyRestoredTitle(title);
+      setContent(content);
+      savedContentRef.current = content;
+      savedBodyRef.current = body.encryptedBody;
+    };
+    // Encrypted now, because undoing it may come when the vault is locked, or has other keys.
+    const previousBody = await sealSecret(mek, previous.content);
+    await put(version, await sealSecret(mek, version.content));
+    return () => put(previous, previousBody);
   };
 
   const handleDuplicate = (version: { title: string; content: string }) => {
@@ -173,13 +189,14 @@ export function SecretNoteModal({ note, decryptedContent, onClose, startInHistor
       <>
         <LazyVersionHistoryModal
           tier="secrets"
-          noteId={noteId}
+          note={note}
           color={color}
           pattern={pattern}
           head={{ title, content, createdAt: meta.updatedAt }}
           versions={versions}
+          isUnavailable={history.isUnavailable}
           onClose={meta.closeHistory}
-          onRestored={handleRestored}
+          onRestore={handleRestore}
           onDuplicate={handleDuplicate}
         />
         {passphraseDialog}

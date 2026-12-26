@@ -34,13 +34,14 @@ if (typeof globalThis.TextEncoder !== 'function') {
  * class, so a key minted by Node's webcrypto is not an instance of the global
  * one and an `instanceof` test silently misses it.
  */
-const isCryptoKey = (value: object): boolean => Object.prototype.toString.call(value) === '[object CryptoKey]';
+const brandOf = (value: object): string => Object.prototype.toString.call(value).slice('[object '.length, -1);
+const isCryptoKey = (value: object): boolean => brandOf(value) === 'CryptoKey';
 
 function cloneForIdb<T>(value: T, seen = new WeakMap<object, unknown>()): T {
   if (value === null || typeof value !== 'object') return value;
   if (isCryptoKey(value)) return value;
   if (value instanceof Date) return new Date(value.getTime()) as T;
-  if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return value;
+  if (ArrayBuffer.isView(value) || brandOf(value) === 'ArrayBuffer') return value;
 
   const existing = seen.get(value as object);
   if (existing) return existing as T;

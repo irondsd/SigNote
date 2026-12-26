@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
 import posthog from '@/lib/analytics';
 import { useFileEncryption } from '@/contexts/FileEncryptionContext';
-import { fetchFileBlob } from '@/hooks/useDecryptedFile';
+import { fetchFileBlob, NotHereError } from '@/lib/attachments';
 
 function saveUrl(url: string, filename: string) {
   const a = document.createElement('a');
@@ -50,8 +50,10 @@ export function useAttachmentActions(
           saveUrl(url, filename);
           // Revoke on the next tick: the click has to start the save first.
           setTimeout(() => URL.revokeObjectURL(url), 0);
-        } catch {
-          toast.error('Failed to download file');
+        } catch (error) {
+          toast.error('Failed to download file', {
+            description: error instanceof NotHereError ? error.message : undefined,
+          });
           return;
         } finally {
           setDownloading(false);

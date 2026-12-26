@@ -153,11 +153,12 @@ describe('the engine', () => {
       userId: 'u1',
       outbox,
       onEvent: (event) => void (event.type === 'blocked' && blocked.push(event.problem.reason)),
-      send: async (_queue, op) => {
+      ...deps,
+      send: async (queue, op) => {
         sent.push(op);
+        if (deps.send) return deps.send(queue, op);
         return { outcome: 'applied', reason: null, versionId: null, note: row({ rev: 9, contentRev: 9 }) };
       },
-      ...deps,
     });
     return { engine, sent, blocked };
   };
@@ -189,6 +190,28 @@ describe('the engine', () => {
     await engine.push();
     expect(sent).toEqual([]);
     expect(engine.queues()[0].ops[0].problem).toEqual({ reason: 'outdated', generation: 1 });
+    engine.stop();
+  });
+
+  it('remembers of which keys a note was when its deletion is undone', async () => {
+    let online = false;
+    let generation = 1;
+    const gone: Answer = { outcome: 'gone', reason: 'unknown', versionId: null, note: null };
+    const { engine, sent } = start({ isOnline: () => online, generation: () => generation, send: async () => gone });
+    const ref = { tier: 'secrets' as const, noteId: 'n1' };
+    const look = { color: null, pattern: null, tags: [], position: 1 };
+    const note = { title: 'mine', encryptedBody: payload('old'), ...look };
+    await engine.add({ ...ref, change: { kind: 'create', note }, generation: 1 });
+    const shown = showNote(engine.queues()[0]);
+    generation = 2;
+    await engine.add({ ...ref, change: { kind: 'delete' }, note: shown });
+    await engine.add({ ...ref, change: { kind: 'restore' }, note: shown });
+    online = true;
+    await engine.push();
+    expect(sent.map(({ kind }) => kind)).toEqual(['restore']);
+    expect(engine.queues()[0].ops).toMatchObject([
+      { kind: 'create', state: 'blocked', problem: { reason: 'outdated', generation: 1 } },
+    ]);
     engine.stop();
   });
 

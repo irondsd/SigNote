@@ -63,7 +63,12 @@ type ContentPatch<C> = Partial<{ title: string } & C> & ReportedFiles;
  * Where an edit comes from that may have waited on a device: when it was made,
  * and the `contentRev` of the text it was made to.
  */
-export type EditOrigin = { editedAt: Date; baseContentRev: number };
+export type EditOrigin = {
+  editedAt: Date;
+  baseContentRev: number;
+  /** Records the replaced text as a version, however briefly it stood. */
+  keepReplaced?: boolean;
+};
 
 /**
  * What became of an edit. When the text had changed since, both are kept: the
@@ -334,8 +339,10 @@ export function makeTierRepo<C extends object, V extends Partial<C>>(config: Tie
       }
 
       const savedAt = madeAfter(origin?.editedAt, head.updatedAt);
-      if (outcome === 'record' && shouldRecordVersion(await hasVersions(tx, userId, id), head.updatedAt, savedAt)) {
-        await recordVersion(tx, head);
+      if (outcome === 'record') {
+        const stoodLongEnough = async () =>
+          shouldRecordVersion(await hasVersions(tx, userId, id), head.updatedAt, savedAt);
+        if (origin?.keepReplaced || (await stoodLongEnough())) await recordVersion(tx, head);
       }
       const note = await updateContent(tx, userId, id, { ...provided, ...revived, fileIds, updatedAt: savedAt });
       return { note, outcome: 'applied' };

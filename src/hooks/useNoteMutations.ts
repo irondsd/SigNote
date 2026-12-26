@@ -10,7 +10,6 @@ import posthog from '@/lib/analytics';
 import { snapshotLists, topPosition } from '@/lib/queryCache';
 import { applyOps } from '@/lib/sync/applyPending';
 import { addChange, pendingQueues } from '@/lib/sync/client';
-import { knownNote } from '@/lib/sync/queryLists';
 import type { SealedSeal, SealedSecret } from '@/lib/sync/sealed';
 import type { Change, NoteText, Row, TextSource } from '@/lib/sync/types';
 import { TIER_ITEM, type Tier, type TierNotes } from '@/lib/tiers';
@@ -59,30 +58,26 @@ export type UpdateInput<T extends Tier> = NoteRef<T> &
     /** With a title or body: what they were based on, and a name for what comes out. */
     from?: TextSource;
     opId?: string;
+    /** For going back to a version: puts the replaced text into the history, however new it is. */
+    keepReplaced?: boolean;
   } & (Body[T] | { [K in keyof Body[T]]?: undefined });
 
 /** Keeps track of which text an open editor builds on, so that the server can tell whether it changed elsewhere. */
-export function useTextSource(tier: Tier, note: TierNotes[Tier]) {
-  const queryClient = useQueryClient();
-  const source = useRef<TextSource | 'latest'>({ contentRev: note.contentRev, textOp: note.textOp });
-  return useMemo(() => {
-    const current = (): TextSource =>
-      source.current === 'latest' ? { contentRev: knownNote(queryClient, tier, note._id)?.contentRev } : source.current;
-    return {
-      current,
+export function useTextSource(note: TierNotes[Tier]) {
+  const source = useRef<TextSource>({ contentRev: note.contentRev, textOp: note.textOp });
+  return useMemo(
+    () => ({
+      current: (): TextSource => source.current,
       /** The editor's text is being saved: `from` is what it replaces, `opId` what it will be known by. */
       replace(): { from: TextSource; opId: string } {
-        const from = current();
+        const from = source.current;
         const opId = uuidv7();
         source.current = { ...from, textOp: opId };
         return { from, opId };
       },
-      /** The server put another text there on request, and the lists have it. */
-      restored() {
-        source.current = 'latest';
-      },
-    };
-  }, [note._id, queryClient, tier]);
+    }),
+    [],
+  );
 }
 
 /** Above everything known to be in the lists, sent or not. */
@@ -104,7 +99,7 @@ function textIn(input: NoteText): NoteText | null {
 }
 
 /** The first field present wins, in this order; the UI only ever changes one thing at a time. */
-function changeOf(input: MetaUpdate & NoteText, top: () => number): Change {
+function changeOf(input: MetaUpdate & NoteText & { keepReplaced?: boolean }, top: () => number): Change {
   if ('snoozedUntil' in input) {
     const until = input.snoozedUntil ?? null;
     return { kind: 'snooze', until, ...(until === null && { position: top() }) };
@@ -115,7 +110,7 @@ function changeOf(input: MetaUpdate & NoteText, top: () => number): Change {
   if (input.tags) return { kind: 'tags', tags: input.tags };
   if (input.position !== undefined) return { kind: 'position', position: input.position };
   const text = textIn(input);
-  if (text) return { kind: 'content', text };
+  if (text) return { kind: 'content', text, ...(input.keepReplaced && { keepReplaced: true }) };
   const { pinned, expiresAt, burnAfterReading } = input;
   return {
     kind: 'meta',

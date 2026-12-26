@@ -70,14 +70,20 @@ function makeWorld(seed: number) {
     (await liveFiles()).filter((file) => file.encrypted === encrypted).map(({ id }) => id);
   /** The Secrets whose text or history mentions any of these. */
   const secretsMentioning = async (ids: string[]) => {
+    // One that has destroyed itself cannot be opened, even before the daily job gets to it.
+    const heads = await db
+      .select({ id: secretNotes.id, body: secretNotes.encryptedBody })
+      .from(secretNotes)
+      .where(or(isNull(secretNotes.expiresAt), gt(secretNotes.expiresAt, new Date(Date.now() - HOUR))));
     const bodies = [
-      ...(await db.select({ id: secretNotes.id, body: secretNotes.encryptedBody }).from(secretNotes)),
+      ...heads,
       ...(await db
         .select({ id: secretNoteVersions.noteId, body: secretNoteVersions.encryptedBody })
         .from(secretNoteVersions)),
     ];
     const mentioning = bodies.filter(({ body }) => idsIn(body).some((id) => ids.includes(id)));
-    return [...new Set(mentioning.map(({ id }) => id))];
+    const reachable = new Set(heads.map(({ id }) => id));
+    return [...new Set(mentioning.map(({ id }) => id))].filter((id) => reachable.has(id));
   };
   /** Attachments a user could put in a text: any they can open. Copying one means opening the note it is in. */
   const someFiles = async (encrypted: boolean) => {
@@ -102,16 +108,39 @@ function makeWorld(seed: number) {
     editedAt: new Date(Date.now() - random() * HOUR),
     baseContentRev: chance(0.5) ? contentRev : 0,
   });
-  const upload = async (encrypted: boolean) => {
+  const uploaded = new Map<string, boolean>();
+  const upload = async (encrypted: boolean, id?: string) => {
     const buffer = Buffer.alloc(1);
     const iv = encrypted && { encryptionIv: 'AAAAAAAAAAAAAAAA' };
-    await createFileAttachment(OWNER, { filename: 'a', size: 1, mimeType: 'image/png', buffer, encrypted, ...iv });
+    const file = { id, filename: 'a', size: 1, mimeType: 'image/png', buffer, encrypted, ...iv };
+    const { _id } = await createFileAttachment(OWNER, file);
+    if (id) expect(_id).toBe(id);
+    uploaded.set(_id, encrypted);
   };
   const secretBody = (ids: string[]) => ({ encryptedBody: encrypt(ids), fileIds: ids });
 
   const steps: Record<string, () => Promise<unknown>> = {
     upload: () => upload(false),
     uploadEncrypted: () => upload(true),
+    // The answer got lost, or the note took its time. What became of the first one does not matter.
+    uploadAgain: async () => {
+      const again = pick([...uploaded]);
+      if (again) await upload(again[1], again[0]);
+    },
+    noteWaitsForItsFile: async () => {
+      const encrypted = chance(0.5);
+      const id = uuidv7();
+      await upload(encrypted, id);
+      if (chance(0.5)) await days(Math.ceil(random() * 12));
+      if (chance(0.5)) {
+        faults.upload = true;
+        await upload(encrypted, id).catch(() => undefined);
+        faults.upload = false;
+      }
+      await upload(encrypted, id);
+      if (encrypted) await secretApi.create(secretBody([id]));
+      else await noteApi.create({ content: html([id]) });
+    },
     createNote: async () => noteApi.create({ content: html(await someFiles(false)) }),
     createSecret: async () => secretApi.create(secretBody(await someFiles(true))),
     editNote: async () => {

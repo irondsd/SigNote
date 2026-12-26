@@ -31,12 +31,14 @@ const EXPLANATION: Record<Obstacle, ReactNode> = {
   rotating: 'Finish or cancel key rotation before exporting encrypted data.',
 };
 
-export function ObstacleNotice({ obstacle }: { obstacle: Obstacle }) {
+export const ObstacleNotice = ({ obstacle }: { obstacle: Obstacle }) => <Notice>{EXPLANATION[obstacle]}</Notice>;
+
+export function Notice({ children }: { children: ReactNode }) {
   return (
     <div className={s.notice} role="status">
       <ShieldAlert aria-hidden="true" />
       <div>
-        <p>{EXPLANATION[obstacle]}</p>
+        <p>{children}</p>
       </div>
     </div>
   );

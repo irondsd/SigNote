@@ -73,6 +73,8 @@ function applyOp(row: Row | null, op: PendingOp, noteId: string): Row | null {
       return { ...row, position: op.position };
     case 'meta':
       return { ...row, ...op.meta };
+    case 'dropVersion':
+      return row;
   }
 }
 
@@ -90,9 +92,15 @@ const later = (a: Row | undefined, b: Row | null): Row | null =>
   a && b ? ((b.rev ?? -1) > (a.rev ?? -1) ? b : a) : (a ?? b);
 
 /** The note as it should appear, or null if it should not. */
-export function showNote({ noteId, confirmed, ops }: NoteQueue, listed?: Row, now = Date.now()): Row | null {
+export function showNote(
+  { noteId, confirmed, ops, generation }: NoteQueue,
+  listed?: Row,
+  now = Date.now(),
+): Row | null {
   const row = applyOps(later(listed, confirmed), ops, noteId);
-  return row && !isOver(row, now) ? { ...row, pending: markOf(ops) } : null;
+  if (!row || isOver(row, now)) return null;
+  const isUnsentBody = row.textOp !== undefined && !!row.encryptedBody && row.outdated === undefined;
+  return { ...row, pending: markOf(ops), ...(isUnsentBody && { keys: generation }) };
 }
 
 /** Whether the list under `queryKey` shows the note. The server finds more than a search here can. */

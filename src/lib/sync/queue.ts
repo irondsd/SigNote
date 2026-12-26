@@ -86,6 +86,7 @@ export function addOp(
       if (last?.kind === 'delete' && isOpen(last)) return withOps(queue, withAside(ops.slice(0, -1), last));
       break;
     case 'content': {
+      if (change.keepReplaced) return withOps(queue, [...ops, { ...op, ...change, base: baseIn(ops) }]);
       if (isUnsentCreate(first) && from.textOp === first.id) {
         const note = { ...first.note, ...change.text };
         return withOps(queue, [{ ...first, id, editedAt, note, state: 'queued', problem: undefined }, ...ops.slice(1)]);
@@ -98,7 +99,7 @@ export function addOp(
         const replaced = { ...op, order: own.order, base: own.base, kind: change.kind };
         return withOps(queue, [
           ...without(ops, own, own.base ?? 0),
-          { ...replaced, text: { ...own.text, ...change.text } },
+          { ...replaced, text: { ...own.text, ...change.text }, keepReplaced: own.keepReplaced },
         ]);
       }
       return withOps(queue, [...ops, { ...op, ...change, base: baseIn(ops) }]);

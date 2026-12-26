@@ -127,6 +127,9 @@ The Master Encryption Key (MEK) is never stored:
 
 - Every head and version row carries `file_ids`, the attachments its body mentions. The server reads them out of a Note; for Secrets and Seals the browser sends them with the ciphertext (`fileIds`). `NULL` means unknown, and keeps every file filed under that note until the browser reports it on the next open (`useReportFiles`).
 - `reconcileFiles(userId)` in `src/controllers/fileMentions.ts` is the only thing that decides. Whatever changes what notes mention, or whether a note counts, calls it at the end of the same transaction; the daily job repeats it for every account. **A new way to create, change, delete or restore notes must call it too.**
+- **The browser makes the id of a file**, encrypts it, and keeps it in the `files` store (`src/lib/sync/files.ts`):
+  `unsent`, `uploaded`, or a `copy` of one that was opened. Online it is uploaded at once, otherwise before the note
+  that mentions it (`uploads.ts`). Uploading the same id again is safe. Files of replaced keys are never uploaded.
 - `file_attachments`: `deleted_at` is the deletion queue (objects go after 24 hours, see `fileCleanup.ts`), `pending_until` how long an unsaved upload waits for its note (7 days), `uploading` a row whose object may not exist yet. The row is written before the object, always, so that no object is ever unknown to the database. `note_id` is one of the notes that use the file, not the only one.
 - `src/controllers/__tests__/fileLifecycle.random.test.ts` checks the rule through random sequences of operations; add a new operation to its steps. `bun run audit:files` compares a real bucket with its database, read-only.
 
@@ -137,7 +140,7 @@ The JSON API is **tRPC** (`@trpc/server` v11). Only auth (NextAuth/SIWE/OAuth re
 - **tRPC routers** (`src/server/routers/`) validate input with Zod and call controllers. `_app.ts` is the root router; `_tier.ts` holds the procedures notes/secrets/seals share (`setColor`/`setTags`/`setMeta`/versions/…), `_meta.ts` the pure pin/expiry/burn mutex, `_errors.ts` the mapping from a service's error codes to tRPC ones. Auth is enforced by `protectedProcedure` (`src/server/trpc.ts`), which reuses `authenticateRequest` from `server/auth/routeAuth.ts`. Fetch handler: `src/app/api/trpc/[trpc]/route.ts`.
 - **Controllers** (`src/controllers/`) are the database operations of one domain each; the note-tier routers use the repositories in `src/db/tiers.ts` directly
 - **Multi-step operations** — key rotation, vault export, vault import — are modules under `src/server/`, one file per stage (`begin`/`plan`/`staging`/`apply`/`commit`/`cleanup`…). `operation.ts` holds the lock and fence every stage goes through
-- **Client** uses two tRPC clients: `trpc` (`@trpc/react-query`, in `lib/trpc.ts`) for the `tags` hooks, and a vanilla `trpcClient` (`lib/trpcClient.ts`) used by the note-tier/version/session/etc. hooks and by the sync engine. Changes to notes of all three tiers go through the outbox instead, see below. A shared `unauthorizedLink` (`lib/trpcLinks.ts`) does 401→sign-out.
+- **Client** uses two tRPC clients: `trpc` (`@trpc/react-query`, in `lib/trpc.ts`) for the `tags` hooks, and a vanilla `trpcClient` (`lib/trpcClient.ts`) used by the note-tier/version/session/etc. hooks and by the sync engine. Changes to notes, tags and Authenticator records go through an outbox instead, see below. A shared `unauthorizedLink` (`lib/trpcLinks.ts`) does 401→sign-out.
 - **Hooks** (`src/hooks/`) wrap TanStack Query v5 — `useNotes`, `useSecrets`, `useSeals` for infinite queries; `useNoteMutations` etc. for mutations
 - **Components** consume hooks and render UI; `TiptapEditor` handles rich text input
 
@@ -169,8 +172,12 @@ and read by `localLists` when there is no connection.
 - **So does the copy.** `outbox.update` with the server's answer moves a change into it in one step. A write for
   an account without a `CopyState` is ignored, so that nothing comes back after signing out.
 - **`localLists.ts` must agree with `buildListQuery`** in `src/db/tierSearch.ts`; `localLists.test.ts` compares them.
-- **A mutation succeeds once the change is on disk.** Work the server does with a note, such as restoring a
-  version or moving it up a tier, first waits for `settleNote`.
+- **A mutation succeeds once the change is on disk.** Work the server does with a note, such as moving it up a
+  tier, first waits for `settleNote`.
+- **Restoring a version is an edit** with an old text and `keepReplaced`, so that the text it replaces is always
+  recorded; deleting one is a `dropVersion` change. `pendingHistory` shows what a history will look like.
+- **Tags go through the same outbox** (`tagQueue`), before the notes that use them. A tag that turns out to exist
+  gets the id the server has; `tagAliases` remembers the other one, so look tags up with their aliases applied.
 - **A change that was sent is never altered or dropped before its answer**: the server may have applied it.
 - An editor passes the `TextSource` its text came from, or an edit made elsewhere is overwritten silently.
 - **Text of Secrets and Seals is encrypted before it is queued** (`sealed.ts`) and carries the encryption
@@ -179,11 +186,20 @@ and read by `localLists` when there is no connection.
 - `convergence.random.test.ts` runs several devices against the real routers and loses requests, answers
   and tabs. Run it after any change here, and keep a seed that failed as a fixed case.
 
+**The Authenticator has a queue of its own** in `src/lib/otp/` (`changes` the rules, `send`, `outbox`, `sync`,
+`pending` what the UI shows), because its records have revisions instead of `op`s:
+
+- One `OtpChange` per record. Whether it has arrived shows in the IV of the record's payload; `sent` lists ours.
+- If a credential was changed elsewhere, or deleted, ours becomes a new record: no seed is ever dropped. That
+  takes the key, as a payload is bound to its record's id. Everything else can be sent from any page.
+- Fetch the records and send changes only inside `exclusively`, or a stale list undoes what was just sent.
+- Before removing a vault the user did not ask to remove, call `keepOtpKeysForChanges`.
+- `send.random.test.ts` is its convergence test.
+
 ### Offline use
 
-Offline support is being built in steps. `plans/offline.md` holds the design, the order of
-work and what is done; read it before touching the service worker, the persisted query cache,
-drafts, note mutations or sign-out, and tick off steps there as they are merged.
+`plans/offline.md` holds the design and why it is the way it is; read it before touching the service worker, the
+persisted query cache, drafts, note mutations or sign-out. `src/docs/15.offline.md` is what users are told.
 
 ### State & Rendering
 

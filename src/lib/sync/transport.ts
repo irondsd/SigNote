@@ -1,7 +1,7 @@
 import type { NoteColor, NotePattern } from '@/config/noteStyles';
 import type { trpcClient } from '@/lib/trpcClient';
-import type { Tier } from '@/lib/tiers';
-import type { Answer, NoteQueue, PendingOp } from './types';
+import type { ClientTag, Tier } from '@/lib/tiers';
+import type { Answer, NoteQueue, PendingOp, TagOp, TagQueue } from './types';
 
 /** Long, because giving up on a large note over a slow connection would mean never sending it. */
 const ANSWER_TIMEOUT_MS = 60_000;
@@ -29,7 +29,12 @@ export async function sendOp(
         return notes.create.mutate({ id, ...note, ...style, op }, { signal });
       }
       case 'content':
-        return notes.update.mutate({ id, ...change.text, op: contentOp }, { signal });
+        return notes.update.mutate(
+          { id, ...change.text, op: { ...contentOp, keepReplaced: change.keepReplaced } },
+          { signal },
+        );
+      case 'dropVersion':
+        return notes.versions.delete.mutate({ id, versionId: change.versionId, op }, { signal });
       case 'delete':
         return notes.delete.mutate({ id, op: contentOp }, { signal });
       case 'restore':
@@ -52,4 +57,23 @@ export async function sendOp(
   };
   // With an `op` every mutation answers like this, which the procedures' types leave out.
   return (await send()) as Answer;
+}
+
+/** Sends one change of a tag. Resolves to the tag as it is now, or null if there is none. */
+export async function sendTagOp(
+  api: Pick<typeof trpcClient, 'tags'>,
+  { userId, noteId: id, confirmed }: Pick<TagQueue, 'userId' | 'noteId' | 'confirmed'>,
+  change: TagOp,
+): Promise<ClientTag | null> {
+  const signal = AbortSignal.timeout(ANSWER_TIMEOUT_MS);
+  const op = { id: change.id, editedAt: change.editedAt, sentAt: new Date().toISOString(), account: userId };
+  switch (change.kind) {
+    case 'create':
+      return api.tags.create.mutate({ id, name: change.name, color: change.color, op }, { signal });
+    case 'update':
+      return api.tags.update.mutate({ id, ...change.patch, base: confirmed?.updatedAt, op }, { signal });
+    case 'delete':
+      await api.tags.delete.mutate({ id, op }, { signal });
+      return null;
+  }
 }

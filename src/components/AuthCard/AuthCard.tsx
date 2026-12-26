@@ -5,6 +5,7 @@ import { useMemo } from 'react';
 import type { AuthRecord } from '@/contexts/otpVault/types';
 import type { AuthCodeState } from '@/hooks/useAuthCodes';
 import type { NoteColor, NotePattern } from '@/config/noteStyles';
+import { PendingFlag } from '@/components/NoteCardBase/PendingFlag';
 import { AuthCardMenu } from './AuthCardMenu';
 import s from './AuthCard.module.scss';
 
@@ -128,6 +129,7 @@ export function AuthCard({
           ) : (
             <span className={s.issuer}>Unreadable</span>
           )}
+          {record.pending && <PendingFlag pending={record.pending} />}
           {record.archived && <span className={s.archivedBadge}>Archived</span>}
         </div>
 

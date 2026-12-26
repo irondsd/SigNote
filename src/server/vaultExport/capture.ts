@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 
-import { normalizeTagName } from '@/controllers/tags';
+import { normalizeTagName } from '@/lib/tagName';
 import type { Db } from '@/db/client';
 import { fileAttachments, otpRecords, tags, type NoteTier } from '@/db/schema';
 import { TIER_TABLES, type TierHeadTable, type TierTagTable, type TierVersionTable } from '@/db/tierTables';

@@ -3,27 +3,34 @@ import { clearAllStoredMaterial, type StoredMaterial } from '@/lib/encryptionMat
 import { isOnline, subscribeConnectivity } from '@/lib/connectivity';
 import { requestPersistentStorage } from '@/lib/otpStore';
 import { scheduleIdle } from '@/lib/scheduleIdle';
-import { TIERS, type Tier } from '@/lib/tiers';
+import { TIERS, type ClientTag, type Tier } from '@/lib/tiers';
 import { trpcClient } from '@/lib/trpcClient';
+import { extractFileIds } from '@/lib/fileIds';
 import { getQueryClient } from '@/utils/getQueryClient';
+import { forgetOtpChanges, loadOtpChanges, pendingOtp } from '@/lib/otp/pending';
 import { createSync, type AddInput, type SyncDeps, type SyncEngine, type TabMessage } from './engine';
 import { createPuller, type Puller } from './pull';
-import { knownNote, showAnswer } from './queryLists';
+import { knownNote, showAnswer, showTagAnswer, tagListKey } from './queryLists';
 import { everyOp } from './queue';
 import { recentDays, setRecentOnly } from './recentDays';
-import { outbox, replica, SYNC_NAME as NAME } from './stores';
-import { sendOp } from './transport';
+import { files, forgetCopy, outbox, replica, SYNC_NAME as NAME } from './stores';
+import { filesIn, sendFilesOf } from './uploads';
+import { filesInHistories, keepRecentHistories } from './histories';
+import { sendOp, sendTagOp } from './transport';
 import { vaultGeneration } from './sealed';
 import { tellUser } from './notices';
-import type { NoteQueue, NoteText } from './types';
+import { isNoteQueue, type NoteQueue, type NoteText, type Row, type TagChange, type TagQueue } from './types';
 
 /** The app's one engine: that of the signed-in account. */
 
 /** The least time between two looks at the change feed that nothing in particular calls for. */
 const PULL_INTERVAL_MS = 15_000;
+const TIDY_INTERVAL_MS = 10 * 60_000;
+const OTP_RETRY_MS = 60_000;
 
 const listeners = new Set<() => void>();
 let engine: SyncEngine | null = null;
+let tidiedAt = 0;
 let puller: { userId: string; pull: Puller; at: number } | null = null;
 
 const exclusively =
@@ -53,6 +60,12 @@ function engineFor(userId: string): SyncEngine {
     userId,
     outbox,
     send: (queue, op) => sendOp(trpcClient, queue, op),
+    sendTag: (queue, op) => sendTagOp(trpcClient, queue, op),
+    files: {
+      send: (op) => sendFilesOf(op, { files, userId, generation: vaultGeneration }),
+      settled: (op) => files.settled(userId, filesIn(op)),
+      neededAgain: (op) => files.neededAgain(userId, filesIn(op)),
+    },
     exclusively: exclusively(userId),
     isOnline,
     generation: vaultGeneration,
@@ -60,8 +73,10 @@ function engineFor(userId: string): SyncEngine {
     async onEvent(event) {
       const queryClient = getQueryClient();
       if (event.type === 'answered') await showAnswer(queryClient, userId, event);
+      if (event.type === 'tagAnswered') await showTagAnswer(queryClient, event);
       if (event.type === 'caughtUp') {
         void pullChanges();
+        void queryClient.invalidateQueries({ queryKey: tagListKey });
         for (const tier of TIERS) void queryClient.invalidateQueries({ queryKey: [tier] });
       }
       tellUser(event);
@@ -105,6 +120,46 @@ export async function pullChanges(): Promise<void> {
   const current = pullerFor(userId);
   current.at = Date.now();
   await current.pull().catch(() => undefined);
+  await tidyUp(userId).catch(() => undefined);
+}
+
+/** The attachments that unsent changes mention. */
+async function filesWaiting(userId: string): Promise<string[]> {
+  return (await outbox.all(userId)).filter(isNoteQueue).flatMap((queue) => everyOp(queue).flatMap(filesIn));
+}
+
+/** Forgets attachments added for a text that was given up. Returns the ones nothing here waits to send. */
+export async function dropFiles(ids: string[]): Promise<string[]> {
+  const { userId } = activeAccountScope();
+  if (!userId) return ids;
+  const waiting = new Set(await filesWaiting(userId));
+  const unused = ids.filter((id) => !waiting.has(id));
+  await files.drop(userId, unused);
+  return unused;
+}
+
+/** What follows from a complete copy, now and then. */
+async function tidyUp(userId: string): Promise<void> {
+  if (Date.now() - tidiedAt < TIDY_INTERVAL_MS || !(await replica.state(userId))?.complete) return;
+  tidiedAt = Date.now();
+  const rows = (
+    await Promise.all(TIERS.map(async (tier) => (await replica.rows(userId, tier)).map((row) => ({ ...row, tier }))))
+  ).flat();
+  await sweepFiles(userId, rows);
+  await keepRecentHistories(getQueryClient(), userId, rows, () => isActive(userId) && isOnline());
+}
+
+/** Forgets the attachments that nothing on this device mentions any more, such as those of a note that destroyed itself. */
+async function sweepFiles(userId: string, rows: Row[]): Promise<void> {
+  if (!(await files.any(userId))) return;
+  const mentioned = new Set([
+    ...rows.flatMap(({ content, fileIds }) => [...(fileIds ?? []), ...extractFileIds(content ?? '')]),
+    ...filesInHistories(getQueryClient(), userId, extractFileIds),
+    ...(await filesWaiting(userId)),
+  ]);
+  // A Secret or Seal saved before it recorded what it mentions.
+  const isUnsure = rows.some(({ encryptedBody, fileIds }) => !!encryptedBody && !fileIds);
+  await files.sweep(userId, ({ id, encryption }) => mentioned.has(id) || (isUnsure && !!encryption));
 }
 
 /** Changes how much this device keeps, and makes it so at once. */
@@ -124,7 +179,17 @@ function pullIfDue(): void {
  */
 export function startSync(userId: string): () => void {
   const current = engineFor(userId);
-  const push = () => void current.push().catch(() => undefined);
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  const pushOtp = () => {
+    clearTimeout(retry);
+    pushOtpChanges(userId).catch(() => {
+      if (engine === current) retry = setTimeout(pushOtp, OTP_RETRY_MS);
+    });
+  };
+  const push = () => {
+    void current.push().catch(() => undefined);
+    pushOtp();
+  };
   const onReturn = () => {
     if (document.visibilityState !== 'visible') return;
     push();
@@ -139,14 +204,12 @@ export function startSync(userId: string): () => void {
   window.addEventListener('focus', onReturn);
   // What is on screen comes first.
   const cancelFirstPull = scheduleIdle(() => void pullChanges());
-  void current
-    .reload()
-    .catch(() => undefined)
-    .then(push);
+  void Promise.allSettled([current.reload(), loadOtpChanges(userId)]).then(push);
 
   return () => {
     unsubscribe();
     cancelFirstPull();
+    clearTimeout(retry);
     document.removeEventListener('visibilitychange', onReturn);
     window.removeEventListener('focus', onReturn);
     current.stop();
@@ -158,7 +221,14 @@ export function startSync(userId: string): () => void {
 }
 
 const NOTHING: readonly NoteQueue[] = [];
+const NO_TAGS: readonly TagQueue[] = [];
+const NO_ALIASES: ReadonlyMap<string, string> = new Map();
 export const pendingQueues = (): readonly NoteQueue[] => engine?.queues() ?? NOTHING;
+export const pendingTags = (): readonly TagQueue[] => engine?.tagQueues() ?? NO_TAGS;
+/** Whether anything here is nowhere else. */
+export const hasUnsentChanges = (): boolean => pendingQueues().length + pendingTags().length + pendingOtp().length > 0;
+/** The ids that tags made here go by now, where that is another one. */
+export const tagAliases = (): ReadonlyMap<string, string> => engine?.tagAliases() ?? NO_ALIASES;
 
 export function subscribePending(listener: () => void): () => void {
   listeners.add(listener);
@@ -184,6 +254,16 @@ export async function addChange({ note, ...input }: AddInput): Promise<void> {
     throw new Error('UNSEALED_TEXT');
   }
   await activeEngine().add({ ...input, note: knownNote(getQueryClient(), input.tier, input.noteId) ?? note });
+  askForStorage();
+}
+
+/** Changes a tag. `tag` is the one the server has, or null for a new one. */
+export async function addTagChange(id: string, change: TagChange, tag: ClientTag | null): Promise<void> {
+  await activeEngine().addTag(id, change, tag);
+  askForStorage();
+}
+
+function askForStorage(): void {
   if (askedForStorage || isOnline()) return;
   // Now something is here that is nowhere else.
   askedForStorage = true;
@@ -193,7 +273,17 @@ export async function addChange({ note, ...input }: AddInput): Promise<void> {
 /** Resolves once the server has every change of the note, for work the server does with it. */
 export const settleNote = (tier: Tier, noteId: string): Promise<void> => activeEngine().settled(tier, noteId);
 
-export const pushChanges = (): Promise<void> => activeEngine().push();
+export async function pushChanges(): Promise<void> {
+  const current = activeEngine();
+  await Promise.all([current.push(), pushOtpChanges(current.userId)]);
+}
+
+/** Rejects if it did not work. The code for it is only loaded when there is something to send. */
+async function pushOtpChanges(userId: string): Promise<void> {
+  if (pendingOtp().length === 0 || !isOnline()) return;
+  await (await import('@/lib/otp/sync')).pushOtp(userId);
+}
+
 export const retryChange = (queue: NoteQueue, opId: string): Promise<void> => activeEngine().retry(queue, opId);
 export const recreateNote = (queue: NoteQueue, opId: string): Promise<void> => activeEngine().recreate(queue, opId);
 export async function discardChange(queue: NoteQueue, opId: string): Promise<void> {
@@ -203,7 +293,10 @@ export async function discardChange(queue: NoteQueue, opId: string): Promise<voi
 
 /** Everything unsent of this account, or of some tiers, for good. The copy goes too, and is fetched again if there is a use for it. */
 export async function forgetChanges(userId: string, tiers?: readonly Tier[]): Promise<void> {
-  await replica.clear(userId);
+  await forgetCopy(userId);
+  await files.clear(userId, { encryptedOnly: tiers !== undefined });
+  // Whatever goes, the Authenticator goes with it: it hangs on the encryption profile.
+  await forgetOtpChanges(userId);
   if (engine?.userId === userId) await engine.clear(tiers);
   else await outbox.clear(userId, tiers);
 }
@@ -218,7 +311,7 @@ const isOutdated = ({ problem }: NoteQueue['ops'][number]) => problem?.reason ==
  */
 export async function keepKeysForChanges(userId: string, material: StoredMaterial | null): Promise<void> {
   if (!material) return;
-  const generations = (await outbox.all(userId)).flatMap((queue) =>
+  const generations = (await outbox.all(userId)).filter(isNoteQueue).flatMap((queue) =>
     queue.tier === 'notes'
       ? []
       : everyOp(queue).flatMap((op) => {
@@ -249,6 +342,6 @@ export async function rewriteChange(queue: NoteQueue, opId: string, text: NoteTe
 }
 
 async function dropUnusedKeys(userId: string): Promise<void> {
-  const left = (await outbox.all(userId)).some((queue) => everyOp(queue).some(isOutdated));
+  const left = (await outbox.all(userId)).some((queue) => isNoteQueue(queue) && everyOp(queue).some(isOutdated));
   if (!left) await outbox.dropOldKeys(userId);
 }

@@ -44,4 +44,11 @@ export type CachedSecretNote = TierNotes['secrets'];
 export type CachedSealNote = TierNotes['seals'];
 
 /** What the client uses of a tag. */
-export type ClientTag = { _id: string; name: string; color: TagColor; createdAt: string };
+export type ClientTag = {
+  _id: string;
+  name: string;
+  color: TagColor;
+  createdAt: string;
+  /** When the name or color was last changed. A tag only this device has lacks it. */
+  updatedAt?: string;
+};

@@ -1,3 +1,4 @@
+import { moveFiles } from '@/lib/attachments';
 import { acquireVaultKeyFromMaterial } from '@/lib/vaultKey';
 import { getQueryClient } from '@/utils/getQueryClient';
 import { v7 as uuidv7 } from 'uuid';
@@ -31,7 +32,7 @@ export async function reopenChange(
 
   const { mek: oldMek } = await acquireVaultKeyFromMaterial(oldPassphrase, material);
   const currentKey = tier === 'seals' && op.kind === 'content' ? knownSealKey(noteId) : null;
-  await rewriteChange(queue, op.id, await reseal({ tier, noteId, text, oldMek, mek }, currentKey));
+  await rewriteChange(queue, op.id, await reseal({ tier, noteId, text, oldMek, mek, moveFiles }, currentKey));
 }
 
 /** The text has to be encrypted with the key that the Seal's other texts have. */
@@ -44,7 +45,7 @@ function knownSealKey(noteId: string) {
 /** A Note became a Secret elsewhere. Its edit follows, encrypted, and the Secret keeps both texts. */
 export async function followToSecrets(queue: NoteQueue, op: PendingOp, mek: CryptoKey): Promise<void> {
   const { title, content = '' } = textOfChange(op) ?? {};
-  const { generation, ...body } = await sealSecret(mek, content);
+  const { generation, ...body } = await sealSecret(mek, await moveFiles(content, { mek: null }, { mek }));
   await addChange({
     tier: 'secrets',
     noteId: queue.noteId,

@@ -111,7 +111,7 @@ it('survives closing the app, and never goes out under another account', async (
 });
 
 it('edits from one editor follow each other, also across the answer', async () => {
-  const { result } = renderHook(() => ({ update: useUpdateNote('notes'), source: useTextSource('notes', NOTE) }), {
+  const { result } = renderHook(() => ({ update: useUpdateNote('notes'), source: useTextSource(NOTE) }), {
     wrapper,
   });
   const save = (content: string) =>

@@ -13,14 +13,14 @@ Tick a step when it is done and tested, and write down here anything that turned
 | [1. Server protocol](#phase-1-server-protocol)               | Nothing visible: safe retries, conflict detection, change feed  | L    | done   |
 | [2. Notes offline](#phase-2-notes-offline)                   | Create, edit, organise and delete Notes offline                 | L    | done   |
 | [3. Secrets and Seals offline](#phase-3-secrets-and-seals)   | The same for the encrypted tiers                                | M    | done   |
-| [4. Everything on the device](#phase-4-everything-on-device) | Every note readable offline, search, archive, tag filters       | L    | –      |
-| [5. Tags offline](#phase-5-tags)                             | Create, rename, recolour and delete tags                        | S    | –      |
-| [6. Attachments offline](#phase-6-attachments)               | Open and add files                                              | L    | –      |
-| [7. The rest](#phase-7-the-rest)                             | Version history, Authenticator changes, moving a note up a tier | M    | –      |
-| [8. Desktop app and clean-up](#phase-8-desktop-and-clean-up) | Desktop starts offline; old code paths removed                  | S    | –      |
+| [4. Everything on the device](#phase-4-everything-on-device) | Every note readable offline, search, archive, tag filters       | L    | done   |
+| [5. Tags offline](#phase-5-tags)                             | Create, rename, recolour and delete tags                        | S    | done   |
+| [6. Attachments offline](#phase-6-attachments)               | Open and add files                                              | L    | done   |
+| [7. The rest](#phase-7-the-rest)                             | Version history, Authenticator changes                          | M    | done   |
+| [8. Desktop app and clean-up](#phase-8-desktop-and-clean-up) | Desktop starts offline; old code paths removed                  | S    | done   |
 
 **What stays online-only, on purpose:** signing in, linking accounts, passkeys, sessions, setting up
-encryption, changing the passphrase, changing keys, vault import and export, erasing data. Each of
+encryption, changing the passphrase, changing keys, moving a note up a tier, vault import and export, erasing data. Each of
 these is a decision the server has to take part in. Offline they should say so instead of failing.
 
 ---
@@ -357,11 +357,9 @@ The first phase the user notices, and the one that answers the original request.
 
 **Still open**
 
-- An upload that no note mentions is removed after 7 days. An offline note that waits longer loses its
-  file: 6.2 has to deal with it.
-- Merging accounts does not look for unsent changes of the account that disappears. They stay on the
-  device but no one is told.
-- The vault export takes what the server has. It should send first, or say what is missing.
+- Merging accounts does not look for unsent changes of the account that disappears. See Phase 8.
+- Two more points were settled later: files go with their note however long it waits (6.2), and the vault export
+  sends first and says what is missing.
 
 ### Phase 3: Secrets and Seals
 
@@ -431,46 +429,86 @@ test now follows the real feed and compares every device with the server. E2E in
 
 ### Phase 5: tags
 
-- [ ] **5.1** Create, rename, recolour and delete through the outbox, with an `op` as the tiers have. Tag changes go before the notes that
+- [x] **5.1** Create, rename, recolour and delete through the outbox, with an `op` as the tiers have. Tag changes go before the notes that
       use them: `getOwnedTagIds` silently drops unknown ids, so the wrong order would lose tags.
-- [ ] **5.2** The same tag created on two devices becomes one. The server returns the existing one, and the
+- [x] **5.2** The same tag created on two devices becomes one. The server returns the existing one, and the
       device replaces its own id in stored notes and in queued changes.
 
 **Tests.** Add tags to the convergence test. E2E: a new tag on a new note, both made offline.
 
+**What turned out differently**
+
+- **An id that lost stays known** (`tagAliases`). Notes, queued changes and open pages can still name it, so
+  it is translated when read instead of being hunted down everywhere.
+- A tag the server refuses, for example a name that was taken meanwhile, is dropped with a notice. Nobody
+  has to decide about a tag.
+
 ### Phase 6: attachments
 
-- [ ] **6.1 Open offline.** Keep opened files, still encrypted as downloaded, in their own store with a
+- [x] **6.1 Open offline.** Keep opened files, still encrypted as downloaded, in their own store with a
       size limit, oldest out first. Key changes remove them. Not in the service worker's cache: the
       reasons in `sw.ts` still hold.
-- [ ] **6.2 Add offline.** Browser-made file ids, accepted by the upload route and safe to repeat. The
+- [x] **6.2 Add offline.** Browser-made file ids, accepted by the upload route and safe to repeat. The
       file is stored encrypted and sent before the note that mentions it.
-- [ ] **6.3 Limits.** Size and type are checked when adding. A full quota only shows when sending: the
+- [x] **6.3 Limits.** Size and type are checked when adding. A full quota only shows when sending: the
       note then waits as `needs-user` with a clear explanation.
 
 **Tests.** Unit: extend `fileLifecycle.random.test.ts` with repeated uploads and uploads whose note
 comes late. E2E: add an image offline in each tier, reload, reconnect, open it on another device.
 `rotation-files` specs.
 
+**What turned out differently**
+
+- **Online a file is still uploaded when it is added**, not when the note is saved, as before. Only without a
+  connection, or when that fails, it waits and goes with its note. A note never leaves before its files.
+- **An uploaded file waits 7 days for its note** on the server. If the note comes later the device uploads the
+  file again under the same id, so it keeps every file until its note has arrived.
+- **Files that go with outdated texts** are encrypted anew, under new ids, when the text is rescued.
+
 ### Phase 7: the rest
 
-- [ ] **7.1 Version history.** Keep what has been opened, plus the versions of recently edited notes.
+- [x] **7.1 Version history.** Keep what has been opened, plus the versions of recently edited notes.
       Restoring is a content change with an old text, so it needs nothing new.
-- [ ] **7.2 Authenticator.** Queue changes with the `revision` it already has, replacing the "changes need
+- [x] **7.2 Authenticator.** Queue changes with the `revision` it already has, replacing the "changes need
       a connection" state. The test `offline keeps codes but disables writes` changes on purpose.
-- [ ] **7.3 Moving a note up a tier.** Only if someone misses it. All versions and files have to be on the
-      device. Until then it says that it needs a connection.
+- [x] **7.3 Moving a note up a tier** says that it needs a connection: all versions and files would have to be on
+      the device. Build it only if someone misses it.
 
 - [x] **7.4 Signing out offline.** It says that it needs a connection, and leaves everything in place.
       Clearing the device at once would leave a session open that nobody can end.
 
+**What turned out differently**
+
+- **Restoring did need something new**: the server normally combines saves within five minutes into one version,
+  so a restored text could have replaced the one before it without a trace. `keepReplaced` prevents that.
+- **Histories are fetched ahead** for the 20 notes edited last, up to a limited size, and otherwise when opened.
+- **The Authenticator keeps both** when two devices changed the same credential, where notes have a history for
+  it. Losing a seed can lock someone out of an account; an extra card can be deleted.
+- **Looks and order merge field by field**, and a list that was put into a new order goes as one request.
+- **Changes wait outside the vault**, which is removed when a session ends. If the keys are replaced meanwhile, the
+  old Authenticator key is kept as long as a waiting change needs it, and the change is encrypted anew after the
+  device was set up again. With biometrics that takes a tap.
+
 ### Phase 8: desktop and clean-up
 
-- [ ] **8.1** The desktop app starts offline. Today a failed load shows its own offline page (`main.ts`).
-- [ ] **8.2** Remove flags, `temp-` ids, `stableKeyStore`, `tierWriteQueue`, `confirmedQueryState` and
+- [x] **8.1** The desktop app starts offline.
+- [x] **8.2** Remove flags, `temp-` ids, `stableKeyStore`, `tierWriteQueue`, `confirmedQueryState` and
       whatever else is no longer called.
-- [ ] **8.3** Look at how often conflicts and `needs-user` really occur, counts only, and decide whether
-      combining texts is worth building.
+- [x] **8.3** Count conflicts and changes that wait for a decision: `sync_conflict` and `sync_blocked` in the
+      analytics, with tier and outcome only.
+
+**What turned out differently**
+
+- The desktop shell removed its service worker on every start, and the page unregistered it again. Without both it
+  opens offline like the installed web app. Only a first start without a network still shows the shell's own page.
+  Shells up to 0.3.1 go on removing the worker, so the change needs a new desktop release.
+
+**Still open**
+
+- After some weeks, look at the counts and decide whether combining two texts is worth building.
+- **Accounts that are merged while another device has unsent changes of the one that disappears.** They stay on
+  that device but are not offered to the remaining account: the server keeps no record of which account went where.
+  The docs on linking accounts say to open the other devices first.
 
 ---
 

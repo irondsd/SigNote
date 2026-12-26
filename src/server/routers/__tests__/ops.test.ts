@@ -254,6 +254,17 @@ describe.each(TIERS)('operations on a $tier', ({ tier, router, body }) => {
       expect(answer.note!.rev).toBeGreaterThan(other.rev);
     });
 
+    it('keeps the text it replaces when going back to a version, however new that is', async () => {
+      const { _id: id } = await create('text');
+      advance(HOUR);
+      const { contentRev } = await update(id, 'just written');
+      advance(1000);
+      const back = { id, ...body('text'), op: op({ baseContentRev: contentRev, keepReplaced: true }) };
+      const { outcome, note } = await send('update', back);
+      expect([outcome, textOf(note)]).toEqual(['applied', 'text']);
+      expect((await history(id)).map(textOf)).toEqual(['text', 'just written']);
+    });
+
     it('is no conflict if both say the same', async () => {
       const { _id: id, contentRev } = await create('text');
       advance(HOUR);
@@ -434,5 +445,64 @@ describe('ids for tags made by the browser', () => {
     await tagApi.create({ id, name: 'work' });
     await tagApi.delete({ id });
     expect((await tagApi.create({ id, name: 'work' }))._id).not.toBe(id);
+  });
+});
+
+describe('changes of tags that waited on a device', () => {
+  const op = () => {
+    const now = new Date();
+    return { id: uuidv7(), editedAt: now, account: userId };
+  };
+  const nameOf = async (id: string) => (await db.select().from(tags).where(eq(tags.id, id)))[0]?.name;
+
+  it('stay behind a later one, however often they come', async () => {
+    const { _id: id } = await tagApi.create({ name: 'work' });
+    advance(MINUTE);
+    const earlier = op();
+    advance(MINUTE);
+    await tagApi.update({ id, name: 'later' });
+    advance(HOUR);
+    for (let i = 0; i < 2; i++) {
+      expect(await tagApi.update({ id, name: 'earlier', op: earlier })).toMatchObject({ name: 'later' });
+    }
+    expect(await tagApi.update({ id, name: 'latest', op: op() })).toMatchObject({ name: 'latest' });
+  });
+
+  it('count if nobody else changed the tag, however long the requests took', async () => {
+    const made = op();
+    advance(1_000);
+    const { _id: id } = await tagApi.create({ id: uuidv7(), name: 'work', op: made });
+    // Renamed on the device while the creation was on its way.
+    const renamed = { ...op(), editedAt: new Date(made.editedAt.getTime() + 500) };
+    const tag = await tagApi.update({ id, name: 'job', op: renamed });
+    expect(tag).toMatchObject({ name: 'job' });
+    // By the times alone, this one would be earlier.
+    const recolored = { ...op(), editedAt: new Date(made.editedAt.getTime() + 400) };
+    expect(await tagApi.update({ id, color: 'blue', op: recolored })).not.toMatchObject({ color: 'blue' });
+    expect(await tagApi.update({ id, color: 'blue', base: tag!.updatedAt, op: recolored })).toMatchObject({
+      name: 'job',
+      color: 'blue',
+      updatedAt: tag!.updatedAt,
+    });
+  });
+
+  it('come to nothing when the tag is gone', async () => {
+    const { _id: id } = await tagApi.create({ name: 'work' });
+    await tagApi.delete({ id, op: op() });
+    expect(await tagApi.update({ id, name: 'job', op: op() })).toBeNull();
+    expect(await tagApi.delete({ id, op: op() })).toEqual({ success: true });
+    await expect(tagApi.update({ id, name: 'job' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('are refused for another account', async () => {
+    const { _id: id } = await tagApi.create({ name: 'work' });
+    const theirs = { ...op(), account: 'other' };
+    for (const call of [
+      () => tagApi.create({ name: 'x', op: theirs }),
+      () => tagApi.update({ id, name: 'x', op: theirs }),
+      () => tagApi.delete({ id, op: theirs }),
+    ])
+      await expect(call()).rejects.toMatchObject({ code: 'FORBIDDEN', message: 'ACCOUNT_MISMATCH' });
+    expect(await nameOf(id)).toBe('work');
   });
 });

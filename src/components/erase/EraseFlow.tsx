@@ -112,7 +112,8 @@ export function EraseFlow({
       }
     }
     posthog.capture('account_erased', { flow: title });
-    void pullChanges();
+    // Without the account there is nobody to ask for.
+    if (scope === 'encryption') void pullChanges();
     setPhase('done');
   };
 

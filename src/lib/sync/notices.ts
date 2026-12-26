@@ -22,6 +22,14 @@ export function tellUser(event: SyncEvent): void {
     });
     return;
   }
+  if (event.type === 'tagRefused') {
+    const { op, failure } = event;
+    const name = op.kind === 'create' ? op.name : op.kind === 'update' ? op.patch.name : undefined;
+    toast.error(name ? `The tag ${quoted(name)} could not be saved` : 'A tag could not be changed', {
+      description: failure === 'exists' ? 'There is already a tag with that name.' : undefined,
+    });
+    return;
+  }
   if (event.type !== 'answered') return;
 
   const { tier, noteId, op, answer } = event;

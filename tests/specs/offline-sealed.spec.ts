@@ -10,11 +10,17 @@ import { SecretsPage } from '../pages/SecretsPage';
 import { createTestSession } from '../utils/createTestSession';
 import { injectSession } from '../utils/injectSession';
 import { makeAccount } from '../utils/makeAccount';
-import { goOffline, goOnline, openWithServiceWorker, waitForOfflineCopy } from '../utils/offline';
+import { goOffline, goOnline, openWithServiceWorker, savedOnDevice, waitForOfflineCopy } from '../utils/offline';
 import { setSecurityPreference } from '../utils/securityPreference';
 import { clickModalButton } from '../utils/settleModal';
 import { trpcGet, trpcPost } from '../utils/trpc';
-import { decryptSealHead, decryptSecretHead, decryptSecretVersion, mekFromPassphrase } from '../utils/vaultCrypto';
+import {
+  decryptSealHead,
+  decryptSealVersion,
+  decryptSecretHead,
+  decryptSecretVersion,
+  mekFromPassphrase,
+} from '../utils/vaultCrypto';
 
 test.describe.configure({ mode: 'parallel' });
 test.use({ serviceWorkers: 'allow' });
@@ -79,6 +85,7 @@ test('write and edit offline, close the app, unlock it again, and send everythin
   await editorOf(page).locator('[contenteditable=true]').fill('sealed on a train');
   await clickModalButton(page, 'save-seal-btn');
   await expect(card(page, 'Offline seal').getByTestId('waiting-flag')).toBeVisible();
+  await savedOnDevice(page);
   await page.close();
 
   const reopened = await context.newPage();
@@ -102,6 +109,58 @@ test('write and edit offline, close the app, unlock it again, and send everythin
   expect(await decryptSecretHead(secret.id, mekBytes)).toContain('new secret');
   expect(await decryptSealHead(seal._id, mekBytes)).toContain('sealed on a train');
 });
+
+for (const tier of ['secret', 'seal'] as const) {
+  test(`going back to an earlier version of a ${tier}, and undoing that`, async ({ page, context }) => {
+    const world = await setup(page);
+    const { title, id, before } = {
+      secret: { title: 'Bank', id: world.secret.id, before: 'old secret' },
+      seal: { title: 'Will', id: world.seal.id, before: 'old seal' },
+    }[tier];
+    if (tier === 'seal') await goTo(page, '/seals');
+    await goOffline(context);
+
+    await card(page, title).click();
+    if (tier === 'seal') await clickModalButton(page, 'decrypt-btn');
+    await expect(editorOf(page)).toContainText(before);
+    await clickModalButton(page, 'edit-btn');
+    await editorOf(page).locator('[contenteditable=true]').fill('written offline');
+    await clickModalButton(page, 'save-btn');
+    await expect(page.getByTestId('save-btn')).toHaveCount(0);
+
+    await clickModalButton(page, 'more-actions-btn');
+    await page.getByTestId('version-history-item').click();
+    await expect(page.getByTestId('version-row')).toHaveCount(2);
+    await page.getByTestId('version-row').last().click();
+    await expect(page.getByTestId('version-content')).toContainText(before);
+    await page.getByTestId('version-restore-btn').click();
+    await expect(page.getByTestId('version-row')).toHaveCount(3);
+    await expect(page.getByTestId('version-content')).toContainText(before);
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect(page.getByTestId('version-content')).toContainText('written offline');
+    await page.getByTestId('version-history-close').click();
+    await expect(editorOf(page)).toContainText('written offline');
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+
+    await goOnline(context);
+    await allSent(page);
+    const { decryptHead, decryptVersion } = {
+      secret: { decryptHead: decryptSecretHead, decryptVersion: decryptSecretVersion },
+      seal: {
+        decryptHead: decryptSealHead,
+        decryptVersion: (version: string, mek: Uint8Array) => decryptSealVersion(id, version, mek),
+      },
+    }[tier];
+    await expect.poll(() => decryptHead(id, world.mekBytes)).toContain('written offline');
+    const history = await (await trpcGet(page.request, `${tier}s.versions.list`, { id })).json();
+    const bodies = history.map(({ _id }: { _id: string }) => decryptVersion(_id, world.mekBytes));
+    expect(await Promise.all(bodies)).toEqual([
+      expect.stringContaining(before),
+      expect.stringContaining('written offline'),
+      expect.stringContaining(before),
+    ]);
+  });
+}
 
 test('a Seal is deleted offline while the vault is locked', async ({ page, context }) => {
   await setup(page);

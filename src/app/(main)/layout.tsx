@@ -5,6 +5,7 @@ import { DraftToast } from '@/components/DraftToast/DraftToast';
 import { SwipeNavWrapper } from '@/components/SwipeNavWrapper/SwipeNavWrapper';
 import { DraftRestoreProvider } from '@/contexts/DraftRestoreContext';
 import { SyncBanner } from '@/components/SyncBanner/SyncBanner';
+import { UnsentProvider } from '@/components/SyncBanner/UnsentProvider';
 import { OfflineManager } from '@/components/OfflineManager/OfflineManager';
 import { SearchPaletteProvider } from '@/contexts/SearchPaletteContext';
 import { SearchPalette } from '@/components/SearchPalette/SearchPalette';
@@ -19,7 +20,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           <div className={s.content}>
             <MobileHeader />
             <SyncBanner />
-            <SwipeNavWrapper className={s.main}>{children}</SwipeNavWrapper>
+            <UnsentProvider>
+              <SwipeNavWrapper className={s.main}>{children}</SwipeNavWrapper>
+            </UnsentProvider>
             <SearchPalette />
           </div>
           <DraftToast />

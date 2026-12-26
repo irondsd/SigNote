@@ -96,7 +96,7 @@ async function readMentions(db: Db, userId: string, now: Date): Promise<Mentions
 }
 
 function holdersOf(file: FileRow, mentions: Mentions): Holder[] {
-  // Nobody can have been told the id of an upload that was never confirmed.
+  // Nobody can open it before it is confirmed, whoever mentions it.
   if (file.uploading) return [];
   const holders = [...(mentions.byFile.get(file.id) ?? [])];
   if (file.noteId && file.noteTier) {

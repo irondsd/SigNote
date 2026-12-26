@@ -2,6 +2,7 @@ import { unionAll } from 'drizzle-orm/pg-core';
 import { and, asc, count, getTableColumns, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 
 import { autoTagColor, TAG_COLORS, type TagColor } from '@/config/noteStyles';
+import { normalizeTagName } from '@/lib/tagName';
 import { leaveTombstones, nextRev } from '@/db/changes';
 import { getDb } from '@/db/client';
 import { VaultConflictError, withVaultRead, withVaultWrite } from '@/db/encryptionState';
@@ -40,12 +41,6 @@ export const mapTag = (row: RawTag): TagRow => ({
   rev: row.rev,
 });
 
-export function normalizeTagName(name: string): string {
-  // Slice by code points, not UTF-16 units — a plain .slice() could cut an
-  // emoji's surrogate pair in half and store a malformed string.
-  return [...name.trim().toLowerCase()].slice(0, 50).join('');
-}
-
 // Postgres unique-constraint violation (SQLSTATE 23505), raised when a
 // concurrent write wins the { userId, name } uniqueness race. Drizzle may wrap
 // the driver error, so walk the cause chain.
@@ -57,6 +52,9 @@ export function isDuplicateKeyError(err: unknown): boolean {
   }
   return false;
 }
+
+/** A device's time, unless it lies in the future. */
+const notAfter = (time: Date | undefined, now: Date) => (time && time < now ? time : now);
 
 function isValidTagColor(color: unknown): color is TagColor {
   return typeof color === 'string' && (TAG_COLORS as readonly string[]).includes(color);
@@ -181,12 +179,14 @@ async function isTagIdFree(userId: string, id: string): Promise<boolean> {
  * `requestedId` is one the device made. The tag that comes back may have another:
  * that of the existing tag, or a new one if the id cannot be had. Tag ids are
  * unique across accounts, so refusing it instead would say that someone has it.
+ * `madeAt` is when that was; a change made right after it has to count as later.
  */
 export async function createTag(
   userId: string,
   rawName: string,
   color?: string | null,
   requestedId?: string,
+  madeAt?: Date,
 ): Promise<TagRow> {
   return withVaultWrite(userId, async () => {
     const name = normalizeTagName(rawName);
@@ -206,7 +206,10 @@ export async function createTag(
     try {
       const db = getDb();
       const rev = await nextRev(db, userId);
-      const [inserted] = await db.insert(tags).values({ id, userId, name, color: resolvedColor, rev }).returning();
+      const [inserted] = await db
+        .insert(tags)
+        .values({ id, userId, name, color: resolvedColor, rev, updatedAt: notAfter(madeAt, new Date()) })
+        .returning();
       return mapTag(inserted);
     } catch (err) {
       // Lost the race against a concurrent create of the same name — return the winner.
@@ -220,18 +223,34 @@ export async function createTag(
 // Rename and/or recolor in a single write. The name must be pre-normalized and
 // pre-checked for uniqueness by the caller; a concurrent rename can still lose
 // the race and throw a duplicate-key error (see isDuplicateKeyError).
+//
+// `made`: when it was made, if that was on a device some time ago. A later
+// change made elsewhere in the meantime stays, and is what is returned. Nobody
+// else changed it if it is still as the device knew it (`base`), and then the
+// times do not matter: they are off by how long each request took.
 export async function updateTag(
   userId: string,
   id: string,
   patch: { name?: string; color?: TagColor },
+  made?: { editedAt: Date; base?: Date },
 ): Promise<TagRow | null> {
   return withVaultWrite(userId, async () => {
     const db = getDb();
+    const own = and(eq(tags.id, id), eq(tags.userId, userId));
+    let at = notAfter(made?.editedAt, new Date());
+    if (made) {
+      const [current] = await db.select().from(tags).where(own);
+      if (!current) return null;
+      if (current.updatedAt > at) {
+        if (current.updatedAt.getTime() !== made.base?.getTime()) return mapTag(current);
+        at = current.updatedAt;
+      }
+    }
     const rev = await nextRev(db, userId);
     const [row] = await db
       .update(tags)
-      .set({ ...patch, updatedAt: new Date(), rev })
-      .where(and(eq(tags.id, id), eq(tags.userId, userId)))
+      .set({ ...patch, updatedAt: at, rev })
+      .where(own)
       .returning();
     return row ? mapTag(row) : null;
   });

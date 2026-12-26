@@ -20,10 +20,12 @@ import { showNote } from '../applyPending';
 import { createSync, type AddInput, type SyncEngine } from '../engine';
 import { openSyncDatabase } from '../database';
 import { openOutbox, type Outbox } from '../outbox';
+import type { ClientTag } from '@/lib/tiers';
 import { createPuller, type Puller } from '../pull';
 import { openReplica, type Replica } from '../replica';
-import { sendOp } from '../transport';
-import type { Change, NoteText, PendingOp, Row, TextSource } from '../types';
+import { sendOp, sendTagOp } from '../transport';
+import { layTagsOver } from '../tagQueue';
+import type { Change, NoteText, PendingOp, Row, TagChange, TextSource } from '../types';
 
 jest.mock('@/server/auth/routeAuth', () => ({
   ...jest.requireActual('@/server/auth/routeAuth'),
@@ -70,6 +72,7 @@ afterAll(teardownTestDb);
 beforeEach(async () => {
   await resetTestDb(db);
   await db.insert(users).values({ id: OWNER, displayName: 'Owner' });
+  await db.insert(encryptionStates).values({ userId: OWNER });
   generation = 0;
   useManualClock();
 });
@@ -79,30 +82,39 @@ afterEach(() => {
 
 const overTheWire = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
+type Procedures = Record<string, (input: unknown) => Promise<unknown>>;
+const mutations = (names: string[], callerNow: () => unknown) =>
+  Object.fromEntries(
+    names.map((name) => [
+      name,
+      {
+        mutate: async (input: unknown) => {
+          const sent = overTheWire(input);
+          const caller = callerNow() as Procedures;
+          await null;
+          try {
+            return overTheWire(await caller[name](sent));
+          } catch (error) {
+            const { message, code } = error as { message: string; code?: string };
+            throw Object.assign(new Error(message), { data: { code: code ?? 'INTERNAL_SERVER_ERROR' } });
+          }
+        },
+      },
+    ]),
+  );
+
 /** The routers behind an interface like the browser's client. `claimed` is what the device takes for the generation. */
 const apiFor = (tier: Tier, claimed: () => number) =>
   ({
-    [tier]: Object.fromEntries(
-      Object.keys(notesRouter._def.record)
-        .filter((name) => name !== 'versions')
-        .map((name) => [
-          name,
-          {
-            mutate: async (input: unknown) => {
-              const sent = overTheWire(input);
-              const caller = callerFor(tier, claimed());
-              await null;
-              try {
-                return overTheWire(await (caller[name as 'delete'] as (input: unknown) => Promise<unknown>)(sent));
-              } catch (error) {
-                const { message, code } = error as { message: string; code?: string };
-                throw Object.assign(new Error(message), { data: { code: code ?? 'INTERNAL_SERVER_ERROR' } });
-              }
-            },
-          },
-        ]),
-    ),
-  }) as unknown as Parameters<typeof sendOp>[0];
+    [tier]: {
+      ...mutations(
+        Object.keys(notesRouter._def.record).filter((name) => name !== 'versions'),
+        () => callerFor(tier, claimed()),
+      ),
+      versions: mutations(['delete'], () => callerFor(tier, claimed()).versions),
+    },
+    tags: mutations(['create', 'update', 'delete'], () => tagsRouter.createCaller(ctx(claimed()) as never)),
+  }) as unknown as Parameters<typeof sendOp>[0] & Parameters<typeof sendTagOp>[0];
 
 /** Stands in for encryption: what matters is which keys a text was made with. */
 const seal = (text: string, madeWith: number) => ({
@@ -135,6 +147,7 @@ function makeDevice(tier: Tier, name: string, clockError: number, random: () => 
   const api = apiFor(tier, () => known);
   /** What this device's copy holds: what the server said, without anything pending. */
   let rows = new Map<string, Row>();
+  let tags: ClientTag[] = [];
   let editors: Editor[] = [];
 
   /** Runs the synchronous part of `work` by this device's clock. */
@@ -149,6 +162,7 @@ function makeDevice(tier: Tier, name: string, clockError: number, random: () => 
 
   const readCopy = async () => {
     rows = new Map((await replica.rows(OWNER, tier)).map((note) => [note._id, note]));
+    tags = await replica.tags(OWNER);
   };
 
   const start = async () => {
@@ -162,7 +176,13 @@ function makeDevice(tier: Tier, name: string, clockError: number, random: () => 
         crashIn--;
         return work(...args);
       };
-    outbox = { ...opened, all: mayCrash(opened.all), update: mayCrash(opened.update) as Outbox['update'] };
+    outbox = {
+      ...opened,
+      all: mayCrash(opened.all),
+      update: mayCrash(opened.update) as Outbox['update'],
+      updateTag: mayCrash(opened.updateTag),
+      settleTag: mayCrash(opened.settleTag),
+    };
     const copy = openReplica(database);
     replica = { ...copy, apply: mayCrash(copy.apply) };
     pull = createPuller({
@@ -173,20 +193,22 @@ function makeDevice(tier: Tier, name: string, clockError: number, random: () => 
         return overTheWire(await syncRouter.createCaller(ctx(known) as never).pull({ cursor })) as never;
       },
     });
+    const overBadNetwork = async <T>(request: () => Promise<T>): Promise<T> => {
+      const luck = network.bad ? random() : 1;
+      if (luck < 0.15) throw new Error('request lost');
+      if (luck < 0.2) throw Object.assign(new Error('down'), { data: { code: 'INTERNAL_SERVER_ERROR' } });
+      const answer = await byOwnClock(request);
+      if (luck < 0.4) throw new Error('answer lost');
+      return answer;
+    };
     engine = createSync({
       userId: OWNER,
       outbox,
       generation: () => known,
-      send: async (queue, op) => {
-        const luck = network.bad ? random() : 1;
-        if (luck < 0.15) throw new Error('request lost');
-        if (luck < 0.2) throw Object.assign(new Error('down'), { data: { code: 'INTERNAL_SERVER_ERROR' } });
-        const answer = await byOwnClock(() => sendOp(api, queue, op));
-        if (luck < 0.4) throw new Error('answer lost');
-        return answer;
-      },
+      send: (queue, op) => overBadNetwork(() => sendOp(api, queue, op)),
+      sendTag: (queue, op) => overBadNetwork(() => sendTagOp(api, queue, op)),
       onEvent: async (event) => {
-        if (event.type === 'answered') await readCopy();
+        if (event.type === 'answered' || event.type === 'tagAnswered') await readCopy();
       },
     });
     await engine.reload();
@@ -208,13 +230,18 @@ function makeDevice(tier: Tier, name: string, clockError: number, random: () => 
         return note ? [note] : [];
       });
     },
+    tags: () => layTagsOver(tags, engine.tagQueues()),
+    async changeTag(id: string, change: TagChange) {
+      const known = tags.find(({ _id }) => _id === id) ?? null;
+      await byOwnClock(() => engine.addTag(id, change, known)).catch(ignoreCrash);
+    },
     /** What waits for the user, and what waits for that. */
     blocked: () => stuck().flatMap(({ ops }) => ops),
     blockedOf: (noteId: string) =>
       engine
         .queues()
         .flatMap((queue) => (queue.noteId === noteId ? queue.ops.filter(({ state }) => state === 'blocked') : [])),
-    unsent: () => engine.queues().filter((queue) => !stuck().includes(queue)),
+    unsent: () => [...engine.queues().filter((queue) => !stuck().includes(queue)), ...engine.tagQueues()],
     async restart() {
       engine.stop();
       crashIn = Infinity;
@@ -341,20 +368,27 @@ it.each(CASES)('nothing is lost and everyone agrees in the end (%s, seed %i)', a
     const note = pick(device.shows());
     if (note) await work(device, note);
   };
-  const change = (make: (note: Row) => Change | Promise<Change>) =>
+  const change = (make: (note: Row, device: Device) => Change) =>
     onShown(async (device, note) => {
-      const made = await make(note);
+      const made = make(note, device);
       log.push(`${device.name}: ${JSON.stringify(made)} on ${note._id.slice(-4)}`);
       return device.add({ noteId: note._id, change: made, note });
     });
+  const someVersionOf = async ({ _id }: Row) =>
+    pick(await db.select().from(versionTable).where(eq(versionTable.noteId, _id)));
   const ownNow = () => Date.now();
+  const someTagsOf = (device: Device) =>
+    device
+      .tags()
+      .map(({ _id }) => _id)
+      .filter(() => random() < 0.5);
 
   const steps: Record<string, (device: Device) => Promise<unknown>> = {
     create: async (device) => {
       const text = `text ${++texts}`;
       const noteId = uuidv7();
       const top = Math.max(0, ...device.shows().map(({ position }) => position));
-      const look = { color: null, pattern: null, tags: [], position: top + POSITION_STEP };
+      const look = { color: null, pattern: null, tags: someTagsOf(device), position: top + POSITION_STEP };
       const note = { title: text, ...device.bodyFor(text), ...look };
       log.push(`${device.name}: create ${text} as ${noteId.slice(-4)}`);
       if (await device.add({ noteId, change: { kind: 'create', note } })) saved.set(text, noteId);
@@ -379,16 +413,54 @@ it.each(CASES)('nothing is lost and everyone agrees in the end (%s, seed %i)', a
         await device.add({ noteId: note._id, change: { kind: 'restore' }, note });
       }
     }),
+    // Any version will do: the device may have had the history since before.
+    goBack: onShown(async (device, note) => {
+      const version = await someVersionOf(note);
+      if (!version) return;
+      const text = textIn(version);
+      log.push(`${device.name}: back from ${textIn(note)} to ${text} in ${note._id.slice(-4)}`);
+      const from = { contentRev: note.contentRev, textOp: note.textOp };
+      const change: Change = { kind: 'content', text: device.bodyFor(text), keepReplaced: true };
+      await device.add({ noteId: note._id, change, note, from });
+    }),
+    dropVersion: onShown(async (device, note) => {
+      const version = await someVersionOf(note);
+      if (!version || random() < 0.5) return;
+      log.push(`${device.name}: forget ${textIn(version)} of ${note._id.slice(-4)}`);
+      seenAndReplaced.add(textIn(version));
+      await device.add({ noteId: note._id, change: { kind: 'dropVersion', versionId: version.id }, note });
+    }),
     color: change(() => ({ kind: 'color', color: pick(['red', 'blue', null])! })),
     archive: change((note) => ({ kind: 'archived', archived: !note.archived })),
     snooze: change(() => ({ kind: 'snooze', until: new Date(ownNow() + random() * HOUR).toISOString() })),
     wake: change((note) => ({ kind: 'snooze', until: null, position: note.position })),
     move: change(() => ({ kind: 'position', position: Math.round(random() * 1e6) })),
     pin: change((note) => ({ kind: 'meta', meta: { pinned: !note.pinned } })),
-    tag: change(async () => ({
-      kind: 'tags',
-      tags: (await tagApi().list()).tags.map(({ _id }) => _id).filter(() => random() < 0.5),
-    })),
+    tag: change((_note, device) => ({ kind: 'tags', tags: someTagsOf(device) })),
+    // From few names, so that devices often make the same one.
+    createTag: async (device) => {
+      const name = `tag ${Math.floor(random() * 6)}`;
+      if (device.tags().some((tag) => tag.name === name)) return;
+      const id = uuidv7();
+      log.push(`${device.name}: tag ${name} as ${id.slice(-4)}`);
+      await device.changeTag(id, { kind: 'create', name, color: 'red' });
+      if (random() < 0.7) await steps.tag(device);
+    },
+    changeTag: async (device) => {
+      const tag = pick(device.tags());
+      if (!tag) return;
+      const name = `tag ${Math.floor(random() * 6)}`;
+      const isFree = !device.tags().some((other) => other.name === name);
+      const patch = isFree && random() < 0.5 ? { name } : { color: pick(['red', 'blue', 'green'] as const) };
+      log.push(`${device.name}: ${JSON.stringify(patch)} on tag ${tag._id.slice(-4)}`);
+      await device.changeTag(tag._id, { kind: 'update', patch });
+    },
+    deleteTag: async (device) => {
+      const tag = pick(device.tags());
+      if (!tag || random() < 0.5) return;
+      log.push(`${device.name}: delete tag ${tag._id.slice(-4)}`);
+      await device.changeTag(tag._id, { kind: 'delete' });
+    },
     destroy: async (device) => {
       if (random() < 0.3) {
         await change(() => ({
@@ -418,13 +490,15 @@ it.each(CASES)('nothing is lost and everyone agrees in the end (%s, seed %i)', a
       if (random() < 0.5 || tier === 'notes') return;
       generation += 1;
       log.push(`keys replaced: ${generation}`);
-      await db.update(encryptionStates).set({ generation });
-      for (const table of [secretNotes, secretNoteVersions]) {
-        for (const row of await db.select().from(table)) {
-          const encryptedBody = row.encryptedBody && seal(textIn(row), generation);
-          await db.update(table).set({ encryptedBody }).where(eq(table.id, row.id));
+      await db.transaction(async (tx) => {
+        await tx.update(encryptionStates).set({ generation });
+        for (const table of [secretNotes, secretNoteVersions]) {
+          for (const row of await tx.select().from(table)) {
+            const encryptedBody = row.encryptedBody && seal(textIn(row), generation);
+            await tx.update(table).set({ encryptedBody }).where(eq(table.id, row.id));
+          }
         }
-      }
+      });
     },
     reopen: async (device) => device.reopen(),
     dailyJob: async () => {
@@ -445,7 +519,6 @@ it.each(CASES)('nothing is lost and everyone agrees in the end (%s, seed %i)', a
     },
     closeEditors: async (device) => device.closeEditors(),
   };
-  for (const name of ['one', 'two', 'three']) await tagApi().create({ name });
 
   const often = ['create', 'edit', 'edit', 'edit', 'editAgain', 'editAgain', 'push', 'push', 'refresh', 'refresh'];
   const names = [...Object.keys(steps), ...often];
@@ -466,10 +539,17 @@ it.each(CASES)('nothing is lost and everyone agrees in the end (%s, seed %i)', a
   expect(devices.flatMap((device) => device.unsent())).toEqual([]);
 
   // Agreement.
+  const onlyShown = ({ _id, name, color }: ClientTag) => ({ _id, name, color });
+  const byId = (a: ClientTag, b: ClientTag) => (a._id < b._id ? -1 : 1);
+  const tags = overTheWire((await tagApi().list()).tags) as unknown as ClientTag[];
+  const existing = new Set(tags.map(({ _id }) => _id));
+  // A note may still have the id of a tag that is gone. Nothing shows for it.
+  const withTags = (note: Row): Row => ({ ...note, tags: note.tags.filter((id) => existing.has(id)) });
   const shown: Row[][] = [];
   for (const device of devices) {
     await device.refresh();
-    shown.push(device.shows());
+    shown.push(device.shows().map(withTags));
+    expect(device.tags().sort(byId).map(onlyShown)).toEqual(tags.sort(byId).map(onlyShown));
   }
   // A device that has something to ask the user shows that note in its own way.
   const inQuestion = new Set(shown.flatMap((rows) => rows.filter(({ pending }) => pending).map(({ _id }) => _id)));

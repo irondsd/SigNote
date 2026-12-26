@@ -4,9 +4,10 @@
  */
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import { eq } from 'drizzle-orm';
-import { notes } from '../../src/db/schema';
+import { notes, noteVersions } from '../../src/db/schema';
 import { testDb } from '../fixtures/db';
 import { getOrCreateUserId } from '../fixtures/getOrCreateUserId';
+import { seedTags } from '../fixtures/seedTags';
 import { createTestSession } from '../utils/createTestSession';
 import { injectSession } from '../utils/injectSession';
 import {
@@ -17,15 +18,17 @@ import {
   loseAnswers,
   loseRequests,
   offlineBanner,
+  offlineCopyHolds,
+  savedOnDevice,
   setupOnline as setup,
 } from '../utils/offline';
-import { clickModalButton } from '../utils/settleModal';
+import { clickModalButton, settleModal } from '../utils/settleModal';
 import { trpcGet, trpcPost } from '../utils/trpc';
 
 test.describe.configure({ mode: 'parallel' });
 test.use({ serviceWorkers: 'allow' });
 
-type Saved = { _id: string; title: string; content: string };
+type Saved = { _id: string; title: string; content: string; tags: string[] };
 
 /** What the server has. */
 const saved = async (page: Page) => (await (await trpcGet(page.request, 'notes.list')).json()) as Saved[];
@@ -107,6 +110,7 @@ test.describe('changing Notes without a connection', () => {
     await card(page, 'To delete').click();
     await clickModalButton(page, 'delete-btn');
     await expect(card(page, 'To delete')).toBeHidden();
+    await savedOnDevice(page);
     await page.close();
 
     const reopened = await context.newPage();
@@ -125,6 +129,94 @@ test.describe('changing Notes without a connection', () => {
     const kept = await saved(reopened);
     expect(kept[0].content).toContain('second thoughts');
     expect(kept[1].content).toContain('New body');
+  });
+
+  test('going back to an earlier version, and deleting one', async ({ page, context }) => {
+    const ago = (hours: number) => new Date(Date.now() - hours * 3600_000);
+    const versions = [
+      { title: 'Plan', content: '<p>first idea</p>', createdAt: ago(3) },
+      { title: 'Plan', content: '<p>second idea</p>', createdAt: ago(2) },
+    ];
+    const { seeded } = await setup(page, [{ title: 'Plan', content: '<p>third idea</p>', versions }]);
+    // The history of a note edited lately is there without having been opened.
+    await expect.poll(() => offlineCopyHolds(page, 'first idea')).toBe(true);
+    await goOffline(context);
+
+    await card(page, 'Plan').click();
+    await clickModalButton(page, 'more-actions-btn');
+    await page.getByTestId('version-history-item').click();
+    const rows = page.getByTestId('version-row');
+    await expect(rows).toHaveCount(3);
+    await rows.last().click();
+    await page.getByTestId('version-restore-btn').click();
+    await expect(page.getByText('Restored version from')).toBeVisible();
+    await expect(page.getByTestId('version-content')).toContainText('first idea');
+    await expect(rows).toHaveCount(4);
+    await rows.nth(2).click();
+    await expect(page.getByTestId('version-content')).toContainText('second idea');
+    await page.getByTestId('version-delete-btn').click();
+    await expect(rows).toHaveCount(3);
+    await page.getByTestId('version-history-close').click();
+    await expect(page.getByTestId('tiptap-editor')).toContainText('first idea');
+    await closeNote(page);
+
+    await goOnline(context);
+    await allSent(page);
+    await expect.poll(async () => (await saved(page))[0].content).toContain('first idea');
+    const history = async () => {
+      const kept = await testDb().select().from(noteVersions).where(eq(noteVersions.noteId, seeded[0]._id));
+      return kept.sort((a, b) => a.seq - b.seq).map(({ content }) => content);
+    };
+    await expect.poll(history).toEqual(['<p>first idea</p>', '<p>third idea</p>']);
+  });
+
+  test('tags are made, put on a note, renamed and deleted', async ({ page, context }) => {
+    await setup(page, undefined, undefined, (_, address) => seedTags(address, [{ name: 'chores' }, { name: 'old' }]));
+    await expect.poll(() => offlineCopyHolds(page, 'chores')).toBe(true);
+    await goOffline(context);
+    // Another device makes one of the same name before this one is back.
+    const theirs = await (await trpcPost(page.request, 'tags.create', { name: 'travel' })).json();
+
+    await writeNote(page, 'Packing list', 'Socks');
+    await settleModal(page);
+    await page.getByTestId('tag-toggle-btn').click();
+    await page.getByTestId('add-tag-btn').click();
+    const input = page.getByPlaceholder('Search or create a tag…');
+    for (const name of ['travel', 'summer']) {
+      await input.fill(name);
+      await input.press('Enter');
+      await expect(page.getByTestId('tag-strip').getByText(name, { exact: true })).toBeVisible();
+    }
+    await page.keyboard.press('Escape');
+    await clickModalButton(page, 'save-note-btn');
+    await expect(card(page, 'Packing list').getByTestId('card-tags')).toContainText('travel');
+
+    await page.goto('/tags');
+    const tagRow = (name: string) => page.getByTestId('tag-row').filter({ hasText: name });
+    await tagRow('chores').getByRole('button', { name: 'Rename chores' }).click();
+    await page.getByTestId('tag-row').getByRole('textbox').fill('housework');
+    await page.keyboard.press('Enter');
+    await expect(tagRow('housework')).toBeVisible();
+    await tagRow('old').getByRole('button', { name: 'Delete old' }).click();
+    await page.getByRole('button', { name: 'Delete tag' }).click();
+    await expect(tagRow('old')).toHaveCount(0);
+
+    await goOnline(context);
+    let idOf = new Map<string, string>();
+    await expect
+      .poll(async () => {
+        const { tags } = await (await trpcGet(page.request, 'tags.list')).json();
+        idOf = new Map((tags as { _id: string; name: string }[]).map(({ _id, name }) => [name, _id]));
+        return [...idOf.keys()].sort();
+      })
+      .toEqual(['housework', 'summer', 'travel']);
+    expect(idOf.get('travel')).toBe(theirs._id);
+    const packingList = async () => (await saved(page)).find(({ title }) => title === 'Packing list');
+    await expect.poll(packingList).toBeTruthy();
+    expect((await packingList())!.tags).toEqual([idOf.get('travel'), idOf.get('summer')]);
+    await page.goto('/');
+    await expect(card(page, 'Packing list').getByTestId('card-tags')).toContainText('travel');
+    await expect(card(page, 'Packing list').getByTestId('card-tags')).toContainText('summer');
   });
 
   test('a second tab shows what the first one wrote', async ({ page, context }) => {
@@ -205,6 +297,41 @@ test.describe('a note changed on two devices', () => {
     expect(await saved(page)).toEqual([
       expect.objectContaining({ title: 'First note', content: expect.stringContaining('The only copy') }),
     ]);
+  });
+});
+
+test.describe('what needs the server', () => {
+  test('moving a note up a tier says so, and works once online', async ({ page, context }) => {
+    await setup(page);
+    await goOffline(context);
+    await expect(offlineBanner(page)).toBeVisible();
+    await card(page, 'First note').click();
+    await clickModalButton(page, 'more-actions-btn');
+    await page.getByTestId('promote-tier-item').click();
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).toContainText('Moving a note needs a connection');
+    await expect(dialog.getByRole('button', { name: 'Move to Secrets' })).toBeDisabled();
+
+    await goOnline(context);
+    await expect(dialog.getByRole('alert')).toHaveCount(0, { timeout: 15_000 });
+    await expect(dialog.getByRole('button', { name: 'Move to Secrets' })).toBeEnabled();
+  });
+
+  test('an export says what it would be without', async ({ page }) => {
+    await setup(page);
+    const restore = await failRequests(page, '**/api/trpc/notes.create*');
+    await writeNote(page, 'Not there yet', 'Body');
+    await clickModalButton(page, 'save-note-btn');
+    await expect(card(page, 'Not there yet').getByTestId('waiting-flag')).toBeVisible();
+    await page.goto('/export');
+    await expect(page.getByText('One change has not reached your account yet')).toBeVisible();
+
+    await restore();
+    await page.reload();
+    await expect
+      .poll(async () => (await saved(page)).map(({ title }) => title), { timeout: 20_000 })
+      .toContain('Not there yet');
+    await expect(page.getByText('One change has not reached your account yet')).toBeHidden();
   });
 });
 

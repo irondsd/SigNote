@@ -26,6 +26,7 @@ import { createRotationWizard, RotationWizardError, type WizardState } from '@/l
 import { trpcClient } from '@/lib/trpcClient';
 import { announceGeneration, observeGeneration } from '@/lib/encryptionGeneration';
 import { reconcileToGeneration } from '@/lib/encryptionReconcile';
+import { pendingOtp } from '@/lib/otp/pending';
 import { pendingQueues, pushChanges } from '@/lib/sync/client';
 import { useEncryption } from '@/contexts/EncryptionContext';
 
@@ -65,7 +66,7 @@ export function useRotationWizard(): { wizard: RotationWizard | null; state: Wiz
       },
       sendChanges: async () => {
         await pushChanges();
-        return pendingQueues().filter(({ tier }) => tier !== 'notes').length;
+        return pendingQueues().filter(({ tier }) => tier !== 'notes').length + pendingOtp().length;
       },
       // The rotation transport, not the app's batching client. See client.ts.
       rotation: createRotationApi(),

@@ -51,7 +51,18 @@ export function resolveFileKeyBinding(input: {
   if (keyScope === 'seal' && input.encrypted && input.keyNoteId && input.keyNoteId.length <= 64) {
     return { keyScope, keyNoteId: input.keyNoteId };
   }
-  throw new Error('Invalid file key binding');
+  throw new UploadError('INVALID', 'Invalid file key binding');
+}
+
+/** An upload that will not do as it is, however often it is tried. */
+export class UploadError extends Error {
+  constructor(
+    readonly code: 'TOO_LARGE' | 'TYPE_NOT_ALLOWED' | 'QUOTA_EXCEEDED' | 'INVALID',
+    message: string,
+  ) {
+    super(message);
+    this.name = 'UploadError';
+  }
 }
 
 const ownFile = (userId: string, id: string) => and(eq(fileAttachments.userId, userId), eq(fileAttachments.id, id));
@@ -65,10 +76,15 @@ const ownFile = (userId: string, id: string) => and(eq(fileAttachments.userId, u
  *
  * The confirmation is fenced like any other write. If a key rotation began in
  * the meantime it is refused, and the rotation leaves uploads in flight alone.
+ *
+ * With an `id` made by the browser it can be repeated: a file that is here
+ * already stays as it is, and one that was let go of, or never fully arrived,
+ * is stored anew.
  */
 export async function createFileAttachment(
   userId: string,
   file: {
+    id?: string;
     filename: string;
     size: number;
     mimeType: string;
@@ -82,38 +98,62 @@ export async function createFileAttachment(
   const binding = resolveFileKeyBinding(file);
   const encrypted = file.encrypted ?? false;
   if (file.buffer.length > (encrypted ? MAX_ENCRYPTED_FILE_SIZE : MAX_FILE_SIZE)) {
-    throw new Error('File too large');
+    throw new UploadError('TOO_LARGE', 'File too large');
   }
   if (!encrypted && !ALLOWED_MIME_TYPES.has(file.mimeType)) {
-    throw new Error('File type not allowed');
+    throw new UploadError('TYPE_NOT_ALLOWED', 'File type not allowed');
   }
 
-  const id = uuidv7();
-  const s3Key = `uploads/${userId}/${id}/${encrypted ? 'encrypted' : file.filename}`;
+  const id = file.id ?? uuidv7();
+  const isStored = (row: RawFile) => !row.deletedAt && !row.uploading;
+  const untilSaved = () => new Date(Date.now() + UNSAVED_UPLOAD_MS);
 
-  await withVaultWrite(userId, async () => {
+  const { stored, s3Key } = await withVaultWrite(userId, async () => {
+    const db = getDb();
+    const [known] = file.id ? await db.select().from(fileAttachments).where(ownFile(userId, id)) : [];
+    if (known && isStored(known)) {
+      // Asked for again, so its note is still to come.
+      const wait = known.pendingUntil && { pendingUntil: untilSaved() };
+      if (wait) await db.update(fileAttachments).set(wait).where(ownFile(userId, id));
+      return { stored: toAttachment({ ...known, ...wait }, currentRequestGeneration()), s3Key: known.s3Key };
+    }
+
     // Uploads in flight count towards the quota too: their rows are there already.
-    if ((await storageUsed(getDb(), userId)) + file.size > MAX_USER_STORAGE) {
-      throw new Error('Storage quota exceeded');
+    const counted = known && !known.deletedAt ? known.size : 0;
+    if ((await storageUsed(db, userId)) - counted + file.size > MAX_USER_STORAGE) {
+      throw new UploadError('QUOTA_EXCEEDED', 'Storage quota exceeded');
     }
     const now = new Date();
-    await getDb()
+    const values = {
+      filename: file.filename,
+      size: file.size,
+      mimeType: file.mimeType,
+      // An object that may still exist is replaced, not lost sight of.
+      s3Key:
+        known && !known.storageDeletedAt
+          ? known.s3Key
+          : `uploads/${userId}/${id}/${encrypted ? 'encrypted' : file.filename}`,
+      encrypted,
+      encryptionIv: file.encryptionIv ?? null,
+      ...binding,
+      createdAt: now,
+      uploading: true,
+      pendingUntil: new Date(now.getTime() + UPLOAD_LEASE_MS),
+      noteId: null,
+      noteTier: null,
+      deletedAt: null,
+      storageDeletedAt: null,
+      deleteAttempts: 0,
+      nextDeleteAt: null,
+      lastDeleteError: null,
+    };
+    await db
       .insert(fileAttachments)
-      .values({
-        id,
-        userId,
-        filename: file.filename,
-        size: file.size,
-        mimeType: file.mimeType,
-        s3Key,
-        encrypted,
-        encryptionIv: file.encryptionIv ?? null,
-        ...binding,
-        createdAt: now,
-        uploading: true,
-        pendingUntil: new Date(now.getTime() + UPLOAD_LEASE_MS),
-      });
+      .values({ id, userId, ...values })
+      .onConflictDoUpdate({ target: [fileAttachments.userId, fileAttachments.id], set: values });
+    return { stored: null, s3Key: values.s3Key };
   });
+  if (stored) return stored;
 
   const unconfirmed = and(ownFile(userId, id), eq(fileAttachments.uploading, true));
   try {
@@ -121,10 +161,15 @@ export async function createFileAttachment(
     return await withVaultWrite(userId, async () => {
       const [row] = await getDb()
         .update(fileAttachments)
-        .set({ uploading: false, pendingUntil: new Date(Date.now() + UNSAVED_UPLOAD_MS) })
+        .set({ uploading: false, pendingUntil: untilSaved() })
         .where(and(unconfirmed, isNull(fileAttachments.deletedAt)))
         .returning();
-      if (!row) throw new Error('Upload was abandoned');
+      if (!row) {
+        // The same upload, sent twice, and the other one was faster.
+        const [other] = await getDb().select().from(fileAttachments).where(ownFile(userId, id));
+        if (other && isStored(other)) return toAttachment(other, currentRequestGeneration());
+        throw new Error('Upload was abandoned');
+      }
       return toAttachment(row, currentRequestGeneration());
     });
   } catch (error) {
