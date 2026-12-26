@@ -107,6 +107,10 @@ async function fillEveryTable(userId: string) {
   await db.insert(schema.sealNotes).values({ id: noteId, userId, position: 1 });
   await db.insert(schema.sealNoteVersions).values(parent);
   await db.insert(schema.sealNoteTags).values({ ...parent, tagId });
+  await db.insert(schema.syncTombstones).values({ userId, kind: 'note', id: own('gone'), reason: 'deleted' });
+  await db
+    .insert(schema.syncReceipts)
+    .values({ userId, opId: own('op'), action: 'note.setColor', noteId, outcome: 'applied' });
   await db
     .insert(schema.fileAttachments)
     .values({ userId, noteId, noteTier: 'note', s3Key: own('object'), filename: 'a', size: 1, mimeType: 'text/plain' });

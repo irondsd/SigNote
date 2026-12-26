@@ -344,30 +344,7 @@ test.describe('authenticator', () => {
     await expect(page.getByTestId('auth-export-secret')).toHaveCount(0);
   });
 
-  // ─── Offline ──────────────────────────────────────────────────────────────
-
-  test('offline keeps codes but disables writes', async ({ page, context }) => {
-    const authPage = new AuthenticatorPage(page);
-    const { address, mekBytes } = await authPage.signInDirectly();
-    await seedOtpRecords(address, mekBytes, [{ issuer: 'Alpha' }]);
-    await page.reload();
-    await authPage.enroll();
-    await expect(authPage.card('Alpha').getByTestId('auth-code')).toHaveText(/\d{3}/, { timeout: 10000 });
-
-    await context.setOffline(true);
-    // The context listens for the browser's own offline event, so it does not
-    // have to wait for a request to fail before disabling writes.
-    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
-
-    // Codes are local, so they keep running with no network at all.
-    await expect(authPage.card('Alpha').getByTestId('auth-code')).toHaveText(/^\d{3}\s*\d{3}$/);
-
-    // v1 queues nothing, so creating is disabled rather than failing later.
-    await expect(page.getByTestId('auth-new')).toBeDisabled();
-    await expect(page.getByText(/Offline\. Codes keep working/i)).toBeVisible();
-
-    await context.setOffline(false);
-  });
+  // ─── Sessions and keys ────────────────────────────────────────────────────
 
   test('session termination clears local codes and shows sign-in', async ({ page }) => {
     const authPage = new AuthenticatorPage(page);

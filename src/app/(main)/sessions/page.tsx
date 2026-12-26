@@ -19,6 +19,7 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { NotAvailable } from '@/components/NotAvailable/NotAvailable';
+import { useSignOutGuard } from '@/components/SignOutDialog/useSignOutGuard';
 import { SessionCard } from '@/components/SessionCard/SessionCard';
 import { useAvailability } from '@/hooks/useAvailability';
 import { useSessions } from '@/hooks/useSessions';
@@ -34,6 +35,7 @@ export default function SessionsPage() {
   const { mutate: revokeSession, isPending: isRevokingOne, variables: revokingId } = useRevokeSession();
   const { mutate: revokeOthers, isPending: isRevokingOthers } = useRevokeAllOtherSessions();
   const [confirmAllOpen, setConfirmAllOpen] = useState(false);
+  const { guardSignOut, signOutDialog } = useSignOutGuard();
 
   useEffect(() => {
     if (status === 'unauthenticated') router.replace('/');
@@ -101,7 +103,7 @@ export default function SessionsPage() {
                   <div key={sess._id} style={{ '--animation-index': index } as React.CSSProperties}>
                     <SessionCard
                       session={sess}
-                      onRevoke={(id) => revokeSession(id)}
+                      onRevoke={(id) => (sess.current ? guardSignOut(() => revokeSession(id)) : revokeSession(id))}
                       isRevoking={isRevokingOne && revokingId === sess._id}
                     />
                   </div>
@@ -117,6 +119,7 @@ export default function SessionsPage() {
           </CardContent>
         </Card>
       </div>
+      {signOutDialog}
     </div>
   );
 }

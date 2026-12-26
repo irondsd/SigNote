@@ -20,26 +20,25 @@ import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { useReorder } from '@/hooks/useReorder';
 import { calculatePosition } from '@/utils/calculatePosition';
 import { ignoreReleaseClick } from '@/utils/ignoreReleaseClick';
-import { isTempId } from '@/lib/tempId';
-import type { Tier } from '@/lib/tiers';
+import type { Tier, TierNotes } from '@/lib/tiers';
 import s from './BaseGrid.module.scss';
 
 const clearDragging = () => delete document.body.dataset.dragging;
 
-type BaseItem = {
-  _id: string;
-  position: number;
-  pinned: boolean;
-};
+type BaseItem = TierNotes[Tier];
 
 /** What a tier's grid takes from the page that shows it. */
 export type TierGridProps<T> = {
   notes: T[];
   onLoadMore?: () => void;
   hasMore?: boolean;
+  /** The next page could not be had. */
+  moreFailed?: boolean;
   isLoadingMore?: boolean;
   showArchivedBadge?: boolean;
   isDragDisabled?: boolean;
+  /** Shown in place of the cards when there are none. */
+  empty?: ReactNode;
 };
 
 type BaseGridProps<T extends BaseItem> = TierGridProps<T> & {
@@ -52,6 +51,7 @@ type BaseGridProps<T extends BaseItem> = TierGridProps<T> & {
   ) => ReactNode;
   renderOverlayCard: (note: T, showArchivedBadge: boolean) => ReactNode;
   onNoteClick: (note: T, rect: DOMRect) => void;
+  /** The open note. It stays open when the last card goes, which is what archiving or burning it does. */
   children?: ReactNode;
 };
 
@@ -62,18 +62,22 @@ export function BaseGrid<T extends BaseItem>({
   renderOverlayCard,
   onLoadMore,
   hasMore = false,
+  moreFailed = false,
   isLoadingMore = false,
   showArchivedBadge = false,
   isDragDisabled = false,
   onNoteClick,
+  empty,
   children,
 }: BaseGridProps<T>) {
   const [activeNote, setActiveNote] = useState<T | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const [naturalHeights, setNaturalHeights] = useState<number[] | null>(null);
   const isOnline = useOnlineStatus();
-  const sentinelRef = useLoadMoreSentinel({ onLoadMore, hasMore: hasMore && isOnline, isLoadingMore });
-  const reorderMutation = useReorder(tier);
+  // Offline this device answers. If it cannot, asking again changes nothing.
+  const moreIsElsewhere = !isOnline && moreFailed;
+  const sentinelRef = useLoadMoreSentinel({ onLoadMore, hasMore: hasMore && !moreIsElsewhere, isLoadingMore });
+  const reorder = useReorder(tier);
 
   const pointerSensor = useSensor(PointerSensor, { activationConstraint: { distance: 8 } });
   const touchSensor = useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 5 } });
@@ -107,7 +111,6 @@ export function BaseGrid<T extends BaseItem>({
       setNaturalHeights(null);
       const { active, over } = event;
       if (!over || active.id === over.id) return;
-      if (isTempId(String(active.id)) || isTempId(String(over.id))) return;
 
       const oldIndex = notes.findIndex((n) => n._id === active.id);
       const newIndex = notes.findIndex((n) => n._id === over.id);
@@ -125,16 +128,12 @@ export function BaseGrid<T extends BaseItem>({
       const below = withoutDragged.slice(newIndex).find(sameGroup)?.position ?? null;
       const newPosition = calculatePosition(above, below);
 
-      reorderMutation.mutate({ id: active.id as string, position: newPosition, oldIndex, newIndex });
+      reorder(dragged, newPosition);
     },
-    [notes, reorderMutation],
+    [notes, reorder],
   );
 
-  if (notes.length === 0) {
-    return null;
-  }
-
-  return (
+  const cards = (
     <>
       <DndContext
         sensors={dragEnabled ? sensors : undefined}
@@ -145,14 +144,7 @@ export function BaseGrid<T extends BaseItem>({
       >
         <SortableContext items={noteIds} strategy={sortingStrategy}>
           <div ref={gridRef} className={s.grid} data-testid="card-grid">
-            {notes.map((note) =>
-              renderCard(
-                note,
-                (rect) => !isTempId(note._id) && onNoteClick(note, rect),
-                showArchivedBadge,
-                !dragEnabled,
-              ),
-            )}
+            {notes.map((note) => renderCard(note, (rect) => onNoteClick(note, rect), showArchivedBadge, !dragEnabled))}
           </div>
         </SortableContext>
 
@@ -171,7 +163,7 @@ export function BaseGrid<T extends BaseItem>({
 
       {hasMore && <div ref={sentinelRef} style={{ height: '1px', visibility: 'hidden', marginTop: '20px' }} />}
 
-      {hasMore && !isOnline && (
+      {hasMore && moreIsElsewhere && (
         <p className={s.moreOnline}>You have more notes. They will load when you&apos;re back online.</p>
       )}
 
@@ -180,7 +172,12 @@ export function BaseGrid<T extends BaseItem>({
           <span className={s.spinner} />
         </div>
       )}
+    </>
+  );
 
+  return (
+    <>
+      {notes.length === 0 ? empty : cards}
       {children}
     </>
   );

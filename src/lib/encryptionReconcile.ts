@@ -18,8 +18,12 @@
 
 import { clearDeviceShare } from '@/lib/crypto';
 import { SOFT_LOCK_TS_KEY } from '@/config/constants';
+import { forgetMaterialInUse, materialInUse } from '@/lib/encryptionMaterial';
 import { clearStoredMaterial } from '@/lib/encryptionMaterialStore';
+import { keepKeysForChanges } from '@/lib/sync/client';
+import { forgetCopy } from '@/lib/sync/stores';
 import { announceVaultRemoval, removeVault } from '@/lib/otpStore';
+import { keepOtpKeysForChanges } from '@/lib/otp/pending';
 import { loadDrafts, clearDraft } from '@/lib/draft';
 import { queryCacheStorage } from '@/lib/idb';
 import { completeReconciliation } from '@/lib/encryptionGeneration';
@@ -113,9 +117,15 @@ export async function reconcileToGeneration({
   await step(queryClient.cancelQueries());
   queryClient.clear();
 
+  // Unsent changes stay. Those encrypted with the old keys can still be opened
+  // with the old passphrase, if this device had what goes with it.
+  await step(materialInUse(userId).then((material) => keepKeysForChanges(userId, material)));
+  forgetMaterialInUse();
   await step(clearStoredMaterial(userId));
 
   if (!keepAuthenticator) {
+    // Unsent changes made with these keys can be encrypted anew as long as they are here.
+    await step(keepOtpKeysForChanges([userId]));
     // Remove first, announce second: a tab told to disarm before the database
     // is gone could re-read the vault it was just told to forget.
     await step(removeVault(userId));
@@ -125,6 +135,9 @@ export async function reconcileToGeneration({
       ok = false;
     }
   }
+
+  // This device's copy of the Secrets and Seals is ciphertext of the old keys. It is fetched again.
+  await step(forgetCopy(userId));
 
   // The persisted query cache holds whole decrypted list pages under a key with
   // no account or generation in it, so it is dropped wholesale rather than

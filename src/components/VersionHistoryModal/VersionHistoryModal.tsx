@@ -1,8 +1,6 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import { useSession } from 'next-auth/react';
 import { Check, Copy, CopyPlus, History, Info, RotateCcw, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/utils/cn';
@@ -11,8 +9,11 @@ import { Backdrop } from '@/components/Backdrop/Backdrop';
 import { Modal } from '@/components/Modal/Modal';
 import { getRelativeTime } from '@/utils/getRelativeTime';
 import { sanitizeNoteHtml } from '@/lib/sanitizeNoteHtml';
-import type { Tier } from '@/lib/tiers';
-import { useDeleteVersion, useRestoreVersion, versionsKey, type PlainVersion } from '@/hooks/useVersions';
+import posthog from '@/lib/analytics';
+import { isUnsentVersion } from '@/lib/sync/pendingHistory';
+import type { Tier, TierNotes } from '@/lib/tiers';
+import type { ReadableVersion } from '@/hooks/useDecryptedVersions';
+import { useDeleteVersion, type PlainVersion } from '@/hooks/useVersions';
 import { MAX_VERSIONS } from '@/config/constants';
 import editorStyles from '@/components/TiptapEditor/TiptapEditor.module.scss';
 import s from './VersionHistoryModal.module.scss';
@@ -22,17 +23,19 @@ const CURRENT_VERSION_ID = 'current';
 
 type VersionHistoryModalProps = {
   tier: Tier;
-  noteId: string;
+  note: TierNotes[Tier];
   color: string | null;
   pattern: string | null;
   /** The note as it is now. Bodies are plaintext HTML: tier modals decrypt first. */
   head: Omit<PlainVersion, '_id'>;
   /** Past versions, newest first. undefined = still loading. */
-  versions: PlainVersion[] | undefined;
+  versions: ReadableVersion[] | undefined;
+  /** There is no history to wait for: this device does not have it, and cannot get it now. */
+  isUnavailable: boolean;
   /** Back to the regular note modal. */
   onClose: () => void;
-  /** The head changed (restore/undo) — parent syncs its local title/content. */
-  onRestored: (v: PlainVersion) => void;
+  /** Makes a version the note's text again, and returns how to undo that. Re-encrypts where needed. */
+  onRestore: (v: { title: string; content: string }) => Promise<() => Promise<void>>;
   /** Tier-specific "save as new note" (re-encrypts where needed). */
   onDuplicate: (v: { title: string; content: string }) => void;
 };
@@ -58,70 +61,59 @@ function VersionBody({ html }: { html: string }) {
 
 export function VersionHistoryModal({
   tier,
-  noteId,
+  note,
   color,
   pattern,
   head,
   versions,
+  isUnavailable,
   onClose,
-  onRestored,
+  onRestore,
   onDuplicate,
 }: VersionHistoryModalProps) {
-  const qc = useQueryClient();
-  const { data: session } = useSession();
-  const restoreVersion = useRestoreVersion(tier);
   const deleteVersion = useDeleteVersion(tier);
 
   const [selectedId, setSelectedId] = useState(CURRENT_VERSION_ID);
+  const [restoring, setRestoring] = useState(false);
   const [previewId, setPreviewId] = useState<string | null>(null);
   // Hover previews only make sense with a real pointer; on touch, tap selects.
   const [canHover] = useState(() => typeof window !== 'undefined' && window.matchMedia('(hover: hover)').matches);
 
-  const current: PlainVersion = { ...head, _id: CURRENT_VERSION_ID };
+  const current: ReadableVersion = { ...head, _id: CURRENT_VERSION_ID };
   const entries = [current, ...(versions ?? [])];
   const shown = entries.find((v) => v._id === (previewId ?? selectedId)) ?? current;
   const shownIsCurrent = shown._id === CURRENT_VERSION_ID;
 
-  const handleRestore = (v: PlainVersion) => {
-    const previousHead = current;
-    onRestored(v);
-    setSelectedId(CURRENT_VERSION_ID);
-    setPreviewId(null);
-    void restoreVersion.mutateAsync({ id: noteId, versionId: v._id }).then(
-      () => {
-        toast.success(`Restored version from ${getRelativeTime(v.createdAt)}`, {
-          description: 'Your previous note was saved to history.',
-          duration: 7000,
-          action: {
-            label: 'Undo',
-            onClick: () => {
-              // Restore pushed the displaced head as the newest raw history row.
-              const raw = qc.getQueryData<{ _id: string }[]>(versionsKey(tier, noteId, session?.user.id));
-              const newest = raw?.[raw.length - 1];
-              if (!newest) return;
-              onRestored(previousHead);
-              void restoreVersion.mutateAsync({ id: noteId, versionId: newest._id }).then(
-                () => toast.success('Restore undone'),
-                () => {
-                  onRestored(v);
-                  toast.error('Failed to undo restore');
-                },
-              );
-            },
-          },
-        });
-      },
-      () => {
-        onRestored(previousHead);
-        toast.error('Failed to restore version');
-      },
-    );
+  const handleRestore = async (v: PlainVersion) => {
+    setRestoring(true);
+    try {
+      const undo = await onRestore(v);
+      setSelectedId(CURRENT_VERSION_ID);
+      setPreviewId(null);
+      posthog.capture('version_restored', { tier });
+      toast.success(`Restored version from ${getRelativeTime(v.createdAt)}`, {
+        description: 'Your previous note was saved to history.',
+        duration: 7000,
+        action: {
+          label: 'Undo',
+          onClick: () =>
+            void undo().then(
+              () => toast.success('Restore undone'),
+              () => toast.error('Failed to undo restore'),
+            ),
+        },
+      });
+    } catch {
+      toast.error('Failed to restore version');
+    } finally {
+      setRestoring(false);
+    }
   };
 
   const handleDelete = (v: PlainVersion) => {
     if (selectedId === v._id) setSelectedId(CURRENT_VERSION_ID);
     setPreviewId(null);
-    deleteVersion.mutate({ id: noteId, versionId: v._id }, { onError: () => toast.error('Failed to delete version') });
+    deleteVersion.mutate({ note, versionId: v._id }, { onError: () => toast.error('Failed to delete version') });
   };
 
   const handleCopy = async (v: PlainVersion) => {
@@ -161,6 +153,7 @@ export function VersionHistoryModal({
                 variant="ghost"
                 size="icon-sm"
                 onClick={() => handleCopy(shown)}
+                disabled={shown.unreadable}
                 title="Copy content"
                 aria-label="Copy version content"
               >
@@ -171,12 +164,13 @@ export function VersionHistoryModal({
                 variant="ghost"
                 size="icon-sm"
                 onClick={() => handleDuplicate(shown)}
+                disabled={shown.unreadable}
                 title="Save as new note"
                 aria-label="Save version as new note"
               >
                 <CopyPlus size={15} />
               </Button>
-              {!shownIsCurrent && (
+              {!shownIsCurrent && !isUnsentVersion(shown) && (
                 <Button
                   data-testid="version-delete-btn"
                   variant="destructive"
@@ -198,11 +192,11 @@ export function VersionHistoryModal({
               <Button
                 data-testid="version-restore-btn"
                 size="sm"
-                onClick={() => handleRestore(shown)}
-                disabled={restoreVersion.isPending}
+                onClick={() => void handleRestore(shown)}
+                disabled={restoring || shown.unreadable}
               >
                 <RotateCcw size={14} />
-                {restoreVersion.isPending ? 'Restoring…' : 'Restore'}
+                {restoring ? 'Restoring…' : 'Restore'}
               </Button>
             )}
           </div>
@@ -230,7 +224,11 @@ export function VersionHistoryModal({
           </div>
 
           <div className={s.list} onMouseLeave={canHover ? () => setPreviewId(null) : undefined}>
-            {versions === undefined ? (
+            {isUnavailable ? (
+              <p className={s.unavailable} data-testid="version-unavailable">
+                This note&rsquo;s history is not on this device yet. Open it here once while you&rsquo;re online.
+              </p>
+            ) : versions === undefined ? (
               <>
                 <div className={s.skeletonRow} />
                 <div className={s.skeletonRow} />

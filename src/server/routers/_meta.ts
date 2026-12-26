@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { objectId } from '@/server/schemas/common';
+import { objectId, op } from '@/server/schemas/common';
 
 // Pure pin/expiry/burn logic, kept free of the trpc/db import chain so it can be
 // unit-tested in isolation. Consumed by `_tier.ts`'s `setMeta` procedure.
@@ -14,6 +14,7 @@ export const metaInput = z
     // coerce `null` → `new Date(null)` (epoch), silently arming a past expiry.
     expiresAt: z.union([z.null(), z.coerce.date()]).optional(),
     burnAfterReading: z.boolean().optional(),
+    op: op.optional(),
   })
   .refine((d) => d.pinned !== undefined || d.expiresAt !== undefined || d.burnAfterReading !== undefined, {
     message: 'Nothing to update',

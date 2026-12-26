@@ -64,6 +64,7 @@ async function harness(
     seed?: SeedItem[];
     faults?: Map<string, Error>;
     afterCommit?: WizardDeps['afterCommit'];
+    sendChanges?: WizardDeps['sendChanges'];
   } = {},
 ) {
   const { mek, material } = await realMaterial(CURRENT);
@@ -127,6 +128,7 @@ async function harness(
     profile: async () => ({ exists: true, profileId: PROFILE, generation: 0 }),
     newOperationId: () => OPERATION,
     afterCommit: options.afterCommit,
+    sendChanges: options.sendChanges,
   };
 
   return {
@@ -286,6 +288,22 @@ describe('begin re-checks what the earlier steps established', () => {
     expect(h.wizard.getState().operation).toBeNull();
     expect(h.wizard.getState().error).toMatch(/New local drafts/);
     expect(isDraftWritingFrozen()).toBe(false);
+  });
+
+  it('sends what is waiting under the current keys, and refuses while that does not work', async () => {
+    let unsent = 1;
+    const h = await harness({ sendChanges: async () => unsent });
+    await advanceTo(h, 'confirm');
+    h.wizard.goTo('confirm');
+
+    await h.wizard.begin();
+    expect(h.wizard.getState().operation).toBeNull();
+    expect(h.wizard.getState().error).toMatch(/have not reached your account/);
+    expect(isDraftWritingFrozen()).toBe(false);
+
+    unsent = 0;
+    await h.wizard.begin();
+    expect(h.wizard.getState().operation).not.toBeNull();
   });
 
   it('freezes encrypted checkpoints once the operation exists', async () => {

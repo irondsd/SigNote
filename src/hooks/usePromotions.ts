@@ -18,9 +18,9 @@ import { extractFileIds } from '@/lib/fileIds';
 import { encryptAttachmentsForSeal, encryptPromotionAttachments, type FileReplacement } from '@/lib/promotionFiles';
 import { filterOut, snapshotLists, type WithId } from '@/lib/queryCache';
 import { releaseUploads } from '@/lib/releaseUploads';
-import { queueTierWrite } from '@/lib/tierWriteQueue';
+import { settleNote } from '@/lib/sync/client';
 import { trpcClient } from '@/lib/trpcClient';
-import { versionsKey } from '@/hooks/useVersions';
+import { versionsKey } from '@/lib/versionsKey';
 import type { EncryptedPayload } from '@/types/crypto';
 
 type Progress = (message: string) => void;
@@ -82,41 +82,39 @@ export function usePromoteNoteToSecret() {
     networkMode: 'always',
     mutationKey: ['notes', 'promotion'],
     onMutate: ({ id }) => cancelSourceVersions(id),
-    mutationFn: ({ id, mek, onProgress }: PromotionInput) =>
-      queueTierWrite('notes', id, async () => {
-        onProgress?.('Preparing note…');
-        const prepared = await trpcClient.promotions.prepareNote.query({ id });
-        const allContent = [prepared.note.content, ...prepared.versions.map((version) => version.content)];
-        const secured = await encryptPromotionAttachments(prepared.attachments, allContent, mek, onProgress);
-        const uploadedIds = secured.replacements.map((replacement) => replacement.encryptedId);
+    mutationFn: async ({ id, mek, onProgress }: PromotionInput) => {
+      onProgress?.('Preparing note…');
+      await settleNote('notes', id);
+      const prepared = await trpcClient.promotions.prepareNote.query({ id });
+      const allContent = [prepared.note.content, ...prepared.versions.map((version) => version.content)];
+      const secured = await encryptPromotionAttachments(prepared.attachments, allContent, mek, onProgress);
+      const uploadedIds = secured.replacements.map((replacement) => replacement.encryptedId);
 
-        try {
-          onProgress?.('Encrypting note history…');
-          const bodies = await Promise.all(
-            secured.contents.map((content) =>
-              content.trim() ? encryptSecretBody(mek, content) : Promise.resolve(null),
-            ),
-          );
-          onProgress?.('Moving to Secrets…');
-          return await trpcClient.promotions.noteToSecret.mutate({
-            id,
-            expectedUpdatedAt: new Date(prepared.note.updatedAt).toISOString(),
-            encryptedBody: bodies[0],
-            fileIds: extractFileIds(secured.contents[0]),
-            versions: prepared.versions.map((version, index) => ({
-              id: version._id,
-              encryptedBody: bodies[index + 1],
-              fileIds: extractFileIds(secured.contents[index + 1]),
-            })),
-            fileReplacements: secured.replacements,
-          });
-        } catch (error) {
-          // Safe even when the commit response was lost: the server keeps the
-          // files that a commit put into a note.
-          await releaseUploads(uploadedIds);
-          throw error;
-        }
-      }),
+      try {
+        onProgress?.('Encrypting note history…');
+        const bodies = await Promise.all(
+          secured.contents.map((content) => (content.trim() ? encryptSecretBody(mek, content) : Promise.resolve(null))),
+        );
+        onProgress?.('Moving to Secrets…');
+        return await trpcClient.promotions.noteToSecret.mutate({
+          id,
+          expectedUpdatedAt: new Date(prepared.note.updatedAt).toISOString(),
+          encryptedBody: bodies[0],
+          fileIds: extractFileIds(secured.contents[0]),
+          versions: prepared.versions.map((version, index) => ({
+            id: version._id,
+            encryptedBody: bodies[index + 1],
+            fileIds: extractFileIds(secured.contents[index + 1]),
+          })),
+          fileReplacements: secured.replacements,
+        });
+      } catch (error) {
+        // Safe even when the commit response was lost: the server keeps the
+        // files that a commit put into a note.
+        await releaseUploads(uploadedIds);
+        throw error;
+      }
+    },
     onSuccess: async (data, { id }) => {
       await reconcile(id);
       posthog.capture('note_promoted', { from: 'note', to: 'secret' });
@@ -138,61 +136,58 @@ export function usePromoteSecretToSeal() {
     networkMode: 'always',
     mutationKey: ['secrets', 'promotion'],
     onMutate: ({ id }) => cancelSourceVersions(id),
-    mutationFn: ({ id, mek, onProgress }: PromotionInput) =>
-      queueTierWrite('secrets', id, async () => {
-        onProgress?.('Preparing secret…');
-        const prepared = await trpcClient.promotions.prepareSecret.query({ id });
-        const ciphertext = [
-          prepared.secret.encryptedBody,
-          ...prepared.versions.map((version) => version.encryptedBody),
-        ];
-        const plaintext = await Promise.all(
-          ciphertext.map((body) => (body ? decryptSecretBody(mek, body) : Promise.resolve(''))),
+    mutationFn: async ({ id, mek, onProgress }: PromotionInput) => {
+      onProgress?.('Preparing secret…');
+      await settleNote('secrets', id);
+      const prepared = await trpcClient.promotions.prepareSecret.query({ id });
+      const ciphertext = [prepared.secret.encryptedBody, ...prepared.versions.map((version) => version.encryptedBody)];
+      const plaintext = await Promise.all(
+        ciphertext.map((body) => (body ? decryptSecretBody(mek, body) : Promise.resolve(''))),
+      );
+      // The Seal's key exists before its attachments are moved, because they
+      // are re-encrypted under it rather than carried over on the vault key.
+      const needsKey = plaintext.some((body) => body.trim()) || prepared.attachments.length > 0;
+      const wrappedNoteKey = needsKey ? await mintSealKey(mek, id) : null;
+
+      let contents = plaintext;
+      let replacements: FileReplacement[] = [];
+      if (wrappedNoteKey && prepared.attachments.length > 0) {
+        const noteKey = await importSealKey(mek, id, wrappedNoteKey);
+        const secured = await encryptAttachmentsForSeal(
+          prepared.attachments,
+          plaintext,
+          { mek, sealId: id, noteKey },
+          onProgress,
         );
-        // The Seal's key exists before its attachments are moved, because they
-        // are re-encrypted under it rather than carried over on the vault key.
-        const needsKey = plaintext.some((body) => body.trim()) || prepared.attachments.length > 0;
-        const wrappedNoteKey = needsKey ? await mintSealKey(mek, id) : null;
+        contents = secured.contents;
+        replacements = secured.replacements;
+      }
+      const uploadedIds = replacements.map((replacement) => replacement.encryptedId);
 
-        let contents = plaintext;
-        let replacements: FileReplacement[] = [];
-        if (wrappedNoteKey && prepared.attachments.length > 0) {
-          const noteKey = await importSealKey(mek, id, wrappedNoteKey);
-          const secured = await encryptAttachmentsForSeal(
-            prepared.attachments,
-            plaintext,
-            { mek, sealId: id, noteKey },
-            onProgress,
-          );
-          contents = secured.contents;
-          replacements = secured.replacements;
-        }
-        const uploadedIds = replacements.map((replacement) => replacement.encryptedId);
-
-        try {
-          onProgress?.('Re-encrypting history with a unique key…');
-          const bodies = await encryptForSeal(mek, id, contents, wrappedNoteKey);
-          onProgress?.('Moving to Seals…');
-          return await trpcClient.promotions.secretToSeal.mutate({
-            id,
-            expectedUpdatedAt: new Date(prepared.secret.updatedAt).toISOString(),
-            encryptedBody: bodies[0],
-            wrappedNoteKey,
-            fileIds: extractFileIds(contents[0]),
-            versions: prepared.versions.map((version, index) => ({
-              id: version._id,
-              encryptedBody: bodies[index + 1],
-              fileIds: extractFileIds(contents[index + 1]),
-            })),
-            fileReplacements: replacements,
-          });
-        } catch (error) {
-          // Safe even when the commit response was lost: the server keeps the
-          // files that a commit put into a note.
-          await releaseUploads(uploadedIds);
-          throw error;
-        }
-      }),
+      try {
+        onProgress?.('Re-encrypting history with a unique key…');
+        const bodies = await encryptForSeal(mek, id, contents, wrappedNoteKey);
+        onProgress?.('Moving to Seals…');
+        return await trpcClient.promotions.secretToSeal.mutate({
+          id,
+          expectedUpdatedAt: new Date(prepared.secret.updatedAt).toISOString(),
+          encryptedBody: bodies[0],
+          wrappedNoteKey,
+          fileIds: extractFileIds(contents[0]),
+          versions: prepared.versions.map((version, index) => ({
+            id: version._id,
+            encryptedBody: bodies[index + 1],
+            fileIds: extractFileIds(contents[index + 1]),
+          })),
+          fileReplacements: replacements,
+        });
+      } catch (error) {
+        // Safe even when the commit response was lost: the server keeps the
+        // files that a commit put into a note.
+        await releaseUploads(uploadedIds);
+        throw error;
+      }
+    },
     onSuccess: async (data, { id }) => {
       await reconcile(id);
       posthog.capture('note_promoted', { from: 'secret', to: 'seal' });

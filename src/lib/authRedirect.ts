@@ -24,13 +24,15 @@ export const handleUnauthorized = async () => {
   // Tell other tabs to drop their session too — mirrors SidebarNav's manual sign-out.
   announceLogout({ preserveDraft: true });
 
-  const [{ signOut }, { toast }, { removeAllVaults }] = await Promise.all([
+  const [{ signOut }, { toast }, { removeAllVaults }, { keepOtpKeysForChanges }] = await Promise.all([
     import('next-auth/react'),
     import('sonner'),
     import('@/lib/otpStore'),
+    import('@/lib/otp/pending'),
   ]);
   // A browser storage failure must not prevent the revoked server session from
   // being removed client-side. The Auth page is gated by session state too.
+  await keepOtpKeysForChanges().catch(() => undefined);
   await removeAllVaults().catch(() => undefined);
   toast.error('Your session ended. Please sign in again.');
   await signOut({ callbackUrl: '/' });

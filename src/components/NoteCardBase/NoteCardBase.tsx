@@ -1,11 +1,13 @@
 'use client';
 
 import { useLayoutEffect, useRef, useState } from 'react';
-import { AlarmClock, Archive, Flame, LoaderCircle, Pin } from 'lucide-react';
+import { AlarmClock, Archive, Flame, Pin } from 'lucide-react';
 import { formatSnoozeDate, isSnoozeDue, isSnoozed } from '@/lib/snooze';
 import { cn } from '@/utils/cn';
 import { RelativeDate } from '@/components/RelativeDate/RelativeDate';
 import { Tag, type TagLike } from '@/components/Tag/Tag';
+import type { PendingMark } from '@/lib/tiers';
+import { PendingFlag } from './PendingFlag';
 import s from './NoteCardBase.module.scss';
 
 const MAX_CARD_TAGS = 3;
@@ -23,8 +25,8 @@ type NoteCardBaseProps = {
   content?: React.ReactNode;
   pinned?: boolean;
   hasExpiry?: boolean;
-  /** Optimistic card whose create hasn't reached the server yet — it can't be opened until it does. */
-  saving?: boolean;
+  /** Changes of it that the server does not have yet. */
+  pending?: PendingMark;
   tags?: TagLike[];
   'data-testid'?: string;
 };
@@ -41,7 +43,7 @@ export function NoteCardBase({
   content,
   pinned = false,
   hasExpiry = false,
-  saving = false,
+  pending,
   tags,
   'data-testid': testId,
 }: NoteCardBaseProps) {
@@ -71,13 +73,9 @@ export function NoteCardBase({
         (e.key === 'Enter' || e.key === ' ') && onClick((e.currentTarget as HTMLElement).getBoundingClientRect())
       }
     >
-      {(pinned || hasExpiry || saving || snoozeDue) && (
+      {(pinned || hasExpiry || pending || snoozeDue) && (
         <div className={s.indicators}>
-          {saving && (
-            <span className={s.savingIndicator} data-testid="saving-flag" aria-label="Saving" title="Saving…">
-              <LoaderCircle size={12} />
-            </span>
-          )}
+          {pending && <PendingFlag pending={pending} />}
           {snoozeDue && (
             <span
               className={s.snoozeIndicator}

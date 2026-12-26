@@ -1,10 +1,15 @@
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 
 import { ALLOWED_MIME_TYPES, MAX_ENCRYPTED_FILE_SIZE, MAX_FILE_SIZE } from '@/config/fileConstants';
-import { createFileAttachment } from '@/controllers/files';
-import { withSession } from '@/server/auth/routeAuth';
+import { VaultConflictError } from '@/db/encryptionState';
+import { createFileAttachment, UploadError } from '@/controllers/files';
+import { RouteAuthError, withSession } from '@/server/auth/routeAuth';
 
 export const runtime = 'nodejs';
+
+const fileId = z.uuidv7().optional();
+const text = (value: FormDataEntryValue | null) => (typeof value === 'string' && value ? value : undefined);
 
 export const POST = withSession(async (req, { userId }) => {
   const formData = await req.formData();
@@ -13,6 +18,12 @@ export const POST = withSession(async (req, { userId }) => {
   if (!(file instanceof File)) {
     return NextResponse.json({ error: 'No file provided' }, { status: 400 });
   }
+
+  // The browser may be signed in to another account by the time this is sent.
+  const account = text(formData.get('account'));
+  if (account && account !== userId) throw new RouteAuthError(403, 'ACCOUNT_MISMATCH');
+  const id = fileId.safeParse(text(formData.get('id')));
+  if (!id.success) return NextResponse.json({ error: 'Invalid file id' }, { status: 400 });
 
   const isEncrypted = formData.get('encrypted') === 'true';
   const encryptionIv = formData.get('encryptionIv') as string | null;
@@ -34,6 +45,7 @@ export const POST = withSession(async (req, { userId }) => {
   try {
     const buffer = Buffer.from(await file.arrayBuffer());
     const doc = await createFileAttachment(userId, {
+      id: id.data,
       filename: file.name,
       size: buffer.length,
       mimeType: originalMimeType,
@@ -54,11 +66,13 @@ export const POST = withSession(async (req, { userId }) => {
       { status: 201 },
     );
   } catch (err) {
-    console.error('[files upload]', err);
-    const message = err instanceof Error ? err.message : 'Upload failed';
-    if (message === 'Storage quota exceeded') {
-      return NextResponse.json({ error: message }, { status: 413 });
+    if (err instanceof UploadError) {
+      const status = err.code === 'QUOTA_EXCEEDED' || err.code === 'TOO_LARGE' ? 413 : 400;
+      return NextResponse.json({ error: err.message }, { status });
     }
-    return NextResponse.json({ error: message }, { status: 400 });
+    if (err instanceof VaultConflictError) throw err;
+    // Trying again later may work, which a 4xx would deny.
+    console.error('[files upload]', err);
+    return NextResponse.json({ error: 'Upload failed' }, { status: 500 });
   }
 });

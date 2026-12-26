@@ -63,8 +63,8 @@ export function SearchResults({
     if (results.unavailable) {
       return (
         <NotAvailable
-          offlineHeading="Can't search right now"
-          offlineSub="You're offline. Only searches you've made before can be shown without a connection."
+          offlineHeading="Not found on this device"
+          offlineSub="You're offline, and nothing was found in the notes on this device. Not all of your notes are here."
         />
       );
     }

@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSession, signOut } from 'next-auth/react';
 import { clearDraft } from '@/lib/draft';
+import { forgetChanges } from '@/lib/sync/client';
 import { EraseFlow, type StepConfig } from '@/components/erase/EraseFlow';
 import { useProfile } from '@/hooks/useProfile';
 import s from '@/components/erase/EraseFlow.module.scss';
@@ -27,7 +28,7 @@ const EXPLANATION = (
 );
 
 export default function ErasePage() {
-  const { status } = useSession();
+  const { data: session, status } = useSession();
   const router = useRouter();
   const { data: profile } = useProfile();
 
@@ -48,6 +49,7 @@ export default function ErasePage() {
       doneDesc="All your data has been deleted. You will be signed out automatically."
       onDone={() => {
         clearDraft();
+        if (session) void forgetChanges(session.user.id).catch(() => undefined);
         void signOut({ callbackUrl: '/' });
       }}
     />

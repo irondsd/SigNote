@@ -22,6 +22,7 @@ import {
 } from '@/db/schema';
 import { withRequestGeneration } from '@/db/encryptionState';
 import { resetTestDb, setupTestDb, teardownTestDb } from '@/test/db';
+import { makeDevice } from '@/test/device';
 import {
   decryptFileBytes,
   decryptSealFileBytes,
@@ -691,11 +692,20 @@ describe('rotation service against the real schema in PGlite', () => {
       ]),
     );
     await confirm(fixture, prepared);
+    const { userId } = fixture.actor;
+    const device = await makeDevice(userId).catchUp();
+    const [{ contentRev }] = await db.select().from(secretNotes).where(eq(secretNotes.id, SECRET_ID));
     const receipt = await prepared.service.commit(fixture.actor, prepared.token);
     expect(receipt.phase).toBe('committed');
     expect(receipt.targetGeneration).toBe(1);
+    // Every device gets the new ciphertext, though nobody edited anything.
+    await withRequestGeneration('1', async () => {
+      expect((await device.catchUp()).shows()).toEqual((await makeDevice(userId).catchUp()).shows());
+      expect(device.resets).toBe(2);
+    });
 
     const [secret] = await db.select().from(secretNotes).where(eq(secretNotes.id, SECRET_ID));
+    expect(secret.contentRev).toBe(contentRev);
     const [secretHistory] = await db
       .select()
       .from(secretNoteVersions)

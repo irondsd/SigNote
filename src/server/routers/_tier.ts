@@ -3,13 +3,44 @@ import { z } from 'zod';
 
 import { reconcileFiles } from '@/controllers/fileMentions';
 import { MAX_VERSIONS } from '@/config/constants';
+import { fateOf, findReceipt, saveReceipt, type Receipt } from '@/controllers/sync';
 import { getOwnedTagIds, touchTags } from '@/controllers/tags';
 import { withVaultWrite } from '@/db/encryptionState';
-import type { NewTierNote, TierNote, TierRepo } from '@/db/tier';
+import type { Edited, NewTierNote, TierNote, TierRepo } from '@/db/tier';
 import { assertOwner } from '@/server/ownership';
-import { fileIdList, listParams, noteColor, notePattern, objectId, tagIdList } from '@/server/schemas/common';
+import {
+  contentOp,
+  fileIdList,
+  listParams,
+  noteColor,
+  notePattern,
+  objectId,
+  op,
+  tagIdList,
+} from '@/server/schemas/common';
 import { protectedProcedure, router } from '@/server/trpc';
 import { metaInput, resolveMetaUpdate } from './_meta';
+
+type Op = z.infer<typeof op>;
+type ContentOp = z.infer<typeof contentOp>;
+
+/**
+ * The answer to a mutation that came with an `op`.
+ *
+ *  - `applied`: as asked.
+ *  - `won` / `lost`: the text had been changed elsewhere in the meantime. After
+ *    `won` the note holds the edit sent, after `lost` the other text; the one
+ *    that did not make it is in the history, as `versionId`. A deletion can only
+ *    lose: the note was edited, and stays.
+ *  - `gone`: there is no such note, for `reason`. Nothing was changed.
+ *
+ * `note` is the note as it is now, which after a repeat may be later than what
+ * the operation left behind; null if there is none.
+ */
+export type OpAnswer<C> = Pick<Receipt, 'outcome' | 'reason' | 'versionId'> & { note: TierNote<C> | null };
+
+/** What a mutation did. Without an `outcome` it was applied. */
+type Done<C> = { note: TierNote<C> | null } & Partial<Pick<Edited<C>, 'outcome' | 'versionId'>>;
 
 /**
  * Everything the three note tiers' routers have in common: listing, the
@@ -20,37 +51,113 @@ import { metaInput, resolveMetaUpdate } from './_meta';
  * counts, ends in `reconcileFiles`.
  */
 export function makeTierRouterParts<C extends object, V extends Partial<C>>(repo: TierRepo<C, V>) {
+  const { tier } = repo;
+  type Note = TierNote<C>;
+
+  /** Applies an operation, or repeats the answer if it already was. The caller holds the write lock. */
+  const once = async (
+    userId: string,
+    { id: opId, account = userId }: Op,
+    action: string,
+    work: () => Promise<OpAnswer<C> & { noteId: string }>,
+  ): Promise<OpAnswer<C>> => {
+    if (account !== userId) throw new TRPCError({ code: 'FORBIDDEN', message: 'ACCOUNT_MISMATCH' });
+    const name = `${tier}.${action}`;
+    const receipt = await findReceipt(userId, opId);
+    if (receipt) {
+      if (receipt.action !== name) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Operation id already used' });
+      const { outcome, reason, versionId, noteId } = receipt;
+      return { outcome, reason, versionId, note: outcome === 'gone' ? null : await repo.getById(userId, noteId) };
+    }
+    const { noteId, note, outcome, reason = null, versionId = null } = await work();
+    await saveReceipt(userId, { opId, action: name, noteId, outcome, reason, versionId });
+    return { outcome, reason, versionId, note };
+  };
+
   /**
    * Resolver for a mutation of one existing note: holds the account's write
-   * lock throughout and rejects ids that are missing (404) or foreign (403).
-   * `mutate` also gets the note as it was before the mutation.
+   * lock throughout. `mutate` gets the note as it was before the mutation.
+   *
+   * Without an `op`, a missing note is a 404 and the answer is `reply`, by
+   * default the changed note. With one the answer is an `OpAnswer`, whatever the
+   * type says: the types are those of the calls the app makes today.
    *
    * Deliberately a wrapper and not tRPC middleware — `next()` reports a failure
    * as a value, which would commit the transaction instead of rolling it back.
    */
   const onOwned =
-    <I extends { id: string }, R>(mutate: (userId: string, input: I, note: TierNote<C>) => Promise<R>) =>
+    <I extends { id: string; op?: Op }, R = Note | null>(
+      action: string,
+      mutate: (userId: string, input: I, note: Note) => Promise<Done<C>>,
+      reply: (done: Done<C>) => R = ({ note }) => note as R,
+    ) =>
     ({ ctx: { userId }, input }: { ctx: { userId: string }; input: I }): Promise<R> =>
       withVaultWrite(userId, async () => {
-        const note = assertOwner(await repo.getById(userId, input.id), userId);
-        return mutate(userId, input, note);
+        const { id } = input;
+        if (!input.op) return reply(await mutate(userId, input, assertOwner(await repo.getById(userId, id), userId)));
+
+        const answer = await once(userId, input.op, action, async () => {
+          const note = await repo.getById(userId, id);
+          // A note whose time is up takes no more changes, except the one that
+          // cancels the timer; `getById` allows an hour for that.
+          const cancelsTimer = 'expiresAt' in input && input.expiresAt === null;
+          if (!note || (note.expiresAt && note.expiresAt <= new Date() && !cancelsTimer)) {
+            const fate = await fateOf(userId, tier, id);
+            return { noteId: id, outcome: 'gone', reason: fate === 'present' ? 'unknown' : fate, note: null };
+          }
+          return { noteId: id, outcome: 'applied', ...(await mutate(userId, input, note)) };
+        });
+        return answer as R;
       });
 
-  const createNote = (userId: string, { tags, ...note }: NewTierNote<C>): Promise<TierNote<C>> =>
+  /**
+   * `note.id` is made by the browser, or left out by older ones. A device whose
+   * edit finds its note deleted creates it again under the same id: the edit
+   * wins, and what the id is bound into, such as a Seal's key, stays valid. Not
+   * so if the note destroyed itself, or went up a tier and is still there.
+   */
+  const createNote = (userId: string, { op, tags, ...note }: NewTierNote<C> & { op?: Op }): Promise<Note> =>
     withVaultWrite(userId, async () => {
-      const ownedTags = tags ? await getOwnedTagIds(userId, tags) : [];
-      const created = await repo.create(userId, { ...note, tags: ownedTags } as NewTierNote<C>);
-      if (ownedTags.length > 0) await touchTags(userId, ownedTags);
-      await reconcileFiles(userId);
-      return created;
+      const taken = () => new TRPCError({ code: 'CONFLICT', message: `This ${tier} id already exists` });
+      const create = async () => {
+        const ownedTags = tags ? await getOwnedTagIds(userId, tags) : [];
+        const created = await repo.create(userId, { ...note, tags: ownedTags } as NewTierNote<C>, op?.editedAt);
+        if (ownedTags.length > 0) await touchTags(userId, ownedTags);
+        await reconcileFiles(userId);
+        return created;
+      };
+      /** Why the note may not be created, if so; throws where one stands already. */
+      const refusal = async (id: string | undefined): Promise<'expired' | 'moved' | null> => {
+        const fate = id ? await fateOf(userId, tier, id) : 'unknown';
+        if (fate === 'present') throw taken();
+        return fate === 'expired' || fate === 'moved' ? fate : null;
+      };
+
+      if (!op) {
+        if (await refusal(note.id)) throw taken();
+        return create();
+      }
+      const answer = await once(userId, op, 'create', async () => {
+        const reason = await refusal(note.id);
+        if (note.id && reason) return { noteId: note.id, outcome: 'gone', reason, note: null };
+        const created = await create();
+        return { noteId: created._id, outcome: 'applied', note: created };
+      });
+      // An `OpAnswer`; see `onOwned`.
+      return answer as unknown as Note;
     });
 
-  const updateContent = (userId: string, id: string, patch: Parameters<typeof repo.update>[2]) =>
-    withVaultWrite(userId, async () => {
-      const updated = await repo.update(userId, id, patch);
+  /** Resolver for `update`: a new title, body or both. */
+  const updateContent = onOwned<Parameters<typeof repo.edit>[2] & { id: string; op?: ContentOp }>(
+    'update',
+    async (userId, { id, op, ...patch }) => {
+      const edited = await repo.edit(userId, id, patch as Parameters<typeof repo.edit>[2], op);
       await reconcileFiles(userId);
-      return updated;
-    });
+      return edited ?? { note: null };
+    },
+  );
+
+  const success = () => ({ success: true as const });
 
   const procedures = {
     list: protectedProcedure
@@ -58,74 +165,93 @@ export function makeTierRouterParts<C extends object, V extends Partial<C>>(repo
       .query(({ ctx, input: { tags, ...options } }) => repo.list(ctx.userId, { ...options, tagIds: tags })),
 
     // Soft-delete (trash). Attachments only this note mentions are queued for
-    // deletion with it. Repeating it changes nothing.
-    delete: protectedProcedure.input(z.object({ id: objectId })).mutation(
-      onOwned(async (userId, { id }, note) => {
-        if (!note.deletedAt) {
-          await repo.softDelete(userId, id);
+    // deletion with it. Repeating it changes nothing. A text the device had not
+    // seen is not deleted with the one it had.
+    delete: protectedProcedure.input(z.object({ id: objectId, op: contentOp.optional() })).mutation(
+      onOwned(
+        'delete',
+        async (userId, { id, op }: { id: string; op?: ContentOp }, note) => {
+          if (note.deletedAt) return { note };
+          if (op && op.baseContentRev !== note.contentRev) return { note, outcome: 'lost' };
+          const deleted = await repo.softDelete(userId, id);
           await reconcileFiles(userId);
-        }
-        return { success: true as const };
-      }),
+          return { note: deleted };
+        },
+        success,
+      ),
     ),
 
     // Restore from trash, with the attachments it mentions.
-    restore: protectedProcedure.input(z.object({ id: objectId })).mutation(
-      onOwned(async (userId, { id }) => {
-        const restored = await repo.restore(userId, id);
+    restore: protectedProcedure.input(z.object({ id: objectId, op: op.optional() })).mutation(
+      onOwned('restore', async (userId, { id }) => {
+        const note = await repo.restore(userId, id);
         await reconcileFiles(userId);
-        return restored;
+        return { note };
       }),
     ),
 
     setArchived: protectedProcedure
-      .input(z.object({ id: objectId, archived: z.boolean() }))
-      .mutation(onOwned((userId, { id, archived }) => repo.setArchived(userId, id, archived))),
+      .input(z.object({ id: objectId, archived: z.boolean(), op: op.optional() }))
+      .mutation(
+        onOwned('setArchived', async (userId, { id, archived }) => ({
+          note: await repo.setArchived(userId, id, archived),
+        })),
+      ),
 
     // Snooze: archive the note until a date, after which it lists as active
     // again on its own (see `snoozedUntil` in schema.ts). `null` ends a snooze —
     // sent when a returned note is first opened, or to wake one early.
     setSnooze: protectedProcedure
       // `z.null()` first, for the reason given on `expiresAt` in `_meta.ts`.
-      .input(z.object({ id: objectId, until: z.union([z.null(), z.coerce.date()]) }))
+      .input(z.object({ id: objectId, until: z.union([z.null(), z.coerce.date()]), op: op.optional() }))
       .mutation(({ ctx, input }) => {
-        if (input.until && input.until.getTime() <= Date.now()) {
+        // A date that passed while the change waited on the device is fine: the
+        // note is stored as one whose snooze has run out.
+        if (input.until && input.until.getTime() <= Date.now() && !input.op) {
           throw new TRPCError({ code: 'BAD_REQUEST', message: 'Snooze date must be in the future' });
         }
-        return onOwned((userId, { id, until }: typeof input) =>
-          until ? repo.snooze(userId, id, until) : repo.wake(userId, id),
-        )({ ctx, input });
+        return onOwned('setSnooze', async (userId, { id, until }: typeof input) => ({
+          note: until ? await repo.snooze(userId, id, until) : await repo.wake(userId, id),
+        }))({ ctx, input });
       }),
 
     setColor: protectedProcedure
-      .input(z.object({ id: objectId, color: noteColor }))
-      .mutation(onOwned((userId, { id, color }) => repo.setColor(userId, id, color))),
+      .input(z.object({ id: objectId, color: noteColor, op: op.optional() }))
+      .mutation(
+        onOwned('setColor', async (userId, { id, color }) => ({ note: await repo.setColor(userId, id, color) })),
+      ),
 
-    setPattern: protectedProcedure
-      .input(z.object({ id: objectId, pattern: notePattern }))
-      .mutation(onOwned((userId, { id, pattern }) => repo.setPattern(userId, id, pattern))),
+    setPattern: protectedProcedure.input(z.object({ id: objectId, pattern: notePattern, op: op.optional() })).mutation(
+      onOwned('setPattern', async (userId, { id, pattern }) => ({
+        note: await repo.setPattern(userId, id, pattern),
+      })),
+    ),
 
     setPosition: protectedProcedure
-      .input(z.object({ id: objectId, position: z.number().finite() }))
-      .mutation(onOwned((userId, { id, position }) => repo.setPosition(userId, id, position))),
+      .input(z.object({ id: objectId, position: z.number().finite(), op: op.optional() }))
+      .mutation(
+        onOwned('setPosition', async (userId, { id, position }) => ({
+          note: await repo.setPosition(userId, id, position),
+        })),
+      ),
 
-    setTags: protectedProcedure.input(z.object({ id: objectId, tags: tagIdList })).mutation(
-      onOwned(async (userId, { id, tags }) => {
+    setTags: protectedProcedure.input(z.object({ id: objectId, tags: tagIdList, op: op.optional() })).mutation(
+      onOwned('setTags', async (userId, { id, tags }) => {
         // Drop ids the user doesn't own (foreign / deleted) before persisting.
         const ownedTags = await getOwnedTagIds(userId, tags);
-        const updated = await repo.setTags(userId, id, ownedTags);
+        const note = await repo.setTags(userId, id, ownedTags);
         await touchTags(userId, ownedTags);
-        return updated;
+        return { note };
       }),
     ),
 
     // Pin / expiry / burn in one call; see `resolveMetaUpdate` for how they interact.
     setMeta: protectedProcedure.input(metaInput).mutation(
-      onOwned(async (userId, input, note) => {
-        const updated = await repo.setMeta(userId, input.id, resolveMetaUpdate(input));
+      onOwned('setMeta', async (userId, input, before) => {
+        const note = await repo.setMeta(userId, input.id, resolveMetaUpdate(input));
         // Cancelling a timer that had just run out brings the note back.
-        if (note.expiresAt) await reconcileFiles(userId);
-        return updated;
+        if (before.expiresAt) await reconcileFiles(userId);
+        return { note };
       }),
     ),
 
@@ -137,32 +263,41 @@ export function makeTierRouterParts<C extends object, V extends Partial<C>>(repo
       }),
 
       // Idempotent single-version delete.
-      delete: protectedProcedure.input(z.object({ id: objectId, versionId: objectId })).mutation(
-        onOwned(async (userId, { id, versionId }) => {
-          const updated = await repo.deleteVersion(userId, id, versionId);
-          if (!updated) throw new TRPCError({ code: 'NOT_FOUND', message: 'Not found' });
-          await reconcileFiles(userId);
-          return { success: true as const };
-        }),
+      delete: protectedProcedure.input(z.object({ id: objectId, versionId: objectId, op: op.optional() })).mutation(
+        onOwned(
+          'versions.delete',
+          async (userId, { id, versionId }) => {
+            const note = await repo.deleteVersion(userId, id, versionId);
+            if (!note) throw new TRPCError({ code: 'NOT_FOUND', message: 'Not found' });
+            await reconcileFiles(userId);
+            return { note };
+          },
+          success,
+        ),
       ),
 
-      restore: protectedProcedure.input(z.object({ id: objectId, versionId: objectId })).mutation(
-        onOwned(async (userId, { id, versionId }) => {
-          const restored = await repo.restoreVersion(userId, id, versionId);
-          if (!restored) throw new TRPCError({ code: 'NOT_FOUND', message: 'Version not found' });
-          await reconcileFiles(userId);
-          return restored;
-        }),
+      restore: protectedProcedure.input(z.object({ id: objectId, versionId: objectId, op: op.optional() })).mutation(
+        onOwned(
+          'versions.restore',
+          async (userId, { id, versionId, op }) => {
+            const note = await repo.restoreVersion(userId, id, versionId, op?.editedAt);
+            if (!note) throw new TRPCError({ code: 'NOT_FOUND', message: 'Version not found' });
+            await reconcileFiles(userId);
+            return { note };
+          },
+          ({ note }) => note as Note,
+        ),
       ),
     }),
   };
 
-  return { procedures, onOwned, createNote, updateContent };
+  return { procedures, createNote, updateContent };
 }
 
 /**
  * For the tiers whose bodies only the browser can read: it reports the
  * attachments they mention, where that was not recorded when they were saved.
+ * Takes no `op`: repeating it changes nothing.
  */
 export function reportFilesProcedure<C extends object, V extends Partial<C>>(repo: TierRepo<C, V>) {
   return protectedProcedure

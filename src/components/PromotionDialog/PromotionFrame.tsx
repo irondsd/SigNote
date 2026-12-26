@@ -9,6 +9,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 
 export type PromotionDialogProps = {
   onCancel: () => void;
@@ -47,6 +48,12 @@ export function PromotionFrame({
   onSubmit: (event: React.FormEvent) => void;
   children?: React.ReactNode;
 }) {
+  const isOnline = useOnlineStatus();
+  // While it is busy, whatever fails says so itself.
+  const message =
+    isOnline || busy
+      ? error
+      : 'You’re offline. Moving a note needs a connection, because its whole history and all its files are encrypted again.';
   return (
     <AlertDialog open onOpenChange={(open) => !open && !busy && onCancel()}>
       <AlertDialogContent
@@ -71,9 +78,9 @@ export function PromotionFrame({
               <span>{progress}</span>
             </div>
           )}
-          {error && (
+          {message && (
             <p className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">
-              {error}
+              {message}
             </p>
           )}
 
@@ -81,7 +88,7 @@ export function PromotionFrame({
             <AlertDialogCancel type="button" onClick={onCancel} disabled={busy}>
               Cancel
             </AlertDialogCancel>
-            <Button type="submit" disabled={busy || submitDisabled}>
+            <Button type="submit" disabled={busy || submitDisabled || !isOnline}>
               {busy ? 'Moving…' : submitLabel}
             </Button>
           </AlertDialogFooter>

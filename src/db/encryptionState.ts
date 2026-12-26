@@ -18,6 +18,8 @@ const initial = (userId: string): EncryptionState => ({
   survivingSid: null,
   rotationSessionSid: null,
   activeRotationId: null,
+  changeSeq: 0,
+  syncFloor: 0,
 });
 
 export async function getEncryptionState(userId: string): Promise<EncryptionState> {

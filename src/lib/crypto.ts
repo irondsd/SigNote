@@ -8,6 +8,7 @@ import {
   HKDF_INFO_DRAFT,
   HKDF_INFO_FILE_ENC,
   HKDF_INFO_OTP_VAULT,
+  HKDF_INFO_SEAL_KEY_PREFIX,
   HKDF_INFO_SECRET_BODY,
   HKDF_INFO_VAULT_KEY_ID,
   HKDF_INFO_VERIFY_KEY,
@@ -309,6 +310,29 @@ export function generateSealKey(): Uint8Array<ArrayBuffer> {
   return crypto.getRandomValues(new Uint8Array(32));
 }
 
+/**
+ * The key a Seal without one gets. It follows from the MEK and the Seal's id, so
+ * that two devices which both write the first text, not knowing of each other,
+ * use the same key: only one wrapper is stored, and it has to open both texts.
+ * The caller zeroes it when done.
+ */
+export async function deriveFirstSealKey(mek: CryptoKey, sealId: string): Promise<Uint8Array<ArrayBuffer>> {
+  const info = encodeUtf8(`${HKDF_INFO_SEAL_KEY_PREFIX}:${sealId}`);
+  return new Uint8Array(
+    await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info }, mek, 256),
+  );
+}
+
+/** That key, wrapped. */
+export async function mintFirstSealKey(mek: CryptoKey, sealId: string): Promise<EncryptedPayload> {
+  const nek = await deriveFirstSealKey(mek, sealId);
+  try {
+    return await wrapSealKey(mek, sealId, nek);
+  } finally {
+    nek.fill(0);
+  }
+}
+
 /** Wraps a raw NEK under this Seal's wrapping key, bound to the Seal id. */
 export async function wrapSealKey(
   mek: CryptoKey,
@@ -381,16 +405,19 @@ export async function encryptSealBodyWithExistingKey(
   return { encryptedBody, wrappedNoteKey };
 }
 
-/** Encrypts a body for saving: under the Seal's own key if it has one yet, else a new one. */
-export function encryptSealForSave(
+/** Encrypts a body for saving: under the Seal's own key if it has one yet, else its first. */
+export async function encryptSealForSave(
   mek: CryptoKey,
   plaintext: string,
   sealId: string,
   wrappedNoteKey: EncryptedPayload | null,
 ): Promise<SealEncryptResult> {
-  return wrappedNoteKey
-    ? encryptSealBodyWithExistingKey(mek, plaintext, sealId, wrappedNoteKey)
-    : encryptSealBody(mek, plaintext, sealId);
+  return encryptSealBodyWithExistingKey(
+    mek,
+    plaintext,
+    sealId,
+    wrappedNoteKey ?? (await mintFirstSealKey(mek, sealId)),
+  );
 }
 
 export async function decryptSealBody(

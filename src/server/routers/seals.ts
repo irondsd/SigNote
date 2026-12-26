@@ -1,14 +1,22 @@
-import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
 import { MAX_TITLE } from '@/config/constants';
-import { isDuplicateKeyError } from '@/controllers/tags';
 import { sealTier } from '@/db/tiers';
-import { encryptedPayload, fileIdList, noteColor, notePattern, objectId, tagIdList } from '@/server/schemas/common';
+import {
+  contentOp,
+  encryptedPayload,
+  fileIdList,
+  newId,
+  noteColor,
+  notePattern,
+  objectId,
+  op,
+  tagIdList,
+} from '@/server/schemas/common';
 import { protectedProcedure, router } from '@/server/trpc';
 import { makeTierRouterParts, reportFilesProcedure } from './_tier';
 
-const { procedures, onOwned, createNote, updateContent } = makeTierRouterParts(sealTier);
+const { procedures, createNote, updateContent } = makeTierRouterParts(sealTier);
 
 export const sealsRouter = router({
   ...procedures,
@@ -20,7 +28,7 @@ export const sealsRouter = router({
       z.object({
         // Minted in the browser so attachments can be encrypted against the
         // Seal before it exists. Omitted, the server assigns one.
-        id: z.uuidv7().optional(),
+        id: newId.optional(),
         title: z.string().max(MAX_TITLE).default(''),
         // Both optional for the two-step create flow.
         encryptedBody: encryptedPayload.nullish(),
@@ -29,18 +37,12 @@ export const sealsRouter = router({
         pattern: notePattern.optional(),
         fileIds: fileIdList.optional(),
         tags: tagIdList.optional(),
+        op: op.optional(),
       }),
     )
-    .mutation(async ({ ctx, input: { encryptedBody = null, wrappedNoteKey = null, ...seal } }) => {
-      try {
-        return await createNote(ctx.userId, { ...seal, encryptedBody, wrappedNoteKey });
-      } catch (error) {
-        if (seal.id && isDuplicateKeyError(error)) {
-          throw new TRPCError({ code: 'CONFLICT', message: 'Seal id already exists' });
-        }
-        throw error;
-      }
-    }),
+    .mutation(({ ctx, input: { encryptedBody = null, wrappedNoteKey = null, ...seal } }) =>
+      createNote(ctx.userId, { ...seal, encryptedBody, wrappedNoteKey }),
+    ),
 
   update: protectedProcedure
     .input(
@@ -50,7 +52,8 @@ export const sealsRouter = router({
         encryptedBody: encryptedPayload.nullish(),
         wrappedNoteKey: encryptedPayload.nullish(),
         fileIds: fileIdList.optional(),
+        op: contentOp.optional(),
       }),
     )
-    .mutation(onOwned((userId, { id, ...patch }) => updateContent(userId, id, patch))),
+    .mutation(updateContent),
 });

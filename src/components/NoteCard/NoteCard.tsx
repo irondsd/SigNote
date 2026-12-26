@@ -1,7 +1,6 @@
 'use client';
 
 import { sanitizeNoteHtml } from '@/lib/sanitizeNoteHtml';
-import { isTempId } from '@/lib/tempId';
 import type { CachedNote } from '@/lib/tiers';
 import { NoteCardBase } from '@/components/NoteCardBase/NoteCardBase';
 import { EncryptedPlaceholder } from '@/components/EncryptedPlaceholder/EncryptedPlaceholder';
@@ -29,7 +28,7 @@ export function NoteCard({ note, onClick, showArchivedBadge = false }: NoteCardP
       snoozedUntil={note.snoozedUntil}
       pinned={note.pinned}
       hasExpiry={Boolean(note.expiresAt || note.burnAfterReading)}
-      saving={isTempId(note._id)}
+      pending={note.pending}
       tags={resolve(note.tags)}
       data-testid="note-card"
       content={

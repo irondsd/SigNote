@@ -360,8 +360,8 @@ test.describe('tag management UI', () => {
       (r) => r.url().includes('/api/trpc/notes.') && r.request().method() === 'POST' && r.ok(),
     );
     await clickModalButton(page, 'save-note-btn');
-    const body = await trpcBatchData<{ tags: string[] }>(await created);
-    expect(body.tags).toEqual([tag._id]);
+    const body = await trpcBatchData<{ note: { tags: string[] } }>(await created);
+    expect(body.note.tags).toEqual([tag._id]);
 
     await expect(notesPage.noteCard(title).getByTestId('card-tags')).toContainText(name);
   });
@@ -409,8 +409,8 @@ test.describe('tags on encrypted tiers', () => {
       (r) => r.url().includes('/api/trpc/secrets.') && r.request().method() === 'POST' && r.ok(),
     );
     await page.getByTestId('save-secret-btn').click();
-    const body = await trpcBatchData<{ tags: string[] }>(await created);
-    expect(body.tags).toHaveLength(1);
+    const body = await trpcBatchData<{ note: { tags: string[] } }>(await created);
+    expect(body.note.tags).toHaveLength(1);
 
     await expect(secretsPage.secretCard(title).getByTestId('card-tags')).toContainText(tagName);
   });
@@ -438,8 +438,8 @@ test.describe('tags on encrypted tiers', () => {
       (r) => r.url().includes('/api/trpc/seals.') && r.request().method() === 'POST' && r.ok(),
     );
     await page.getByTestId('save-seal-btn').click();
-    const body = await trpcBatchData<{ tags: string[] }>(await created);
-    expect(body.tags).toHaveLength(1);
+    const body = await trpcBatchData<{ note: { tags: string[] } }>(await created);
+    expect(body.note.tags).toHaveLength(1);
 
     await expect(sealsPage.sealCard(title).getByTestId('card-tags')).toContainText(tagName);
   });

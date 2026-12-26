@@ -221,6 +221,76 @@ describe('an upload that does not complete', () => {
   });
 });
 
+describe('an upload with an id from the browser', () => {
+  const again = (id: string) => upload({ id });
+
+  it('is stored once, and waits a full week from the last time it was sent', async () => {
+    const id = uuidv7();
+    expect(await again(id)).toBe(id);
+    await days(5);
+    expect(await again(id)).toBe(id);
+    expect(await storageUsed(db, actor)).toBe(10);
+    await days(5);
+    expect(await canOpen(id)).toBe(true);
+    await days(4);
+    expect(isStored(id)).toBe(false);
+  });
+
+  it.each([1, 8, 9, 20])('is stored anew if it was let go of (%i days on)', async (later) => {
+    const id = uuidv7();
+    await again(id);
+    await releaseFiles(actor, [id]);
+    await days(later);
+    await again(id);
+    await noteApi.create({ content: html(id) });
+    await days(10);
+    expect(await canOpen(id)).toBe(true);
+    expect(isStored(id)).toBe(true);
+    expect(objects.size).toBe(1);
+  });
+
+  it('leaves the file of a note alone', async () => {
+    const id = uuidv7();
+    await again(id);
+    await noteApi.create({ content: html(id) });
+    const before = await fileRow(id);
+    await again(id);
+    expect(await fileRow(id)).toEqual(before);
+  });
+
+  it('may arrive twice at the same time', async () => {
+    const id = uuidv7();
+    let first = true;
+    faults.afterUpload = async () => {
+      if (!first) return;
+      first = false;
+      await again(id);
+    };
+    expect(await again(id)).toBe(id);
+    expect(await fileRow(id)).toMatchObject({ uploading: false, deletedAt: null });
+    expect(objects.size).toBe(1);
+  });
+
+  it('is not counted twice towards the quota', async () => {
+    const id = uuidv7();
+    faults.upload = true;
+    await expect(again(id)).rejects.toThrow('Storage unavailable');
+    faults.upload = false;
+    await again(id);
+    expect(await storageUsed(db, actor)).toBe(10);
+  });
+
+  it('may be the same in two accounts', async () => {
+    const id = uuidv7();
+    await again(id);
+    await db.insert(users).values({ id: 'other', displayName: 'Other' });
+    actor = 'other';
+    await again(id);
+    expect(await db.select().from(fileAttachments).where(eq(fileAttachments.id, id))).toHaveLength(2);
+    expect(objects.size).toBe(2);
+  });
+});
+
 describe('attachments taken out of a note', () => {
   it('stay while a kept version mentions them, and go with that version', async () => {
     const id = await upload();

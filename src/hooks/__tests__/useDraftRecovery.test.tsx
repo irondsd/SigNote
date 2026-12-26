@@ -44,18 +44,24 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
+/** What Web Crypto is still working on. */
+let working = 0;
+for (const name of ['importKey', 'deriveKey', 'encrypt'] as const) {
+  const real = crypto.subtle[name].bind(crypto.subtle) as (...args: unknown[]) => Promise<unknown>;
+  Object.defineProperty(crypto.subtle, name, {
+    value: (...args: unknown[]) => {
+      working += 1;
+      return real(...args).finally(() => (working -= 1));
+    },
+  });
+}
+
 beforeEach(async () => {
-  // Drain the encryption the previous test's teardown left in flight — React
-  // Testing Library unmounts after the test, and an unmount flushes — so its
-  // checkpoint cannot land inside this one.
-  //
-  // Clear on both sides of the drain. Clearing only before it would leave the
-  // late write in place, and clearing only after it assumes the drain is long
-  // enough — which it is not, reliably, for a jest worker competing with the
-  // rest of the suite for a key derivation.
+  // React Testing Library unmounts after the test, and an unmount flushes. What
+  // the previous test left in flight must not land inside this one, however long
+  // a busy machine takes over it.
   jest.useRealTimers();
-  localStorage.clear();
-  for (let i = 0; i < 50; i += 1) await turn();
+  for (let idle = 0; idle < 10; idle = working > 0 ? 0 : idle + 1) await turn();
   localStorage.clear();
   jest.useFakeTimers();
 });

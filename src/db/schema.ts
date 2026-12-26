@@ -96,6 +96,13 @@ const versionSeq = () => bigint('seq', { mode: 'number' }).generatedAlwaysAsIden
  */
 const fileIds = () => text('file_ids').array();
 
+/**
+ * The account's change number (`encryption_states.change_seq`) at the row's last
+ * change of any kind. Devices ask for everything above the number they have
+ * seen, so a write that leaves it alone never reaches them: see `db/changes.ts`.
+ */
+const rev = () => bigint('rev', { mode: 'number' }).notNull().default(0);
+
 // Shared metadata columns of the three note tiers.
 const tierColumns = () => ({
   id: ownedId(),
@@ -118,6 +125,10 @@ const tierColumns = () => ({
   // a row that is not archived.
   snoozedUntil: ts('snoozed_until'),
   fileIds: fileIds(),
+  rev: rev(),
+  // `rev` at the last change of title or body, so it moves whenever `updatedAt`
+  // does. An edit made elsewhere is judged by it: recolouring is no conflict.
+  contentRev: bigint('content_rev', { mode: 'number' }).notNull().default(0),
 });
 
 /**
@@ -176,6 +187,7 @@ export const notes = pgTable(
     index('notes_search_sort_idx').on(t.userId, t.archived, t.pinned, t.updatedAt),
     index('notes_expires_idx').on(t.expiresAt),
     index('notes_deleted_idx').on(t.deletedAt),
+    index('notes_user_rev_idx').on(t.userId, t.rev),
     index('notes_search_tsv_idx').using('gin', t.searchTsv),
   ],
 ).enableRLS();
@@ -217,6 +229,7 @@ export const secretNotes = pgTable(
     index('secret_notes_search_sort_idx').on(t.userId, t.archived, t.pinned, t.updatedAt),
     index('secret_notes_expires_idx').on(t.expiresAt),
     index('secret_notes_deleted_idx').on(t.deletedAt),
+    index('secret_notes_user_rev_idx').on(t.userId, t.rev),
     index('secret_notes_search_tsv_idx').using('gin', t.searchTsv),
   ],
 ).enableRLS();
@@ -258,6 +271,7 @@ export const sealNotes = pgTable(
     index('seal_notes_search_sort_idx').on(t.userId, t.archived, t.pinned, t.updatedAt),
     index('seal_notes_expires_idx').on(t.expiresAt),
     index('seal_notes_deleted_idx').on(t.deletedAt),
+    index('seal_notes_user_rev_idx').on(t.userId, t.rev),
     index('seal_notes_search_tsv_idx').using('gin', t.searchTsv),
   ],
 ).enableRLS();
@@ -297,8 +311,9 @@ export const tags = pgTable(
     lastUsedAt: ts('last_used_at'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
+    rev: rev(),
   },
-  (t) => [uniqueIndex('tags_user_name_unique').on(t.userId, t.name)],
+  (t) => [uniqueIndex('tags_user_name_unique').on(t.userId, t.name), index('tags_user_rev_idx').on(t.userId, t.rev)],
 ).enableRLS();
 
 // The parent is referenced through `parentKey`; `user_id` stays after `note_id`.
@@ -763,7 +778,63 @@ export const encryptionStates = pgTable('encryption_states', {
   survivingSid: text('surviving_sid'),
   rotationSessionSid: text('rotation_session_sid'),
   activeRotationId: text('active_rotation_id'),
+  // Raised by every change to the account's notes and tags, under the lock every
+  // write holds: the numbers become visible in the order they were given out.
+  changeSeq: bigint('change_seq', { mode: 'number' }).notNull().default(0),
+  // A device that has seen less than this has to download everything again.
+  syncFloor: bigint('sync_floor', { mode: 'number' }).notNull().default(0),
 }).enableRLS();
+
+// ---------------------------------------------------------------------------
+// Sync — what devices need to catch up, beside the rows themselves
+
+/** What the change feed carries. */
+export type SyncKind = NoteTier | 'tag';
+/** Why a note is not there any more. `moved`: up a tier, under the same id. */
+export type GoneReason = 'deleted' | 'expired' | 'moved';
+
+/** That a note or tag is gone, and nothing about what it said. Kept for SYNC_HISTORY_RETENTION_MS. */
+export const syncTombstones = pgTable(
+  'sync_tombstones',
+  {
+    userId: text('user_id').notNull(),
+    kind: text('kind').$type<SyncKind>().notNull(),
+    id: text('id').notNull(),
+    rev: rev(),
+    reason: text('reason').$type<GoneReason>().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ name: 'sync_tombstones_pkey', columns: [t.userId, t.kind, t.id] }),
+    index('sync_tombstones_user_rev_idx').on(t.userId, t.rev),
+    index('sync_tombstones_created_idx').on(t.createdAt),
+  ],
+).enableRLS();
+
+/**
+ * The operations already applied, and how they ended. A device that never got
+ * the answer sends the same operation again, and is told instead of having it
+ * applied twice. Holds no content. Kept for SYNC_HISTORY_RETENTION_MS.
+ */
+export const syncReceipts = pgTable(
+  'sync_receipts',
+  {
+    userId: text('user_id').notNull(),
+    /** Made by the device. */
+    opId: text('op_id').notNull(),
+    /** Tier and mutation, such as `note.setColor`. */
+    action: text('action').notNull(),
+    noteId: text('note_id').notNull(),
+    outcome: text('outcome').$type<'applied' | 'won' | 'lost' | 'gone'>().notNull(),
+    reason: text('reason').$type<GoneReason | 'unknown'>(),
+    versionId: text('version_id'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ name: 'sync_receipts_pkey', columns: [t.userId, t.opId] }),
+    index('sync_receipts_created_idx').on(t.createdAt),
+  ],
+).enableRLS();
 
 export type RotationPhase = 'preparing' | 'migrating' | 'ready' | 'committed' | 'aborted' | 'cleaned';
 export type RotationKind =

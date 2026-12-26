@@ -9,11 +9,10 @@ import { useEncryption } from '@/contexts/EncryptionContext';
 import { FileEncryptionProvider } from '@/contexts/FileEncryptionContext';
 import { useEncryptedCreate } from '@/hooks/useEncryptedCreate';
 import { useNewNoteForm } from '@/hooks/useNewNoteForm';
+import { useCreateNote } from '@/hooks/useNoteMutations';
 import { useSealKeys } from '@/hooks/useSealKeys';
-import { useCreateSeal } from '@/hooks/useSealMutations';
-import { encryptSealForSave } from '@/lib/crypto';
 import type { DraftContent } from '@/lib/draft';
-import { extractFileIds } from '@/lib/fileIds';
+import { sealSeal } from '@/lib/sync/sealed';
 
 type NewSealModalProps = {
   onClose: () => void;
@@ -28,30 +27,15 @@ export function NewSealModal({ onClose, initialContent }: NewSealModalProps) {
   const { wrappedNoteKey, noteKey } = useSealKeys(sealId, initialContent?.sealKey?.wrappedNoteKey ?? null, mek);
   const sealKey = wrappedNoteKey ? { id: sealId, wrappedNoteKey } : undefined;
   const form = useNewNoteForm({ type: 'seal', onClose, initialContent, mek, sealKey });
-  const createSeal = useCreateSeal();
+  const createSeal = useCreateNote('seals');
 
   const { handleSave, saving, passphraseDialog } = useEncryptedCreate({
     form,
     onClose,
-    submit: ({ title, content }, currentMek) => {
+    submit: async ({ title, content }, currentMek) => {
       const { color, pattern, tags } = form;
-      const fileIds = extractFileIds(content);
-      form.save(
-        () =>
-          createSeal.mutateAsync({
-            // With a minted key the Seal is created under that id, so the
-            // attachments already under that key link to it.
-            ...(wrappedNoteKey && { id: sealId }),
-            title,
-            color,
-            pattern,
-            fileIds,
-            tags,
-            encryptBody: async (id) => (content ? encryptSealForSave(currentMek, content, id, wrappedNoteKey) : null),
-          }),
-        // Always shown: encrypting and saving a seal is never instant.
-        { showProgress: true },
-      );
+      const body = await sealSeal(currentMek, content, sealId, wrappedNoteKey);
+      form.save(() => createSeal.mutateAsync({ id: sealId, title, ...body, color, pattern, tags }));
     },
   });
 

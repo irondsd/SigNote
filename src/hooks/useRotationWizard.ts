@@ -26,6 +26,8 @@ import { createRotationWizard, RotationWizardError, type WizardState } from '@/l
 import { trpcClient } from '@/lib/trpcClient';
 import { announceGeneration, observeGeneration } from '@/lib/encryptionGeneration';
 import { reconcileToGeneration } from '@/lib/encryptionReconcile';
+import { pendingOtp } from '@/lib/otp/pending';
+import { pendingQueues, pushChanges } from '@/lib/sync/client';
 import { useEncryption } from '@/contexts/EncryptionContext';
 
 export type RotationWizard = ReturnType<typeof createRotationWizard>;
@@ -61,6 +63,10 @@ export function useRotationWizard(): { wizard: RotationWizard | null; state: Wiz
             'An older offline app is still running. Close all SigNote tabs and reopen the app before rotating keys.',
           );
         }
+      },
+      sendChanges: async () => {
+        await pushChanges();
+        return pendingQueues().filter(({ tier }) => tier !== 'notes').length + pendingOtp().length;
       },
       // The rotation transport, not the app's batching client. See client.ts.
       rotation: createRotationApi(),

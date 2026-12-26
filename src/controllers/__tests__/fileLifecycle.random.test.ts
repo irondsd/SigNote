@@ -1,4 +1,5 @@
 import { and, eq, gt, isNull, or } from 'drizzle-orm';
+import { v7 as uuidv7 } from 'uuid';
 
 import { cleanupExpiredRows } from '@/controllers/cleanup';
 import { cleanupDeletedFiles } from '@/controllers/fileCleanup';
@@ -13,6 +14,7 @@ import { secretsRouter } from '@/server/routers/secrets';
 import { advance, useManualClock } from '@/test/clock';
 import { resetTestDb, setupTestDb, teardownTestDb } from '@/test/db';
 import { faults, objects, resetObjectStore } from '@/test/objectStore';
+import { randomFrom } from '@/test/random';
 import type { EncryptedPayload } from '@/types/crypto';
 
 jest.mock('@/server/storage/s3', () => jest.requireActual('@/test/objectStore').s3);
@@ -43,17 +45,6 @@ beforeAll(async () => {
 });
 afterAll(teardownTestDb);
 
-/** Mulberry32: the same steps for the same seed. */
-function randomFrom(seed: number) {
-  let state = seed;
-  return () => {
-    state = (state + 0x6d2b79f5) | 0;
-    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
-    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
-    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296;
-  };
-}
-
 function makeWorld(seed: number) {
   const random = randomFrom(seed);
   const pick = <T>(items: T[]): T | undefined => items[Math.floor(random() * items.length)];
@@ -79,14 +70,20 @@ function makeWorld(seed: number) {
     (await liveFiles()).filter((file) => file.encrypted === encrypted).map(({ id }) => id);
   /** The Secrets whose text or history mentions any of these. */
   const secretsMentioning = async (ids: string[]) => {
+    // One that has destroyed itself cannot be opened, even before the daily job gets to it.
+    const heads = await db
+      .select({ id: secretNotes.id, body: secretNotes.encryptedBody })
+      .from(secretNotes)
+      .where(or(isNull(secretNotes.expiresAt), gt(secretNotes.expiresAt, new Date(Date.now() - HOUR))));
     const bodies = [
-      ...(await db.select({ id: secretNotes.id, body: secretNotes.encryptedBody }).from(secretNotes)),
+      ...heads,
       ...(await db
         .select({ id: secretNoteVersions.noteId, body: secretNoteVersions.encryptedBody })
         .from(secretNoteVersions)),
     ];
     const mentioning = bodies.filter(({ body }) => idsIn(body).some((id) => ids.includes(id)));
-    return [...new Set(mentioning.map(({ id }) => id))];
+    const reachable = new Set(heads.map(({ id }) => id));
+    return [...new Set(mentioning.map(({ id }) => id))].filter((id) => reachable.has(id));
   };
   /** Attachments a user could put in a text: any they can open. Copying one means opening the note it is in. */
   const someFiles = async (encrypted: boolean) => {
@@ -96,18 +93,54 @@ function makeWorld(seed: number) {
   };
   const anyHead = async (tier: 'note' | 'secret') => {
     const { heads } = TIER_TABLES[tier];
-    return pick(await db.select({ id: heads.id, deletedAt: heads.deletedAt }).from(heads).orderBy(heads.id));
+    return pick(
+      await db
+        .select({ id: heads.id, deletedAt: heads.deletedAt, contentRev: heads.contentRev })
+        .from(heads)
+        // An hour after its time is up, a note cannot be reached any more.
+        .where(or(isNull(heads.expiresAt), gt(heads.expiresAt, new Date(Date.now() - HOUR))))
+        .orderBy(heads.id),
+    );
   };
-  const upload = async (encrypted: boolean) => {
+  /** From a device that was offline, and half of the time has missed the last edit. */
+  const waited = (contentRev: number) => ({
+    id: uuidv7(),
+    editedAt: new Date(Date.now() - random() * HOUR),
+    baseContentRev: chance(0.5) ? contentRev : 0,
+  });
+  const uploaded = new Map<string, boolean>();
+  const upload = async (encrypted: boolean, id?: string) => {
     const buffer = Buffer.alloc(1);
     const iv = encrypted && { encryptionIv: 'AAAAAAAAAAAAAAAA' };
-    await createFileAttachment(OWNER, { filename: 'a', size: 1, mimeType: 'image/png', buffer, encrypted, ...iv });
+    const file = { id, filename: 'a', size: 1, mimeType: 'image/png', buffer, encrypted, ...iv };
+    const { _id } = await createFileAttachment(OWNER, file);
+    if (id) expect(_id).toBe(id);
+    uploaded.set(_id, encrypted);
   };
   const secretBody = (ids: string[]) => ({ encryptedBody: encrypt(ids), fileIds: ids });
 
   const steps: Record<string, () => Promise<unknown>> = {
     upload: () => upload(false),
     uploadEncrypted: () => upload(true),
+    // The answer got lost, or the note took its time. What became of the first one does not matter.
+    uploadAgain: async () => {
+      const again = pick([...uploaded]);
+      if (again) await upload(again[1], again[0]);
+    },
+    noteWaitsForItsFile: async () => {
+      const encrypted = chance(0.5);
+      const id = uuidv7();
+      await upload(encrypted, id);
+      if (chance(0.5)) await days(Math.ceil(random() * 12));
+      if (chance(0.5)) {
+        faults.upload = true;
+        await upload(encrypted, id).catch(() => undefined);
+        faults.upload = false;
+      }
+      await upload(encrypted, id);
+      if (encrypted) await secretApi.create(secretBody([id]));
+      else await noteApi.create({ content: html([id]) });
+    },
     createNote: async () => noteApi.create({ content: html(await someFiles(false)) }),
     createSecret: async () => secretApi.create(secretBody(await someFiles(true))),
     editNote: async () => {
@@ -117,6 +150,17 @@ function makeWorld(seed: number) {
     editSecret: async () => {
       const head = await anyHead('secret');
       if (head && !head.deletedAt) await secretApi.update({ id: head.id, ...secretBody(await someFiles(true)) });
+    },
+    // These also bring back a note that was deleted meanwhile.
+    editNoteLate: async () => {
+      const head = await anyHead('note');
+      const content = html(await someFiles(false));
+      if (head) await noteApi.update({ id: head.id, content, op: waited(head.contentRev) });
+    },
+    editSecretLate: async () => {
+      const head = await anyHead('secret');
+      const body = secretBody(await someFiles(true));
+      if (head) await secretApi.update({ id: head.id, ...body, op: waited(head.contentRev) });
     },
     // A browser that has not been reloaded since the release: ticking a checkbox saves without the list.
     tickSecretInOldBrowser: async () => {
@@ -168,6 +212,10 @@ function makeWorld(seed: number) {
         await db.select({ id: versions.id }).from(versions).where(eq(versions.noteId, noteId)).orderBy(versions.seq),
       );
     act('delete', (id) => api.delete({ id }));
+    steps[`deleteLate ${tier}`] = async () => {
+      const head = await anyHead(tier);
+      if (head) await api.delete({ id: head.id, op: waited(head.contentRev) });
+    };
     act('restore', (id) => api.restore({ id }));
     act('setTimer', async (id, deleted) => {
       if (!deleted) await api.setMeta({ id, expiresAt: new Date(Date.now() + random() * DAY) });
@@ -258,7 +306,15 @@ describe('attachments through random use', () => {
   it.each([1, 2, 3, 4, 5, 6])('loses none and leaves none behind (seed %i)', async (seed) => {
     const { steps, pick, days, report, liveFiles, mentionedByLiveNotes } = makeWorld(seed);
     // What puts attachments into notes comes up more often than the rest.
-    const often = ['upload', 'uploadEncrypted', 'editNote', 'editSecret', 'tickSecretInOldBrowser'];
+    const often = [
+      'upload',
+      'uploadEncrypted',
+      'editNote',
+      'editSecret',
+      'tickSecretInOldBrowser',
+      'editNoteLate',
+      'editSecretLate',
+    ];
     const names = [...Object.keys(steps), ...often, ...often];
     const taken: string[] = [];
     for (let step = 0; step < 100; step++) {

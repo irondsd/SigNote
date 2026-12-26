@@ -1,5 +1,6 @@
 import { and, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 
+import { raiseSyncFloor } from '@/db/changes';
 import { getDb } from '@/db/client';
 import { withVaultWrite } from '@/db/encryptionState';
 import {
@@ -16,6 +17,8 @@ import {
   sealNotes,
   secretNotes,
   securityPreferences,
+  syncReceipts,
+  syncTombstones,
   users,
   tags,
   vaultExports,
@@ -30,7 +33,9 @@ import { revokeAllOtherSessions } from './authSessions';
 
 const eraseTier = (userId: string, table: typeof notes | typeof secretNotes | typeof sealNotes) =>
   withVaultWrite(userId, async () => {
-    await getDb().delete(table).where(eq(table.userId, userId));
+    const db = getDb();
+    await db.delete(table).where(eq(table.userId, userId));
+    await raiseSyncFloor(db, userId);
     await reconcileFiles(userId);
   });
 
@@ -146,6 +151,9 @@ export const eraseAccount = async (userId: string) => {
     await db.delete(sealNotes).where(eq(sealNotes.userId, userId));
     await db.delete(secretNotes).where(eq(secretNotes.userId, userId));
     await db.delete(notes).where(eq(notes.userId, userId));
+    await db.delete(syncTombstones).where(eq(syncTombstones.userId, userId));
+    await db.delete(syncReceipts).where(eq(syncReceipts.userId, userId));
+    await raiseSyncFloor(db, userId);
     await db.delete(otpRecords).where(eq(otpRecords.userId, userId));
     await eraseRotationStaging(db, userId);
     await db.delete(encryptionProfiles).where(eq(encryptionProfiles.userId, userId));

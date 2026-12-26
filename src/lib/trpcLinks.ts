@@ -49,7 +49,9 @@ const CLAIM = 'generationClaim';
  */
 export function batchGenerationHeaders(opList: readonly Pick<Operation, 'context'>[]): Record<string, string> {
   const claims = opList.map((op) => op.context[CLAIM] as GenerationClaim | undefined);
-  const generation = claims.find((claim) => claim && claim.generation !== null)?.generation ?? currentGeneration();
+  const known = claims.flatMap((claim) => claim?.generation ?? []);
+  // The oldest: then nothing in the batch is taken for newer than it is.
+  const generation = known.length > 0 ? Math.min(...known) : currentGeneration();
   for (const claim of claims) if (claim) claim.generation = generation;
   return generationHeaders(generation);
 }

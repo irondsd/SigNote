@@ -49,10 +49,9 @@ export function AuthGrid({ records, onEdit, onExport, onDelete }: AuthGridProps)
   const gridRef = useRef<HTMLDivElement>(null);
   const [naturalHeights, setNaturalHeights] = useState<number[] | null>(null);
 
-  // v1 queues nothing offline, so every write needs a live session. The menu
-  // says why rather than failing silently when the button is pressed.
-  const readOnly = syncState !== 'online';
-  const readOnlyReason = syncState === 'signed-out' ? 'Sign in again to make changes' : 'Reconnect to make changes';
+  // The menu says why rather than failing silently when the button is pressed.
+  const readOnly = syncState === 'signed-out';
+  const readOnlyReason = 'Sign in again to make changes';
 
   const pointerSensor = useSensor(PointerSensor, { activationConstraint: { distance: 8 } });
   const touchSensor = useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 5 } });

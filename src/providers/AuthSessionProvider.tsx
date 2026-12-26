@@ -9,9 +9,12 @@ import { noteDeliberateSignOut } from '@/lib/authRedirect';
 import { onLogoutElsewhere } from '@/lib/logoutChannel';
 import { DesktopAuthCallbackHandler } from '@/components/DesktopAuthCallbackHandler/DesktopAuthCallbackHandler';
 import { rememberLastSignInMethod } from '@/lib/lastSignInMethod';
+import { keepOtpKeysForChanges } from '@/lib/otp/pending';
 import { removeAllVaults } from '@/lib/otpStore';
-import { clearAllStoredMaterial } from '@/lib/encryptionMaterialStore';
+import { forgetMaterialInUse } from '@/lib/encryptionMaterial';
 import { checkSession } from '@/lib/sessionCheck';
+import { clearMaterialAfterSignOut } from '@/lib/sync/client';
+import { forgetCopy } from '@/lib/sync/stores';
 import { SteadySession } from './SteadySession';
 
 type AuthSessionProviderProps = {
@@ -47,9 +50,14 @@ async function purgeAccountCaches(): Promise<void> {
  */
 function purgeAccountData(): void {
   void queryCacheStorage.removeItem('signote-query-cache').catch(() => undefined);
-  void removeAllVaults().catch(() => undefined);
+  void forgetCopy().catch(() => undefined);
+  void keepOtpKeysForChanges()
+    .catch(() => undefined)
+    .then(removeAllVaults)
+    .catch(() => undefined);
   void purgeAccountCaches();
-  void clearAllStoredMaterial().catch(() => undefined);
+  forgetMaterialInUse();
+  void clearMaterialAfterSignOut().catch(() => undefined);
 }
 
 function SessionEffects() {

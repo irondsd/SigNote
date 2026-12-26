@@ -74,7 +74,7 @@ async function grantPermission(permission: string): Promise<boolean> {
   return true;
 }
 
-async function configureSession(): Promise<void> {
+function configureSession(): void {
   const desktopSession = session.fromPartition(SESSION_PARTITION);
 
   desktopSession.setPermissionRequestHandler((_webContents, permission, callback, details) => {
@@ -87,7 +87,6 @@ async function configureSession(): Promise<void> {
   desktopSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin, details) =>
     isAllowedPermission(permission, requestingOrigin, appOrigin, details),
   );
-  await desktopSession.clearStorageData({ storages: ['serviceworkers'] });
 }
 
 function configureIpc(): void {
@@ -275,8 +274,8 @@ if (!hasSingleInstanceLock) {
     focusMainWindow();
   });
 
-  app.whenReady().then(async () => {
-    await configureSession();
+  app.whenReady().then(() => {
+    configureSession();
     configureIpc();
     mainWindow = createWindow();
     handleAuthCallback(findDesktopAuthCallback(process.argv));

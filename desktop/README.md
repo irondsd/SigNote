@@ -64,7 +64,7 @@ The preload exposes immutable desktop metadata, one constrained `startBrowserLog
 
 Browser permissions are denied unless listed in `src/security.ts`, and only for the SigNote origin: clipboard write, camera (video only, for authenticator QR codes), writing to a file picked in the save dialog (vault export), and persistent storage. A web feature that needs another browser permission will not work in the desktop app until it is added there.
 
-Same-origin links that open a new tab get a second app window sharing the session, with the same navigation and permission rules. Every other `https:` or `mailto:` link goes to the system. A page that asks to confirm leaving (vault export and import) shows a native prompt on close, reload, or quit. If the site cannot be reached, the window shows a retry page and reloads when the network returns; offline cold start is still unsupported.
+Same-origin links that open a new tab get a second app window sharing the session, with the same navigation and permission rules. Every other `https:` or `mailto:` link goes to the system. A page that asks to confirm leaving (vault export and import) shows a native prompt on close, reload, or quit. After the first start the app also opens without a network, from the copy the site's service worker keeps, as in a browser. If there is no copy yet, the window shows a retry page and reloads when the network returns.
 
 Passkeys and biometric Authenticator unlock are unavailable on macOS: Electron needs a keychain access group tied to a Developer ID team, which the ad-hoc build does not have. Sign in with a passkey through the browser instead (**Continue with Google** opens the browser page, which also offers passkeys).
 

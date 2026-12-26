@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNotNull, lt, or } from 'drizzle-orm';
 
-import { OTP_TOMBSTONE_RETENTION_MS } from '@/config/constants';
+import { OTP_TOMBSTONE_RETENTION_MS, SYNC_HISTORY_RETENTION_MS } from '@/config/constants';
+import { leaveTombstones, nextRev } from '@/db/changes';
 import { getDb } from '@/db/client';
 import { sweepByOwner } from '@/db/maintenance';
 import {
@@ -16,6 +17,7 @@ import {
 import { TIER_TABLES } from '@/db/tierTables';
 import { SESSION_LIFETIME_MS } from './authSessions';
 import { purgeOtpTombstones } from './otpRecords';
+import { purgeSyncHistory } from './sync';
 
 const GRACE_MS = 3600_000;
 
@@ -24,7 +26,8 @@ const sum = (counts: number[]) => counts.reduce((total, count) => total + count,
 
 /**
  * Notes soft-deleted or self-destructed before `cutoff`. Deleting the head
- * cascades to its versions and tag links.
+ * cascades to its versions and tag links; that it existed stays known for a
+ * while, for devices that were away.
  */
 async function purgeNotes(tier: NoteTier, cutoff: Date): Promise<number> {
   const { heads } = TIER_TABLES[tier];
@@ -35,10 +38,20 @@ async function purgeNotes(tier: NoteTier, cutoff: Date): Promise<number> {
   // the scan are safe to leave for the next pass; rows that are part of a newly
   // active rotation are never deleted here.
   const removed = await sweepByOwner(candidates, async (userId, rows) => {
-    const deleted = await getDb()
+    const db = getDb();
+    const deleted = await db
       .delete(heads)
       .where(and(eq(heads.userId, userId), inArray(heads.id, ids(rows)), due))
-      .returning({ id: heads.id });
+      .returning({ id: heads.id, expiresAt: heads.expiresAt });
+    if (deleted.length > 0) {
+      // Whatever else happened to it, a note whose time was up must not come back.
+      const now = new Date();
+      const gone = deleted.map(({ id, expiresAt }) => ({
+        id,
+        reason: expiresAt && expiresAt <= now ? ('expired' as const) : ('deleted' as const),
+      }));
+      await leaveTombstones(db, userId, tier, gone, await nextRev(db, userId));
+    }
     return deleted.length;
   });
   return sum(removed);
@@ -131,5 +144,6 @@ export async function cleanupExpiredRows() {
 
     otpRecords: await purgeAuthenticators(ago(OTP_TOMBSTONE_RETENTION_MS)),
     fileAttachments: await purgeFileRows(cutoff),
+    ...(await purgeSyncHistory(ago(SYNC_HISTORY_RETENTION_MS))),
   };
 }

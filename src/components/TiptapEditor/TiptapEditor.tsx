@@ -15,7 +15,7 @@ import { FileAttachmentNode } from './extensions/FileAttachmentNode';
 import { ImageAttachmentNode } from './extensions/ImageAttachmentNode';
 import { FileDropHandler } from './extensions/FileDropHandler';
 import { DropZoneNode } from './extensions/DropZoneNode';
-import type { FileEncryptionContext } from './utils/uploadFile';
+import type { FileEncryptionContext } from '@/lib/attachments';
 import { UPLOAD_COUNTER_KEY } from '@/config/fileConstants';
 
 export type { FileEncryptionContext };

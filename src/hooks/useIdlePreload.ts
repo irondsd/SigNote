@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
 import { tierPrefetchOptions } from './internal/tierPagination';
+import { encryptionProfileQuery } from '@/lib/encryptionProfileQuery';
 import { scheduleIdle } from '@/lib/scheduleIdle';
 
 // Reached through links that are not on screen most of the time, so the router
@@ -34,6 +35,8 @@ export function useIdlePreload(): void {
       preloaded.current = userId;
       queryClient.prefetchInfiniteQuery(tierPrefetchOptions('secrets', userId));
       queryClient.prefetchInfiniteQuery(tierPrefetchOptions('seals', userId));
+      // Offline, Secrets and Seals have to know whether there is a vault to unlock.
+      queryClient.prefetchQuery(encryptionProfileQuery(userId));
       for (const page of PAGES) router.prefetch(page);
     });
   }, [userId, queryClient, router, busy]);

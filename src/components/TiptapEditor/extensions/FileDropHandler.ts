@@ -3,7 +3,7 @@ import type { Slice } from '@tiptap/pm/model';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import { toast } from 'sonner';
-import type { FileEncryptionContext } from '../utils/uploadFile';
+import type { FileEncryptionContext } from '@/lib/attachments';
 import { UPLOAD_COUNTER_KEY } from '@/config/fileConstants';
 import { validateFile, getNodeType, makeAttrs, uploadAndUpdateNode } from '../utils/uploadCore';
 import { stripForeignAttachments } from '../utils/foreignAttachments';

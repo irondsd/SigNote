@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { X } from 'lucide-react';
 import posthog from '@/lib/analytics';
 import { useEncryption } from '@/contexts/EncryptionContext';
+import { isOnline } from '@/lib/connectivity';
 import { EncryptionMaterialUnavailableError } from '@/lib/encryptionMaterial';
 import { IncorrectPassphraseError } from '@/lib/vaultKey';
 import { Button } from '@/components/ui/button';
@@ -58,7 +59,9 @@ export function PassphraseModal({ onSuccess, onClose, displayName }: PassphraseM
         reason === 'incorrect_passphrase'
           ? 'Incorrect passphrase. Please try again.'
           : caught instanceof EncryptionMaterialUnavailableError
-            ? caught.message
+            ? isOnline()
+              ? caught.message
+              : 'Your passphrase cannot be checked without a connection on this device. To be able to next time, turn on “Unlock without a network” under Profile → Security.'
             : "We couldn't unlock your encrypted notes. Please try again.",
       );
       setHasFailed(reason === 'incorrect_passphrase');

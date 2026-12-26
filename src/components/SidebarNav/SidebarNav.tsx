@@ -14,6 +14,7 @@ import { useMemo } from 'react';
 import { isAddress } from 'viem';
 import { shortenAddress } from '@/utils/shortenAddress';
 import { InlineSvg } from '@irondsd/inline-svg';
+import { useSignOutGuard } from '@/components/SignOutDialog/useSignOutGuard';
 import { clearDraft } from '@/lib/draft';
 import { requestWalletDisconnect } from '@/lib/wallet';
 import { noteDeliberateSignOut } from '@/lib/authRedirect';
@@ -47,7 +48,9 @@ export function SidebarNav({ onNavClick }: SidebarNavProps) {
     return name;
   }, [currentName, session]);
 
-  const handleSignOut = async () => {
+  const { guardSignOut, signOutDialog } = useSignOutGuard();
+
+  const signOutNow = () => {
     clearDraft();
     void requestWalletDisconnect();
     noteDeliberateSignOut();
@@ -115,7 +118,7 @@ export function SidebarNav({ onNavClick }: SidebarNavProps) {
                 variant="ghost"
                 size="icon-sm"
                 className={s.signOutButton}
-                onClick={handleSignOut}
+                onClick={() => guardSignOut(signOutNow)}
                 title="Sign out"
                 aria-label="Sign out"
               >
@@ -127,6 +130,7 @@ export function SidebarNav({ onNavClick }: SidebarNavProps) {
           )}
         </div>
       </div>
+      {signOutDialog}
     </nav>
   );
 }

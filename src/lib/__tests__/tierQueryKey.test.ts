@@ -19,15 +19,27 @@ describe('readTierQueryKey', () => {
     readTierQueryKey(tierQueryKey('notes', 'user', filters));
 
   it('recognises a plain view', () => {
-    expect(read({ archived: true })).toEqual({ view: 'archived', isSearch: false, isFiltered: false });
+    expect(read({ archived: true })).toEqual({
+      view: 'archived',
+      search: '',
+      isSearch: false,
+      isFiltered: false,
+      tagFilter: null,
+    });
   });
 
   it('treats a search as filtered, ignoring surrounding whitespace', () => {
-    expect(read({ search: 'milk' })).toEqual({ view: 'all', isSearch: true, isFiltered: true });
+    expect(read({ search: 'milk' })).toMatchObject({ search: 'milk', view: 'all', isSearch: true, isFiltered: true });
     expect(read({ search: '   ' })).toMatchObject({ isSearch: false, isFiltered: false });
   });
 
   it('treats a tag filter as filtered but not as a search', () => {
-    expect(read({ archived: false, tags: ['a'] })).toEqual({ view: 'active', isSearch: false, isFiltered: true });
+    expect(read({ archived: false, tags: ['b', 'a'], tagMode: 'and' })).toEqual({
+      view: 'active',
+      search: '',
+      isSearch: false,
+      isFiltered: true,
+      tagFilter: { mode: 'and', tags: ['a', 'b'] },
+    });
   });
 });

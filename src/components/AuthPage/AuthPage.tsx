@@ -47,7 +47,7 @@ export function AuthPage({ archived }: AuthPageProps) {
   const records = useMemo(() => vault.records.filter((r) => r.archived === archived), [vault.records, archived]);
   const headerPeriod = records[0]?.secrets?.period ?? 30;
 
-  const readOnly = vault.syncState !== 'online';
+  const readOnly = vault.syncState === 'signed-out';
 
   const body = () => {
     // `ready` without a snapshot is the moment straight after enrolling: the key
@@ -140,7 +140,7 @@ export function AuthPage({ archived }: AuthPageProps) {
                   variant="default"
                   onClick={() => openDialog({ kind: 'new' })}
                   disabled={readOnly}
-                  title={readOnly ? 'Reconnect to add a credential' : undefined}
+                  title={readOnly ? 'Sign in again to add a credential' : undefined}
                   data-testid="auth-new"
                 >
                   <SquarePlus size={18} />

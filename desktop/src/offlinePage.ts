@@ -3,8 +3,9 @@ function escapeHtml(value: string): string {
 }
 
 /**
- * Shown when the hosted app cannot be reached. The shell carries no copy of the
- * web app, so without this a failed load leaves an empty dark window.
+ * Shown when neither the hosted app nor the copy its service worker keeps can be
+ * loaded, as on a first start without a network. Without this a failed load leaves
+ * an empty dark window.
  *
  * Static on purpose, apart from retrying by itself once the network returns.
  */

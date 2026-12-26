@@ -12,6 +12,7 @@ import { eq, inArray } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import { fileAttachments, sealNotes, secretNotes, secretNoteVersions } from '../../src/db/schema';
 import { testDb } from '../fixtures/db';
+import { filesOnDevice } from '../utils/offline';
 import { trpcMutate, trpcMutationOf } from '../utils/trpc';
 import { clickModalButton, settleModal } from '../utils/settleModal';
 
@@ -459,5 +460,6 @@ test.describe('an attachment lasts as long as a note mentions it', () => {
     await page.getByRole('button', { name: 'Cancel' }).click();
     await page.getByRole('button', { name: 'Discard', exact: true }).click();
     await expect.poll(async () => (await fileRow(fileId)).deletedAt).not.toBeNull();
+    await expect.poll(() => filesOnDevice(page)).toEqual([]);
   });
 });

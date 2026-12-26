@@ -199,6 +199,22 @@ export async function replaceRecords(userId: string, records: OtpCachedRecord[])
   });
 }
 
+/** Takes in what the server has just answered, if this device keeps a vault for the account. */
+export async function putRecords(userId: string, records: OtpCachedRecord[]): Promise<void> {
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([VAULTS, RECORDS], 'readwrite');
+    const vault = tx.objectStore(VAULTS).getKey(userId);
+    vault.onsuccess = () => {
+      if (vault.result === undefined) return;
+      for (const record of records) tx.objectStore(RECORDS).put({ ...record, userId });
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
 // ─── Removal ─────────────────────────────────────────────────────────────────
 
 /** Explicit device removal, or a profile-generation mismatch. Nothing else. */

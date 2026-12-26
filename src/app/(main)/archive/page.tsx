@@ -29,10 +29,8 @@ export default function Page() {
         <UnauthenticatedState />
       ) : availability === 'unavailable' ? (
         <NotAvailable />
-      ) : grid.notes.length === 0 ? (
-        <EmptyStateArchive />
       ) : (
-        <NotesGrid {...grid} />
+        <NotesGrid {...grid} empty={<EmptyStateArchive />} />
       )}
     </PageShell>
   );

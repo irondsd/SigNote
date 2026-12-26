@@ -1,11 +1,13 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useSession } from 'next-auth/react';
 import { AlertTriangle, CheckCircle2, Loader2, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import posthog from '@/lib/analytics';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { forgetChanges, pullChanges } from '@/lib/sync/client';
 import { trpcClient } from '@/lib/trpcClient';
 import { StepRow } from './StepRow';
 import type { EraseStep, Phase } from './types';
@@ -41,6 +43,8 @@ export function EraseFlow({
   doneDesc,
   onDone,
 }: EraseFlowProps) {
+  const { data: session } = useSession();
+  const userId = session?.user.id;
   const [phase, setPhase] = useState<Phase>('warning');
   const [eraseToken, setEraseToken] = useState<string | null>(null);
   const [steps, setSteps] = useState<EraseStep[]>(() => initSteps(stepConfigs));
@@ -95,6 +99,8 @@ export function EraseFlow({
   };
 
   const runAllPending = async (token: string) => {
+    // Sent afterwards, they would bring back a part of what is erased.
+    if (userId) await forgetChanges(userId, scope === 'encryption' ? ['secrets', 'seals'] : undefined);
     const currentSteps = steps;
     for (const step of currentSteps) {
       if (step.status === 'done' || step.status === 'skipped') continue;
@@ -106,6 +112,8 @@ export function EraseFlow({
       }
     }
     posthog.capture('account_erased', { flow: title });
+    // Without the account there is nobody to ask for.
+    if (scope === 'encryption') void pullChanges();
     setPhase('done');
   };
 

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { generateSealKey, importSealKey, wrapSealKey } from '@/lib/crypto';
+import { importSealKey, mintFirstSealKey } from '@/lib/crypto';
 import type { EncryptedPayload } from '@/types/crypto';
 
 /**
@@ -23,13 +23,11 @@ export function useSealKeys(sealId: string, stored: EncryptedPayload | null, mek
   useEffect(() => {
     if (stored || !mek || minted?.sealId === sealId) return;
     let live = true;
-    const nek = generateSealKey();
-    void wrapSealKey(mek, sealId, nek)
+    void mintFirstSealKey(mek, sealId)
       .then((wrapper) => {
         if (live) setMinted({ sealId, wrappedNoteKey: wrapper });
       })
-      .catch(() => {})
-      .finally(() => nek.fill(0));
+      .catch(() => {});
     return () => {
       live = false;
     };

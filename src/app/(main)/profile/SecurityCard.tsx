@@ -6,6 +6,7 @@ import {
   useUpdateSecurityPreferences,
   type SecurityPreferences,
 } from '@/hooks/useSecurityPreferences';
+import { OfflineCopyRow } from './OfflineCopyRow';
 import { PreferenceRow } from './PreferenceRow';
 import s from './page.module.scss';
 
@@ -67,6 +68,8 @@ export function SecurityCard() {
             <div className={`${s.skeleton} ${s.skeletonRow}`} />
           </>
         )}
+        <div className={s.divider} />
+        <OfflineCopyRow />
       </CardContent>
     </Card>
   );

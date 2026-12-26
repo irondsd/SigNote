@@ -10,6 +10,7 @@ export const MAX_CONTENT = 500_000;
 export const MAX_CIPHER = MAX_CONTENT * 1.5; // Allow for some overhead from encryption, but not unbounded growth
 export const MAX_SEARCH = 200;
 export const MAX_TAGS_PER_NOTE = 10;
+export const MAX_TAG_NAME = 50;
 
 // Version history (embedded per-note snapshots of title + body)
 export const MAX_VERSIONS = 10;
@@ -43,6 +44,8 @@ export const ENC_SESSION_KEY = 'enc_device_share_v1';
 export const HKDF_INFO_SECRET_BODY = 'secret-body:v1';
 export const HKDF_INFO_VERIFY_KEY = 'key-verify:v1';
 export const HKDF_INFO_SEAL_WRAP_PREFIX = 'seal-wrap:v1';
+/** The first key of a Seal; see `deriveFirstSealKey`. */
+export const HKDF_INFO_SEAL_KEY_PREFIX = 'seal-key:v1';
 export const HKDF_INFO_FILE_ENC = 'file-enc:v1';
 export const HKDF_INFO_OTP_VAULT = 'otp-vault:v1';
 export const HKDF_INFO_DRAFT = 'draft:v1';
@@ -82,3 +85,7 @@ export const MAX_OTP_RECORDS_PER_USER = 500;
 /** Tombstones are kept this long so a device offline for a while still learns
  *  a credential was deleted rather than resurrecting it from its local cache. */
 export const OTP_TOMBSTONE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** How long the server remembers what was deleted and which operations it has
+ *  applied. A device away for longer downloads everything again. */
+export const SYNC_HISTORY_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;

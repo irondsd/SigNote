@@ -1,4 +1,4 @@
-import { createTRPCClient, httpBatchLink } from '@trpc/client';
+import { createTRPCClient, httpBatchLink, httpLink, splitLink } from '@trpc/client';
 
 import type { AppRouter } from '@/server/routers/_app';
 import { batchGenerationHeaders, generationLink, unauthorizedLink } from './trpcLinks';
@@ -16,10 +16,19 @@ export const trpcClient = createTRPCClient<AppRouter>({
   links: [
     unauthorizedLink,
     generationLink,
-    httpBatchLink({
-      url: '/api/trpc',
-      fetch: watchedFetch,
-      headers: ({ opList }) => ({ ...getSessionClientHeaders(), ...batchGenerationHeaders(opList) }),
+    splitLink({
+      // A page of the change feed can be megabytes. Nothing else is to wait for it.
+      condition: ({ path }) => path === 'sync.pull',
+      true: httpLink({
+        url: '/api/trpc',
+        fetch: watchedFetch,
+        headers: ({ op }) => ({ ...getSessionClientHeaders(), ...batchGenerationHeaders([op]) }),
+      }),
+      false: httpBatchLink({
+        url: '/api/trpc',
+        fetch: watchedFetch,
+        headers: ({ opList }) => ({ ...getSessionClientHeaders(), ...batchGenerationHeaders(opList) }),
+      }),
     }),
   ],
 });

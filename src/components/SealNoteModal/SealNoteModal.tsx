@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { LockOpen } from 'lucide-react';
 import { toast } from 'sonner';
+import { v7 as uuidv7 } from 'uuid';
 import { EncryptedPlaceholder, estimateLines } from '@/components/EncryptedPlaceholder/EncryptedPlaceholder';
 import { LazyVersionHistoryModal } from '@/components/VersionHistoryModal/LazyVersionHistoryModal';
 import { NoteContentVeil } from '@/components/NoteContentVeil/NoteContentVeil';
@@ -15,16 +16,17 @@ import { useCloseOnLock } from '@/hooks/useCloseOnLock';
 import { useDecryptedVersions } from '@/hooks/useDecryptedVersions';
 import { useDraftRecovery } from '@/hooks/useDraftRecovery';
 import { useNoteModalMeta } from '@/hooks/useNoteModalMeta';
+import { useCreateNote, useDeleteNote, useTextSource, useUndeleteNote, useUpdateNote } from '@/hooks/useNoteMutations';
 import { useProtectedAction } from '@/hooks/useProtectedAction';
 import { filesUnreported, useReportFiles } from '@/hooks/useReportFiles';
 import { useSealKeys } from '@/hooks/useSealKeys';
-import { useCreateSeal, useDeleteSeal, useUndeleteSeal, useUpdateSeal } from '@/hooks/useSealMutations';
 import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
-import { useVersions, type PlainVersion } from '@/hooks/useVersions';
-import { decryptSealBody, encryptSealBody, encryptSealForSave } from '@/lib/crypto';
+import { useVersions } from '@/hooks/useVersions';
+import { decryptSealBody } from '@/lib/crypto';
 import { deleteNoteWithUndo } from '@/lib/deleteNoteWithUndo';
-import { extractFileIds, stripSealKeyedAttachments } from '@/lib/fileIds';
+import { stripSealKeyedAttachments } from '@/lib/fileIds';
 import { getNoteSaveError } from '@/lib/noteSaveValidation';
+import { sealSeal, type SealedSeal } from '@/lib/sync/sealed';
 import type { CachedSealNote } from '@/lib/tiers';
 import type { EncryptedPayload } from '@/types/crypto';
 import { RevealControls } from './RevealControls';
@@ -34,14 +36,16 @@ import s from './SealNoteModal.module.scss';
 type SealNoteModalProps = {
   note: CachedSealNote;
   onClose: () => void;
+  startInHistory?: boolean;
 };
 
-export function SealNoteModal({ note, onClose }: SealNoteModalProps) {
+export function SealNoteModal({ note, onClose, startInHistory = false }: SealNoteModalProps) {
   const { mek, phase, lockType } = useEncryption();
   /** The plaintext body while the Seal is open, null while it is encrypted. */
   const [content, setContent] = useState<string | null>(null);
   /** The body as last saved. Stays null for a Seal nothing was ever written in. */
   const savedContentRef = useRef<string | null>(null);
+  const savedBodyRef = useRef(note.encryptedBody);
   /** The body as decrypted first, with what the server knew about its attachments. */
   const [opened, setOpened] = useState<{ updatedAt: string; fileIds?: string[] | null; content: string } | null>(null);
   const [decrypting, setDecrypting] = useState(false);
@@ -53,12 +57,15 @@ export function SealNoteModal({ note, onClose }: SealNoteModalProps) {
   // can be uploaded under it, and the first save stores it.
   const sealKeys = useSealKeys(note._id, note.wrappedNoteKey, mek);
 
-  const deleteSeal = useDeleteSeal();
-  const undeleteSeal = useUndeleteSeal();
-  const updateSeal = useUpdateSeal();
-  const createSeal = useCreateSeal();
+  const deleteSeal = useDeleteNote('seals');
+  const undeleteSeal = useUndeleteNote('seals');
+  const updateSeal = useUpdateNote('seals');
+  const createSeal = useCreateNote('seals');
 
-  const meta = useNoteModalMeta(note, updateSeal.mutateAsync, { burnReady: isDecrypted });
+  const textSource = useTextSource(note);
+  const meta = useNoteModalMeta(note, (patch) => updateSeal.mutateAsync({ ...patch, note }), {
+    burnReady: isDecrypted,
+  });
   const { noteId, editing, setEditing, title, setTitle, savedTitle, setSavedTitle, color, pattern, tags } = meta;
 
   const isDirty = editing && (title !== savedTitle || (isDecrypted && content !== savedContentRef.current));
@@ -71,7 +78,7 @@ export function SealNoteModal({ note, onClose }: SealNoteModalProps) {
   const { confirmClose, discardDialog } = useUnsavedChanges({ isDirty, onDiscard: recovery.discard, onClose });
   useCloseOnLock({ editing, onClose, closeHistory: meta.closeHistory });
 
-  const versionsQuery = useVersions('seals', noteId, {
+  const history = useVersions('seals', noteId, {
     enabled: meta.menuOpened || meta.historyOpen || (opened !== null && filesUnreported(opened)),
   });
   const decryptVersionBody = useCallback(
@@ -81,12 +88,12 @@ export function SealNoteModal({ note, onClose }: SealNoteModalProps) {
         : Promise.reject(new Error('Vault is locked')),
     [mek, note.wrappedNoteKey, note._id],
   );
-  const versions = useDecryptedVersions(versionsQuery.data, mek ? decryptVersionBody : null);
+  const versions = useDecryptedVersions(history.versions, mek ? decryptVersionBody : null);
   useReportFiles({
     tier: 'seals',
     noteId: note._id,
     opened,
-    versions: versionsQuery.data,
+    versions: history.saved,
     decrypt: mek ? decryptVersionBody : null,
   });
 
@@ -129,11 +136,8 @@ export function SealNoteModal({ note, onClose }: SealNoteModalProps) {
 
   // ─── Writing ───────────────────────────────────────────────────────────────
 
-  // The key must not change once the Seal has one: version history stores
-  // ciphertext only, all of it under this key. A Seal with none yet takes the
-  // minted one, which its attachments are already encrypted with.
   const encryptForSave = (currentMek: CryptoKey, html: string) =>
-    encryptSealForSave(currentMek, html, note._id, note.wrappedNoteKey ?? sealKeys.wrappedNoteKey);
+    sealSeal(currentMek, html, note._id, sealKeys.wrappedNoteKey);
 
   const saveEdit = async (currentMek: CryptoKey) => {
     if (content === null) return;
@@ -144,13 +148,9 @@ export function SealNoteModal({ note, onClose }: SealNoteModalProps) {
     }
     setSaving(true);
     try {
-      // Emptying the body keeps the key, which past versions still need.
-      const body = content.trim()
-        ? await encryptForSave(currentMek, content)
-        : { encryptedBody: null, wrappedNoteKey: note.wrappedNoteKey };
-      const fileIds = extractFileIds(content);
+      const body = await encryptForSave(currentMek, content);
       recovery.save(
-        () => updateSeal.mutateAsync({ id: note._id, title, ...body, fileIds }),
+        () => updateSeal.mutateAsync({ id: note._id, note, title, ...body, ...textSource.replace() }),
         () => {
           setContent(content);
           setEditing(true);
@@ -158,6 +158,7 @@ export function SealNoteModal({ note, onClose }: SealNoteModalProps) {
         () => {
           setSavedTitle(title);
           savedContentRef.current = content;
+          savedBodyRef.current = body.encryptedBody;
         },
       );
       meta.finishEditing();
@@ -202,8 +203,9 @@ export function SealNoteModal({ note, onClose }: SealNoteModalProps) {
     if (editing || !mek) return;
     recovery.save(
       async () => {
-        const body = html.trim() ? await encryptForSave(mek, html) : { encryptedBody: null };
-        return updateSeal.mutateAsync({ id: note._id, ...body, fileIds: extractFileIds(html) });
+        const body = await encryptForSave(mek, html);
+        await updateSeal.mutateAsync({ id: note._id, note, ...body, ...textSource.replace() });
+        savedBodyRef.current = body.encryptedBody;
       },
       () => {
         setContent(html);
@@ -217,11 +219,18 @@ export function SealNoteModal({ note, onClose }: SealNoteModalProps) {
   };
 
   const handleDelete = () => {
+    const current: CachedSealNote = {
+      ...note,
+      title: savedTitle,
+      encryptedBody: savedBodyRef.current,
+      wrappedNoteKey: sealKeys.wrappedNoteKey,
+      ...meta.saved,
+    };
     deleteNoteWithUndo(
       'Seal',
-      () => deleteSeal.mutate(note._id),
+      () => deleteSeal.mutate({ id: note._id, note: current, from: textSource.current() }),
       onClose,
-      () => undeleteSeal.mutate({ id: note._id, note }),
+      () => undeleteSeal.mutate({ id: note._id, note: current }),
     );
   };
 
@@ -235,10 +244,35 @@ export function SealNoteModal({ note, onClose }: SealNoteModalProps) {
     });
   };
 
-  const handleRestored = (version: PlainVersion) => {
-    meta.applyRestoredTitle(version.title);
-    setContent(version.content);
-    savedContentRef.current = version.content;
+  const showHistoryFirst = useRef(startInHistory);
+  useEffect(() => {
+    if (!showHistoryFirst.current) return;
+    showHistoryFirst.current = false;
+    openHistory();
+  });
+
+  const handleRestore = async (version: { title: string; content: string }) => {
+    if (!mek || content === null) throw new Error('Vault is locked');
+    const previous = { title: savedTitle, content };
+    const put = async ({ title, content }: typeof previous, body: SealedSeal) => {
+      await updateSeal.mutateAsync({
+        id: note._id,
+        note,
+        title,
+        ...body,
+        keepReplaced: true,
+        ...textSource.replace(),
+      });
+      meta.applyRestoredTitle(title);
+      // Undone after it was hidden again, it stays hidden.
+      setContent((shown) => (shown === null ? null : content));
+      savedContentRef.current = content;
+      savedBodyRef.current = body.encryptedBody;
+    };
+    // Encrypted now, because undoing it may come when the vault is locked, or has other keys.
+    const previousBody = await encryptForSave(mek, content);
+    await put(version, await encryptForSave(mek, version.content));
+    return () => put(previous, previousBody);
   };
 
   const handleDuplicate = (version: { title: string; content: string }) => {
@@ -246,13 +280,8 @@ export function SealNoteModal({ note, onClose }: SealNoteModalProps) {
     // Seal's key could never open there, nor be linked to it.
     const copy = stripSealKeyedAttachments(version.content);
     void execute(async (currentMek) => {
-      createSeal.mutate({
-        title: version.title,
-        color,
-        pattern,
-        fileIds: extractFileIds(copy),
-        encryptBody: async (sealId) => (copy.trim() ? encryptSealBody(currentMek, copy, sealId) : null),
-      });
+      const id = uuidv7();
+      createSeal.mutate({ id, title: version.title, color, pattern, ...(await sealSeal(currentMek, copy, id, null)) });
     });
   };
 
@@ -261,13 +290,14 @@ export function SealNoteModal({ note, onClose }: SealNoteModalProps) {
       <>
         <LazyVersionHistoryModal
           tier="seals"
-          noteId={note._id}
+          note={note}
           color={color}
           pattern={pattern}
           head={{ title, content: content ?? '', createdAt: meta.updatedAt }}
           versions={versions}
+          isUnavailable={history.isUnavailable}
           onClose={meta.closeHistory}
-          onRestored={handleRestored}
+          onRestore={handleRestore}
           onDuplicate={handleDuplicate}
         />
         {passphraseDialog}

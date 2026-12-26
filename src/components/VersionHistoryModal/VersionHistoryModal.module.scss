@@ -336,3 +336,10 @@ $header-height: 56px;
     max-height: 150px;
   }
 }
+
+.unavailable {
+  padding: 10px 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}

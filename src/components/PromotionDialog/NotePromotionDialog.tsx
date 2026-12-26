@@ -5,6 +5,7 @@ import { useSession } from 'next-auth/react';
 import { AlertTriangle, LockKeyhole, ShieldCheck } from 'lucide-react';
 
 import { MAX_PASSPHRASE_LENGTH, MIN_PASSPHRASE_LENGTH } from '@/config/constants';
+import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { useSecurityPreferences } from '@/hooks/useSecurityPreferences';
 import { trpcClient } from '@/lib/trpcClient';
 import { acquireResumableVaultKey, acquireVaultKeyWithPassphrase, createVaultProfile } from '@/lib/vaultKey';
@@ -25,8 +26,10 @@ export function NotePromotionDialog({ onCancel, onDone, onPromote }: PromotionDi
   const [error, setError] = useState('');
 
   const userId = session?.user?.id;
+  const isOnline = useOnlineStatus();
 
   useEffect(() => {
+    if (!isOnline) return;
     let active = true;
     void (async () => {
       try {
@@ -37,9 +40,11 @@ export function NotePromotionDialog({ onCancel, onDone, onPromote }: PromotionDi
           if (active) {
             setResumableKey(key);
             setProfileExists(true);
+            setError('');
           }
         } else {
           setProfileExists(false);
+          setError('');
         }
       } catch {
         if (active) setError('Could not check your encrypted-notes setup. Please try again.');
@@ -48,7 +53,7 @@ export function NotePromotionDialog({ onCancel, onDone, onPromote }: PromotionDi
     return () => {
       active = false;
     };
-  }, [security?.cacheServerShare, userId]);
+  }, [isOnline, security?.cacheServerShare, userId]);
 
   const validateSetup = () => {
     if (passphrase.length < MIN_PASSPHRASE_LENGTH)

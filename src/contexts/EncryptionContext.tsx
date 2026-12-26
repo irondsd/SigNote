@@ -4,7 +4,6 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
 import posthog from '@/lib/analytics';
-import { trpcClient } from '@/lib/trpcClient';
 import { clearDeviceShare, deriveVaultKeyId, loadDeviceShare, saveDeviceShare } from '@/lib/crypto';
 import { clearStoredMaterial, type MaterialCachePolicy } from '@/lib/encryptionMaterialStore';
 import { createEncryptionMaterialPreloader, fetchEncryptionMaterial } from '@/lib/encryptionMaterial';
@@ -16,6 +15,7 @@ import {
   IncorrectPassphraseError,
   reconstructMek,
 } from '@/lib/vaultKey';
+import { encryptionProfileQuery } from '@/lib/encryptionProfileQuery';
 import { useAvailability } from '@/hooks/useAvailability';
 import { useSecurityPreferences } from '@/hooks/useSecurityPreferences';
 import { HARD_LOCK_MS, SOFT_LOCK_TS_KEY } from '@/config/constants';
@@ -113,10 +113,8 @@ export function EncryptionProvider({ children }: { children: React.ReactNode }) 
 
   // Fetch the encryption profile (non-sensitive metadata)
   const { data: profileResponse, isLoading: profileLoading } = useQuery({
-    queryKey: ['encryption-profile', userId],
-    queryFn: () => trpcClient.encryption.profile.query(),
+    ...encryptionProfileQuery(userId),
     enabled: sessionStatus === 'authenticated' && !!userId,
-    staleTime: Infinity, // profile rarely changes
   });
 
   const profileAvailability = useAvailability({ data: profileResponse, isLoading: profileLoading });
