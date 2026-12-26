@@ -5,6 +5,7 @@ import {
   ENC_PBKDF2_LENGTH,
   getOtpRecordAad,
   getSealKeyString,
+  HKDF_INFO_DRAFT,
   HKDF_INFO_OTP_VAULT,
   HKDF_INFO_SECRET_BODY,
   HKDF_INFO_VERIFY_KEY,
@@ -94,6 +95,11 @@ export async function mekFromPassphrase(userId: string, passphrase: string): Pro
   const checked = await decrypt(verifyKey, profile.keyCheck).catch(() => null);
   if (checked !== KEY_CHECK_PLAINTEXT) throw new Error('Passphrase does not open this profile');
   return mekBytes;
+}
+
+/** The body of a Secret or Seal draft, as the browser left it in localStorage. */
+export async function decryptDraftBody(payload: EncryptedPayload, mekBytes: Uint8Array): Promise<string> {
+  return decrypt(await hkdf(mekBytes, HKDF_INFO_DRAFT, ['decrypt']), payload);
 }
 
 /** Ids are unique per account; pass `userId` when two accounts may hold one. */
