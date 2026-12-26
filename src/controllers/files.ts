@@ -228,6 +228,24 @@ export async function getFileAttachment(id: string, userId: string): Promise<Fil
   });
 }
 
+/** Whether all of these are stored, if only until they are cleaned up. The caller holds the account fence. */
+export async function areFilesStored(userId: string, ids: string[]): Promise<boolean> {
+  const wanted = [...new Set(ids)];
+  if (wanted.length === 0) return true;
+  const stored = await getDb()
+    .select({ id: fileAttachments.id })
+    .from(fileAttachments)
+    .where(
+      and(
+        eq(fileAttachments.userId, userId),
+        inArray(fileAttachments.id, wanted),
+        eq(fileAttachments.uploading, false),
+        isNull(fileAttachments.storageDeletedAt),
+      ),
+    );
+  return stored.length === wanted.length;
+}
+
 /**
  * Lets go of files the caller has no more use for, such as the uploads of a
  * discarded draft. A file some note mentions stays where it is.

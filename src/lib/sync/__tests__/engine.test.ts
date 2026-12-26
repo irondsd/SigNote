@@ -256,6 +256,20 @@ describe('several tabs', () => {
     expect(asleep.engine.queues()).toEqual([]);
   });
 
+  it('one that deletes a new note not knowing of the text in the other does not delete that', async () => {
+    const [one, two] = [start({ isOnline: () => false }), start({ isOnline: () => false })];
+    const note = { tier: 'notes' as const, noteId: 'n' };
+    await one.engine.add({ ...note, change: creation('a'), id: 'first' });
+    await one.engine.add({ ...note, change: edit('unseen'), from: { textOp: 'first' }, id: 'second' });
+    await two.engine.reload();
+    await two.engine.add({ ...note, change: { kind: 'delete' }, from: { textOp: 'first' } });
+    expect(two.engine.queues()).toMatchObject([{ ops: [{ kind: 'create', note: { content: 'unseen' } }] }]);
+    expect(two.events).toEqual([{ type: 'notDeleted', tier: 'notes', noteId: 'n', title: 'a' }]);
+    await two.engine.add({ ...note, change: { kind: 'delete' }, from: { textOp: 'second' } });
+    expect(two.engine.queues()).toEqual([]);
+    expect(two.events).toHaveLength(1);
+  });
+
   it('both texts are sent when both edit the same note', async () => {
     const [one, two] = tabs();
     await Promise.all([

@@ -1,6 +1,8 @@
 import { v7 as uuidv7 } from 'uuid';
 
+import { FILES_MISSING } from '@/config/fileConstants';
 import type { ClientTag, Tier } from '@/lib/tiers';
+import { applyOps } from './applyPending';
 import { classifyFailure, type Failure } from './classifyFailure';
 import type { Outbox } from './outbox';
 import {
@@ -11,6 +13,7 @@ import {
   markFailed,
   markSent,
   outdate,
+  overlooks,
   recreate,
   rewrite,
   settle,
@@ -51,6 +54,8 @@ export type SyncEvent =
   | { type: 'answered'; tier: Tier; noteId: string; op: PendingOp; answer: Answer; landed?: number }
   /** A change that will not go through without the user. */
   | { type: 'blocked'; tier: Tier; noteId: string; problem: Problem }
+  /** A deletion that was not carried out: the note has a text here that whoever deleted it had not seen. */
+  | { type: 'notDeleted'; tier: Tier; noteId: string; title?: string }
   /** What the server has of a tag now, or null. It goes by its own id, which may not be `id`. */
   | { type: 'tagAnswered'; id: string; tag: ClientTag | null }
   /** A change of a tag that the server did not take. It is dropped. */
@@ -61,10 +66,13 @@ export type SyncEvent =
 export type SyncDeps = {
   userId: string;
   outbox: Outbox;
-  send: (queue: NoteRef & { userId: string }, op: PendingOp) => Promise<Answer>;
+  /** With `missingFiles` the server is to apply it only if it has those, or has applied it already. */
+  send: (queue: NoteRef & { userId: string }, op: PendingOp, missingFiles?: string[]) => Promise<Answer>;
   /** Gets a change's attachments to the server, which has to have them first. */
   files?: {
     send: (op: PendingOp) => Promise<void>;
+    /** The ones among them that only this device may have. */
+    notSettled: (op: PendingOp) => Promise<string[]>;
     /** A note on the server mentions them now. */
     settled: (op: PendingOp) => Promise<void>;
     /** The server has nothing of the note any more, and is to get it once more. */
@@ -280,9 +288,11 @@ export function createSync({
         return failure === 'exists' || failure === 'refused' || goOnAfter(failure, queue);
       };
 
+      let refusedUpload: unknown;
       try {
         await files?.send(queue.ops[0]);
       } catch (error) {
+        refusedUpload = error;
         // The note may be there already, and then a full account must not stop it from being asked about.
         const isRefused = classifyFailure(error) === 'refused';
         if (!isRefused || queue.ops[0].state !== 'sent') {
@@ -303,9 +313,11 @@ export function createSync({
 
       let answer: Answer;
       try {
-        answer = await send(queue, op);
+        answer = await send(queue, op, refusedUpload ? await files?.notSettled(op) : undefined);
       } catch (error) {
-        if (await failed(op, error)) continue;
+        // It had never arrived. What stands in its way is why its files were refused.
+        const isWithoutFiles = refusedUpload && (error as Error).message === FILES_MISSING;
+        if (await failed(op, isWithoutFiles ? refusedUpload : error)) continue;
         break;
       }
 
@@ -399,11 +411,18 @@ export function createSync({
   const add = async ({ note = null, id = uuidv7(), ...input }: AddInput): Promise<void> => {
     const { tier, noteId } = input;
     const op: UnsavedNote = { ...input, id, editedAt: new Date().toISOString(), note: unmarked(note) };
+    let kept: NoteQueue | undefined;
     await keep(
       op,
-      () => outbox.update({ userId, tier, noteId }, (queue) => take(queue, op)),
+      () =>
+        outbox.update({ userId, tier, noteId }, (queue) => {
+          kept = op.change.kind === 'delete' && overlooks(queue, op.from) ? queue : undefined;
+          return take(queue, op);
+        }),
       () => sendDirectly(op),
     );
+    if (kept)
+      await hear({ type: 'notDeleted', tier, noteId, title: applyOps(kept.confirmed, kept.ops, noteId)?.title });
   };
 
   /** The same for a tag. `tag` is the tag as it is without the change. */

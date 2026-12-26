@@ -37,6 +37,31 @@ export type NewOp = {
   from?: TextSource;
 };
 
+const isText = (op: PendingOp) => op.kind === 'content' || op.kind === 'create';
+
+/** The texts among `ops` that whoever had that of `textOp` in front of them cannot know of. */
+function unseenTexts(ops: PendingOp[], textOp: string | undefined): PendingOp[] {
+  const seen = new Set<string>();
+  for (let id = textOp; id !== undefined && !seen.has(id);) {
+    seen.add(id);
+    const base = ops.find((op) => op.id === id)?.base;
+    id = typeof base === 'object' ? base.after : undefined;
+  }
+  return ops.filter((op) => isText(op) && !seen.has(op.id));
+}
+
+/**
+ * Whether a deletion would take a text with it that exists only here and that the
+ * user did not see, such as one from another tab. The note then stays. Texts on
+ * their way to the server are compared there.
+ */
+export function overlooks({ ops }: NoteQueue, from: TextSource = {}): boolean {
+  const unseen = unseenTexts(ops, from.textOp);
+  if (isUnsentCreate(ops[0])) return unseen.length > 0;
+  // An outdated text is not shown anywhere. The note is marked instead.
+  return unseen.some(({ state, problem }) => state === 'blocked' && problem?.reason !== 'outdated');
+}
+
 /** The same place is written by both, so only the later matters. */
 const SAME_SLOT: Partial<Record<Kind, Kind[]>> = {
   archived: ['archived', 'snooze'],
@@ -73,6 +98,7 @@ export function addOp(
 
   switch (change.kind) {
     case 'delete': {
+      if (overlooks(queue, from)) return queue;
       // The server never hears of a note that came and went on this device.
       if (isUnsentCreate(first)) return withOps(queue, []);
       if (last?.kind === 'restore' && isOpen(last)) return withOps(queue, ops.slice(0, -1));
@@ -253,17 +279,31 @@ const replacing =
 
 /** The note is not there any more. Changing a colour does not bring it back; text the user wrote does. */
 function noteGone(queue: NoteQueue, op: PendingOp, reason: Answer['reason'], newId: () => string): NoteQueue {
-  const { confirmed, ops, noteId } = queue;
-  const final = applyOps(confirmed, ops, noteId);
+  const { confirmed, noteId } = queue;
+  // An edit beats a deletion that did not know of it.
+  const ops = queue.ops.filter((other, index) => {
+    if (other.kind !== 'delete') return true;
+    const seen = typeof other.base === 'object' ? other.base.after : undefined;
+    return unseenTexts(queue.ops.slice(0, index), seen).length === 0;
+  });
+  const readable = applyOps(confirmed, ops, noteId);
+  // A text that cannot be read any more still says that the note is wanted.
+  const whole = applyOps(
+    confirmed,
+    ops.map((other) => ({ ...other, problem: undefined })),
+    noteId,
+  );
   const isWanted = ops.some(({ kind }) => kind === 'content' || kind === 'create' || kind === 'restore');
   // What destroyed itself stays gone, edits included. That is a promise.
-  if (!final || final.deletedAt || !isWanted || reason === 'expired') return { ...queue, confirmed: null, ops: [] };
+  if (!whole || whole.deletedAt || !isWanted || reason === 'expired') return { ...queue, confirmed: null, ops: [] };
+  const { encryptedBody, wrappedNoteKey, outdated } = readable ?? {};
+  const final: Row = { ...(readable ?? whole), encryptedBody, wrappedNoteKey, outdated, deletedAt: null };
   const add = replacing(op, newId);
 
   // More than one text if several tabs edited the note, not knowing of each other.
   const isReplaced = ({ id }: PendingOp) =>
     ops.some(({ kind, base }) => kind === 'content' && typeof base === 'object' && base.after === id);
-  const edits = ops.filter((other) => (other.kind === 'content' || other.kind === 'create') && !isReplaced(other));
+  const edits = ops.filter((other) => isText(other) && !isReplaced(other));
   /** The note with this one of its texts, even if that cannot be read here. */
   const rowWith = (edit?: PendingOp): Row => {
     if (!edit) return final;

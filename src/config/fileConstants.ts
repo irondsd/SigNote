@@ -35,3 +35,6 @@ export function isImageMime(mime: string) {
 }
 
 export const UPLOAD_COUNTER_KEY = 'fileUploadCounter';
+
+/** Refuses a change that would be applied without the attachments it brings. */
+export const FILES_MISSING = 'FILES_MISSING';

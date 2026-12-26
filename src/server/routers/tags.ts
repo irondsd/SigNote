@@ -12,7 +12,7 @@ import {
   updateTag,
 } from '@/controllers/tags';
 import { normalizeTagName } from '@/lib/tagName';
-import { assertOwner } from '@/server/ownership';
+import { assertAccount, assertOwner } from '@/server/ownership';
 import { objectId, op } from '@/server/schemas/common';
 import { protectedProcedure, router } from '@/server/trpc';
 
@@ -25,17 +25,13 @@ const tagColor = z.enum(TAG_COLORS);
  */
 const fromDevice = op.optional();
 
-function assertAccount(userId: string, made?: { account?: string }) {
-  if (made?.account && made.account !== userId) throw new TRPCError({ code: 'FORBIDDEN', message: 'ACCOUNT_MISMATCH' });
-}
-
 export const tagsRouter = router({
   list: protectedProcedure.query(({ ctx }) => listTagsWithCounts(ctx.userId)),
 
   create: protectedProcedure
     .input(z.object({ id: z.uuidv7().optional(), name: z.string(), color: tagColor.nullish(), op: fromDevice }))
     .mutation(async ({ ctx, input }) => {
-      assertAccount(ctx.userId, input.op);
+      assertAccount(ctx.userId, input.op?.account);
       if (!normalizeTagName(input.name)) {
         throw new TRPCError({ code: 'BAD_REQUEST', message: 'Tag name is required' });
       }
@@ -55,7 +51,7 @@ export const tagsRouter = router({
     )
     // Null only with an `op`: the tag has been deleted.
     .mutation(async ({ ctx, input }) => {
-      assertAccount(ctx.userId, input.op);
+      assertAccount(ctx.userId, input.op?.account);
       const tag = await getTagById(input.id);
       if (!tag && input.op) return null;
       assertOwner(tag, ctx.userId);
@@ -96,7 +92,7 @@ export const tagsRouter = router({
     }),
 
   delete: protectedProcedure.input(z.object({ id: objectId, op: fromDevice })).mutation(async ({ ctx, input }) => {
-    assertAccount(ctx.userId, input.op);
+    assertAccount(ctx.userId, input.op?.account);
     const tag = await getTagById(input.id);
     if (!tag && input.op) return { success: true as const };
     assertOwner(tag, ctx.userId);

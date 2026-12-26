@@ -3,7 +3,7 @@ import { v7 as uuidv7 } from 'uuid';
 import { classifyFailure } from '@/lib/sync/classifyFailure';
 import type { OtpCachedRecord } from '@/lib/otpStore';
 import type { EncryptedPayload } from '@/types/crypto';
-import { nextStep, OUTDATED, type OtpChange, type OtpFields } from './changes';
+import { isSameAfterKeyChange, nextStep, OUTDATED, type OtpChange, type OtpFields } from './changes';
 import type { OtpOutbox } from './outbox';
 
 /** Sending the Authenticator's unsent changes, whatever the network does in between. */
@@ -90,8 +90,11 @@ async function sendOne(deps: OtpSendDeps, id: string): Promise<void> {
         if (change.problem !== OUTDATED) await alter(change, (now) => ({ ...now, problem: OUTDATED }));
         return;
       }
-      // After a key change the server has the same credential encrypted anew.
-      const base = records.get(id) ?? change.base;
+      // The key change encrypted the server's record anew. For new looks that makes no difference, but a
+      // deletion is only for the credential that was seen. With the old base it is not carried out.
+      const record = records.get(id);
+      const isAsSeen = change.kind !== 'delete' || isSameAfterKeyChange(change, record, keys);
+      const base = (isAsSeen && record) || change.base;
       const adopted = await alter(change, (now) => ({ ...now, keys, base }));
       if (!adopted) return;
       change = adopted;

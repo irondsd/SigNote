@@ -254,7 +254,7 @@ export function OtpVaultProvider({ children }: { children: React.ReactNode }) {
     const run = async () => {
       if (!isCurrent()) return;
       const [{ records: wire, serverTime }, profile] = await Promise.all([
-        otpTrpcClient.otp.list.query(),
+        otpTrpcClient.otp.list.query({ account: userId }),
         otpTrpcClient.encryption.profile.query(),
       ]);
 

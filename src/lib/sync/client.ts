@@ -14,7 +14,7 @@ import { knownNote, showAnswer, showTagAnswer, tagListKey } from './queryLists';
 import { everyOp } from './queue';
 import { recentDays, setRecentOnly } from './recentDays';
 import { files, forgetCopy, outbox, replica, SYNC_NAME as NAME } from './stores';
-import { filesIn, sendFilesOf } from './uploads';
+import { filesIn, filesNotSettled, sendFilesOf } from './uploads';
 import { filesInHistories, keepRecentHistories } from './histories';
 import { sendOp, sendTagOp } from './transport';
 import { vaultGeneration } from './sealed';
@@ -59,10 +59,11 @@ function engineFor(userId: string): SyncEngine {
   const next = createSync({
     userId,
     outbox,
-    send: (queue, op) => sendOp(trpcClient, queue, op),
+    send: (queue, op, missingFiles) => sendOp(trpcClient, queue, op, missingFiles),
     sendTag: (queue, op) => sendTagOp(trpcClient, queue, op),
     files: {
       send: (op) => sendFilesOf(op, { files, userId, generation: vaultGeneration }),
+      notSettled: (op) => filesNotSettled(op, files, userId),
       settled: (op) => files.settled(userId, filesIn(op)),
       neededAgain: (op) => files.neededAgain(userId, filesIn(op)),
     },
@@ -97,7 +98,7 @@ function pullerFor(userId: string) {
     pull: createPuller({
       userId,
       replica,
-      fetchPage: (cursor) => trpcClient.sync.pull.query({ cursor }),
+      fetchPage: (request) => trpcClient.sync.pull.query(request),
       isOnline,
       isActive: () => isActive(userId),
       recentDays,

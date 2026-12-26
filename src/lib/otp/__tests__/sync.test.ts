@@ -1,9 +1,11 @@
 /** @jest-environment jsdom */
 import '@/test/idb';
 
+import { toast } from 'sonner';
+
 import { setActiveAccountId } from '@/lib/accountScope';
 import { deriveOtpVaultKey } from '@/lib/crypto';
-import { loadVault, saveVault, type OtpCachedRecord } from '@/lib/otpStore';
+import { loadRecords, loadVault, saveVault, type OtpCachedRecord } from '@/lib/otpStore';
 import { otpOutbox } from '@/lib/sync/stores';
 import { addOtpChange, keysId, OUTDATED, type OtpInput } from '../changes';
 import { forgetOtpChanges, keepOtpKeysForChanges, loadOtpChanges, pendingOtp, watchedOutbox } from '../pending';
@@ -13,7 +15,7 @@ import { lockedOldKeys, pushOtp, reopenWithBiometrics } from '../sync';
 /** With the real encryption: changes outliving the keys they were made with. */
 
 const ME = 'me';
-const mockServer = { generation: 0, records: new Map<string, OtpCachedRecord>() };
+const mockServer = { account: 'me', generation: 0, records: new Map<string, OtpCachedRecord>() };
 
 jest.mock('@/lib/otpTrpcClient', () => {
   const answer = (id: string, fields: object) => {
@@ -28,11 +30,39 @@ jest.mock('@/lib/otpTrpcClient', () => {
         profile: { query: async () => ({ exists: true, profileId: 'p', generation: mockServer.generation }) },
       },
       otp: {
-        list: { query: async () => ({ records: [...mockServer.records.values()], serverTime: Date.now() }) },
-        create: { mutate: async ({ id, ...fields }: { id: string }) => answer(id, fields) },
+        list: {
+          query: async ({ account }: { account: string }) => {
+            if (account !== mockServer.account) {
+              throw Object.assign(new Error('ACCOUNT_MISMATCH'), { data: { code: 'FORBIDDEN' } });
+            }
+            return { records: [...mockServer.records.values()], serverTime: Date.now() };
+          },
+        },
+        remove: {
+          mutate: async ({ id, expectedRevision }: { id: string; expectedRevision: number }) => {
+            const { revision } = mockServer.records.get(id)!;
+            if (revision !== expectedRevision) throw new Error(`${id} is at ${revision}, not ${expectedRevision}`);
+            return Object.assign(mockServer.records.get(id)!, {
+              payload: null,
+              revision: revision + 1,
+              deletedAt: '2026-02-01T00:00:00.000Z',
+            });
+          },
+        },
+        create: {
+          mutate: async ({ id, account: _account, ...fields }: { id: string; account: string }) => answer(id, fields),
+        },
         update: {
-          mutate: async ({ id, expectedRevision: _, payload, ...fields }: { id: string; [name: string]: unknown }) =>
-            answer(id, { ...fields, ...(payload ? { payload } : {}) }),
+          mutate: async ({
+            id,
+            expectedRevision: _,
+            account: _account,
+            payload,
+            ...fields
+          }: {
+            id: string;
+            [name: string]: unknown;
+          }) => answer(id, { ...fields, ...(payload ? { payload } : {}) }),
         },
       },
     },
@@ -98,6 +128,7 @@ let first: CryptoKey;
 let second: CryptoKey;
 beforeEach(async () => {
   mockServer.generation = 0;
+  mockServer.account = ME;
   mockServer.records.clear();
   setActiveAccountId(ME);
   await forgetOtpChanges(ME);
@@ -109,7 +140,9 @@ beforeEach(async () => {
 /** The account's keys are replaced on another device, which encrypts every record anew. */
 async function rotate(): Promise<void> {
   mockServer.generation = 1;
-  for (const record of mockServer.records.values()) {
+  for (const [id, before] of mockServer.records) {
+    const record = { ...before };
+    mockServer.records.set(id, record);
     const plain = await decryptOtpRecord(first, record.id, record.payload!);
     record.payload = await encryptOtpRecord(second, record.id, plain);
     record.revision++;
@@ -177,6 +210,46 @@ describe('after the keys were replaced', () => {
     expect(mockServer.records.get('a')).toMatchObject({ color: 'teal' });
   });
 
+  describe('a deletion from before', () => {
+    const editElsewhere = async (key: CryptoKey) =>
+      mockServer.records.set('a', {
+        ...mockServer.records.get('a')!,
+        payload: await encryptOtpRecord(key, 'a', secrets('New seed')),
+        revision: mockServer.records.get('a')!.revision + 1,
+      });
+    beforeEach(async () => {
+      await seed(first, 'a', 'Before');
+      await change('a', { kind: 'delete' }, 0);
+    });
+    // The vault of today's keys may be here or not.
+    const send = async (isEnrolled: boolean) => {
+      if (isEnrolled) await enroll(second, 1);
+      await pushOtp(ME);
+      expect(pendingOtp()).toEqual([]);
+    };
+
+    it.each([true, false])('is carried out if nothing else happened to the credential', async (isEnrolled) => {
+      await rotate();
+      await send(isEnrolled);
+      expect(mockServer.records.get('a')).toMatchObject({ payload: null, deletedAt: expect.any(String) });
+    });
+
+    it.each([true, false])('leaves one alone that was changed before the key change', async (isEnrolled) => {
+      await editElsewhere(first);
+      await rotate();
+      await send(isEnrolled);
+      expect(await namesOnServer(second)).toEqual(['New seed']);
+      expect(toast.info).toHaveBeenCalledWith(expect.stringContaining('was not deleted'), expect.anything());
+    });
+
+    it.each([true, false])('leaves one alone that was changed after it', async (isEnrolled) => {
+      await rotate();
+      await editElsewhere(second);
+      await send(isEnrolled);
+      expect(await namesOnServer(second)).toEqual(['New seed']);
+    });
+  });
+
   it('asks for biometrics where the old key was behind them', async () => {
     await enroll(first, 0, true);
     await editBoth();
@@ -217,6 +290,17 @@ describe('the old keys', () => {
     expect(pendingOtp()).toEqual([]);
     expect(await loadVault(ME)).not.toBeNull();
   });
+});
+
+it('takes and sends nothing while the browser is signed in to another account', async () => {
+  await change('a', { kind: 'update', fields: { color: 'teal' } }, 0);
+  await seed(second, 'theirs', 'Theirs');
+  const before = await loadRecords(ME);
+  mockServer.account = 'someone-else';
+  await expect(pushOtp(ME)).rejects.toThrow('ACCOUNT_MISMATCH');
+  // It is not taken for a change of a credential that is gone.
+  expect(pendingOtp()).toHaveLength(1);
+  expect(await loadRecords(ME)).toEqual(before);
 });
 
 it('shows nothing of another account', async () => {

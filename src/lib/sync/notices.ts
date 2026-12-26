@@ -30,6 +30,15 @@ export function tellUser(event: SyncEvent): void {
     });
     return;
   }
+  if (event.type === 'notDeleted') {
+    posthog.capture('sync_conflict', { tier: TIER_ITEM[event.tier], outcome: 'lost' });
+    toast.info(`${quoted(event.title)} was not deleted`, {
+      id: `sync-${event.noteId}`,
+      description: 'It was edited in another tab in the meantime.',
+      duration: 10_000,
+    });
+    return;
+  }
   if (event.type !== 'answered') return;
 
   const { tier, noteId, op, answer } = event;

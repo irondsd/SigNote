@@ -13,9 +13,16 @@ export async function sendOp(
   api: Api,
   { userId, tier, noteId: id }: Pick<NoteQueue, 'userId' | 'tier' | 'noteId'>,
   change: PendingOp,
+  missingFiles: string[] = [],
 ): Promise<Answer> {
   const signal = AbortSignal.timeout(ANSWER_TIMEOUT_MS);
-  const op = { id: change.id, editedAt: change.editedAt, sentAt: new Date().toISOString(), account: userId };
+  const op = {
+    id: change.id,
+    editedAt: change.editedAt,
+    sentAt: new Date().toISOString(),
+    account: userId,
+    ...(missingFiles.length > 0 && { files: missingFiles }),
+  };
   // The next change is only sent after the one it is based on was answered, which sets the number.
   const contentOp = { ...op, baseContentRev: typeof change.base === 'number' ? change.base : 0 };
   // The tiers' procedures differ only in the body they take, and the queue holds what the tier's editor made.

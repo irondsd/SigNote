@@ -9,7 +9,8 @@ const MAX_OVERTAKEN = 5;
 export type PullDeps = {
   userId: string;
   replica: Replica;
-  fetchPage: (cursor: string | null) => Promise<FeedPage>;
+  /** Must be refused if another account is signed in by now: the page is stored as this one's. */
+  fetchPage: (request: { cursor: string | null; account: string }) => Promise<FeedPage>;
   isOnline?: () => boolean;
   /** Whether this is still the signed-in account. */
   isActive?: () => boolean;
@@ -35,7 +36,7 @@ export function createPuller({
     state &&= (await replica.state(userId)) ?? null;
     let overtaken = 0;
     while (state && isActive() && isOnline() && overtaken < MAX_OVERTAKEN) {
-      const page = await fetchPage(state.cursor);
+      const page = await fetchPage({ cursor: state.cursor, account: userId });
       if (!isActive()) return;
       const applied = await replica.apply(state, page);
       if (applied.taken && !page.more) return;

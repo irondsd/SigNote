@@ -3,7 +3,14 @@ import { v7 as uuidv7 } from 'uuid';
 
 import type { RouterOutputs } from '@/lib/routerOutputs';
 import type { ClientTag, Tier } from '@/lib/tiers';
-import { openSyncDatabase, startingWith, type CopyState, type SyncDatabase, type SyncDb } from './database';
+import {
+  openSyncDatabase,
+  startingWith,
+  type CopyState,
+  type KeptTag,
+  type SyncDatabase,
+  type SyncDb,
+} from './database';
 import { isOver } from './localLists';
 import type { Answer, Row } from './types';
 
@@ -27,23 +34,29 @@ const blank = (userId: string): CopyState => ({ userId, cursor: null, batch: uui
 
 type Writing<Stores extends StoreNames<SyncDb>> = IDBPTransaction<SyncDb, Stores[], 'readwrite'>;
 
+/**
+ * Whether the copy has heard of something later than `rev` about a note or tag. An
+ * answer can take longer than the pages of the feed that were asked for after it,
+ * and those do not come again.
+ */
+const isOvertaken = (rev: number, kept: { rev?: number } | undefined, { upTo = -1 }: CopyState) =>
+  kept ? (kept.rev ?? -1) > rev : rev <= upTo;
+
 /** Takes the server's answer to a change into the copy; part of the transaction that takes the change off the queue. */
 export async function keepAnswer(
   tx: Writing<'queues' | 'notes' | 'copies' | 'tagAliases'>,
   key: { userId: string; tier: Tier; id: string },
-  { note }: Answer,
+  { note, rev = note?.rev }: Answer,
 ): Promise<void> {
   const state = await tx.objectStore('copies').get(key.userId);
-  if (!state) return;
+  // Without a number it says nothing about now, and the feed will.
+  if (!state || rev === undefined) return;
   const path: [string, Tier, string] = [key.userId, key.tier, key.id];
   const notes = tx.objectStore('notes');
+  if (isOvertaken(rev, (await notes.get(path))?.note, state)) return;
   const now = Date.now();
   if (!note || isOver(note, now) || isTooOld(note, state, now)) void notes.delete(path);
-  else {
-    const kept = await notes.get(path);
-    if ((kept?.note.rev ?? -1) > (note.rev ?? -1)) return;
-    void notes.put({ ...key, note, batch: state.batch });
-  }
+  else void notes.put({ ...key, note, batch: state.batch });
   void tx.objectStore('copies').put({ ...state, version: state.version + 1 });
 }
 
@@ -52,12 +65,16 @@ export async function keepTag(
   tx: Writing<'queues' | 'tags' | 'copies' | 'tagAliases'>,
   userId: string,
   id: string,
-  tag: ClientTag | null,
+  tag: KeptTag['tag'] | null,
 ): Promise<void> {
   const state = await tx.objectStore('copies').get(userId);
   if (!state) return;
-  if (tag) void tx.objectStore('tags').put({ userId, id: tag._id, tag, batch: state.batch });
-  else void tx.objectStore('tags').delete([userId, id]);
+  const tags = tx.objectStore('tags');
+  if (tag) {
+    if (isOvertaken(tag.rev ?? -1, (await tags.get([userId, tag._id]))?.tag, state)) return;
+    void tags.put({ userId, id: tag._id, tag, batch: state.batch });
+    // A tag's id is never used again, so this holds however late it comes.
+  } else void tags.delete([userId, id]);
   void tx.objectStore('copies').put({ ...state, version: state.version + 1 });
 }
 
@@ -117,6 +134,7 @@ export function openReplica({ open }: SyncDatabase = openSyncDatabase()) {
       const next: CopyState = {
         ...current,
         cursor: page.cursor,
+        upTo: page.upTo,
         version: current.version + 1,
         generation: page.generation,
         ...(page.reset && { batch: uuidv7() }),

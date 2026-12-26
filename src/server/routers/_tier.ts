@@ -3,11 +3,13 @@ import { z } from 'zod';
 
 import { reconcileFiles } from '@/controllers/fileMentions';
 import { MAX_VERSIONS } from '@/config/constants';
+import { FILES_MISSING } from '@/config/fileConstants';
+import { areFilesStored } from '@/controllers/files';
 import { fateOf, findReceipt, saveReceipt, type Receipt } from '@/controllers/sync';
 import { getOwnedTagIds, touchTags } from '@/controllers/tags';
-import { withVaultWrite } from '@/db/encryptionState';
+import { getEncryptionState, withVaultWrite } from '@/db/encryptionState';
 import type { Edited, NewTierNote, TierNote, TierRepo } from '@/db/tier';
-import { assertOwner } from '@/server/ownership';
+import { assertAccount, assertOwner } from '@/server/ownership';
 import {
   contentOp,
   fileIdList,
@@ -36,8 +38,15 @@ type ContentOp = z.infer<typeof contentOp>;
  *
  * `note` is the note as it is now, which after a repeat may be later than what
  * the operation left behind; null if there is none.
+ *
+ * `rev` tells a device whether it has heard of something later since: the note's,
+ * or without one the account's latest. Missing from a repeated `gone`, which does
+ * not say what is there now.
  */
-export type OpAnswer<C> = Pick<Receipt, 'outcome' | 'reason' | 'versionId'> & { note: TierNote<C> | null };
+export type OpAnswer<C> = Pick<Receipt, 'outcome' | 'reason' | 'versionId'> & {
+  note: TierNote<C> | null;
+  rev?: number;
+};
 
 /** What a mutation did. Without an `outcome` it was applied. */
 type Done<C> = { note: TierNote<C> | null } & Partial<Pick<Edited<C>, 'outcome' | 'versionId'>>;
@@ -57,21 +66,25 @@ export function makeTierRouterParts<C extends object, V extends Partial<C>>(repo
   /** Applies an operation, or repeats the answer if it already was. The caller holds the write lock. */
   const once = async (
     userId: string,
-    { id: opId, account = userId }: Op,
+    { id: opId, account, files = [] }: Op,
     action: string,
     work: () => Promise<OpAnswer<C> & { noteId: string }>,
   ): Promise<OpAnswer<C>> => {
-    if (account !== userId) throw new TRPCError({ code: 'FORBIDDEN', message: 'ACCOUNT_MISMATCH' });
+    assertAccount(userId, account);
+    const revOf = async (note: Note | null) => note?.rev ?? (await getEncryptionState(userId)).changeSeq;
     const name = `${tier}.${action}`;
     const receipt = await findReceipt(userId, opId);
     if (receipt) {
       if (receipt.action !== name) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Operation id already used' });
       const { outcome, reason, versionId, noteId } = receipt;
-      return { outcome, reason, versionId, note: outcome === 'gone' ? null : await repo.getById(userId, noteId) };
+      if (outcome === 'gone') return { outcome, reason, versionId, note: null };
+      const note = await repo.getById(userId, noteId);
+      return { outcome, reason, versionId, note, rev: await revOf(note) };
     }
+    if (!(await areFilesStored(userId, files))) throw new TRPCError({ code: 'BAD_REQUEST', message: FILES_MISSING });
     const { noteId, note, outcome, reason = null, versionId = null } = await work();
     await saveReceipt(userId, { opId, action: name, noteId, outcome, reason, versionId });
-    return { outcome, reason, versionId, note };
+    return { outcome, reason, versionId, note, rev: await revOf(note) };
   };
 
   /**

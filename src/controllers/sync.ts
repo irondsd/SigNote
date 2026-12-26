@@ -79,6 +79,8 @@ export type SyncPage = {
   changes: SyncChange[];
   /** Where to go on from. Opaque to the device. */
   cursor: string;
+  /** Whatever had a number up to this one has been sent by now, or has got a higher one since. */
+  upTo: number;
   more: boolean;
   /**
    * This page starts a full download: what the device has and does not receive
@@ -232,7 +234,9 @@ export function pullChanges(
       more && last
         ? { floor: from.floor, rev: last.rev, row: { kind: last.kind, id: last.id } }
         : { floor: state.syncFloor, rev: state.changeSeq };
-    return { changes, cursor: formatCursor(next), more, reset, generation };
+    // Other rows may share the number of the last one.
+    const upTo = more && last ? last.rev - 1 : state.changeSeq;
+    return { changes, cursor: formatCursor(next), upTo, more, reset, generation };
   });
 }
 
