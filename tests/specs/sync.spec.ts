@@ -1,6 +1,7 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { v7 as uuidv7 } from 'uuid';
 
+import { getOrCreateUserId } from '../fixtures/getOrCreateUserId';
 import { seedNotes } from '../fixtures/seedNotes';
 import { createTestSession } from '../utils/createTestSession';
 import { injectSession } from '../utils/injectSession';
@@ -22,10 +23,13 @@ async function signedIn(page: Page) {
   return account.address;
 }
 
-async function pull(request: APIRequestContext, cursor: string | null) {
+async function pull(request: APIRequestContext, account: string, cursor: string | null) {
   const pages: SyncPage[] = [];
   do {
-    const response = await trpcQuery(request, 'sync.pull', { cursor: pages.at(-1)?.cursor ?? cursor });
+    const response = await trpcQuery(request, 'sync.pull', {
+      cursor: pages.at(-1)?.cursor ?? cursor,
+      account,
+    });
     expect(response.status()).toBe(200);
     pages.push(await trpcData<SyncPage>(response));
   } while (pages.at(-1)!.more);
@@ -48,7 +52,8 @@ test('a device downloads everything in pages, then only what changed', async ({ 
   const encryptedBody = { alg: 'A256GCM', iv: 'AAAAAAAAAAAAAAAA', ciphertext: 'AAAA' };
   await mutate(request, 'secrets.create', { title: 'A secret', encryptedBody });
 
-  const all = await pull(request, null);
+  const userId = await getOrCreateUserId(address);
+  const all = await pull(request, userId, null);
   expect(all.pages.map(({ reset, more }) => ({ reset, more }))).toEqual([
     { reset: true, more: true },
     { reset: false, more: false },
@@ -60,14 +65,14 @@ test('a device downloads everything in pages, then only what changed', async ({ 
   await mutate(request, 'notes.setTags', { id: first.id, tags: [tag._id] });
   await mutate(request, 'notes.delete', { id: second.id });
 
-  const next = await pull(request, all.cursor);
+  const next = await pull(request, userId, all.cursor);
   expect(next.pages[0].reset).toBe(false);
   expect(next.changes).toEqual([
     expect.objectContaining({ kind: 'note', id: first.id, note: expect.objectContaining({ tags: [tag._id] }) }),
     expect.objectContaining({ kind: 'tag', id: tag._id }),
     { kind: 'note', id: second.id, gone: 'deleted' },
   ]);
-  expect((await pull(request, next.cursor)).changes).toEqual([]);
+  expect((await pull(request, userId, next.cursor)).changes).toEqual([]);
 });
 
 test('an edit that arrives late, and twice, loses no text and is applied once', async ({ page }) => {

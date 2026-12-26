@@ -6,7 +6,7 @@ import { createSync, type SyncEvent } from '../engine';
 import { openFileStore, type FileStore } from '../files';
 import { openOutbox } from '../outbox';
 import type { Answer, Change, PendingOp, Row } from '../types';
-import { filesIn, sendFilesOf } from '../uploads';
+import { filesIn, filesNotSettled, sendFilesOf } from '../uploads';
 
 const DAY = 24 * 60 * 60 * 1000;
 const USER = 'u1';
@@ -140,7 +140,7 @@ describe('sending', () => {
     expect(posted).toEqual([]);
   });
 
-  function start(answer: (op: PendingOp) => Partial<Answer> = () => ({})) {
+  function start(answer: (op: PendingOp, missingFiles?: string[]) => Partial<Answer> = () => ({})) {
     const outbox = openOutbox(database);
     const log: string[] = [];
     const events: SyncEvent[] = [];
@@ -148,13 +148,14 @@ describe('sending', () => {
       userId: USER,
       outbox,
       onEvent: (event) => void events.push(event),
-      send: async (_queue, op) => {
+      send: async (_queue, op, missingFiles) => {
         log.push(...posted.splice(0), op.kind);
         const note = { _id: 'n', content: 'x', contentRev: 1, tags: [] } as unknown as Row;
-        return { outcome: 'applied', reason: null, versionId: null, note, ...answer(op) };
+        return { outcome: 'applied', reason: null, versionId: null, note, ...answer(op, missingFiles) };
       },
       files: {
         send: (op) => sendFiles(op),
+        notSettled: (op) => filesNotSettled(op, files, USER),
         settled: (op) => files.settled(USER, filesIn(op)),
         neededAgain: (op) => files.neededAgain(USER, filesIn(op)),
       },
@@ -200,6 +201,59 @@ describe('sending', () => {
     await engine.retry(queue, queue.ops[0].id);
     expect(log).toEqual(['a', 'create']);
     engine.stop();
+  });
+
+  /** The first request about the note is lost, and by the next one the account is full and the upload cleaned up. */
+  describe('again after a long time without a connection', () => {
+    const lost = () => new Error('Failed to fetch');
+    const missing = () => Object.assign(new Error('FILES_MISSING'), { data: { code: 'BAD_REQUEST' } });
+    const comeBackLater = async (answer: (missingFiles?: string[]) => Partial<Answer>) => {
+      await files.keep(file('a'), bytes(1));
+      let isLost = true;
+      const started = start((_op, missingFiles) => {
+        if (isLost) throw lost();
+        return answer(missingFiles);
+      });
+      await started.engine.add({ ...ref, change: creation(mention('a')) });
+      await started.engine.push();
+      expect(started.engine.queues()[0].ops).toMatchObject([{ state: 'sent' }]);
+      expect(await files.about(USER, 'a')).toMatchObject({ state: 'uploaded' });
+      await age('a', 8 * DAY);
+      isLost = false;
+      refuse = { message: 'Storage quota exceeded', code: 'BAD_REQUEST' };
+      await started.engine.push();
+      return started;
+    };
+
+    it('keeps the note and the file if neither had arrived', async () => {
+      const { engine, events } = await comeBackLater((missingFiles) => {
+        if (missingFiles?.includes('a')) throw missing();
+        return {};
+      });
+      const [queue] = engine.queues();
+      expect(queue.ops).toMatchObject([
+        { kind: 'create', state: 'blocked', problem: { reason: 'refused', message: 'Storage quota exceeded' } },
+      ]);
+      expect(events).toContainEqual(expect.objectContaining({ type: 'blocked' }));
+      // Not a copy, which could go at any time.
+      expect(await files.about(USER, 'a')).toMatchObject({ state: 'uploaded' });
+      await files.clearCopies();
+      expect(await here('a')).toEqual(['a']);
+
+      posted = [];
+      refuse = null;
+      await engine.retry(queue, queue.ops[0].id);
+      expect(engine.queues()).toEqual([]);
+      expect(await files.about(USER, 'a')).toMatchObject({ state: 'copy' });
+      engine.stop();
+    });
+
+    it('is not needed if the note had arrived and only the answer was lost', async () => {
+      const { engine } = await comeBackLater(() => ({}));
+      expect(engine.queues()).toEqual([]);
+      expect(await files.about(USER, 'a')).toMatchObject({ state: 'copy' });
+      engine.stop();
+    });
   });
 
   it('is repeated for a note that is made anew because the server does not have it any more', async () => {

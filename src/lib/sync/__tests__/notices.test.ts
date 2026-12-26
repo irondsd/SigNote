@@ -52,6 +52,11 @@ it('says that a deletion lost to an edit', () => {
   expect(info.mock.calls[0][0]).toBe('“Groceries” was not deleted');
 });
 
+it('says that a deletion did not know of an edit in another tab', () => {
+  tellUser({ type: 'notDeleted', tier: 'notes', noteId: 'n', title: 'Groceries' });
+  expect(info.mock.calls[0][0]).toBe('“Groceries” was not deleted');
+});
+
 it('says that an edit went with its note', () => {
   answered('content', { outcome: 'gone', reason: 'expired', note: null });
   expect(info.mock.calls[0][0]).toBe('“Mine” has self-destructed');

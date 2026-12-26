@@ -64,11 +64,14 @@ export async function sendOtp(session: OtpSession): Promise<{ records: OtpCached
       outbox,
       isCurrent,
       api: {
-        create: async (id, fields) => cached(await create.mutate({ id, ...fields } as RouterInputs['otp']['create'])),
+        create: async (id, fields) =>
+          cached(await create.mutate({ id, ...fields, account: userId } as RouterInputs['otp']['create'])),
         update: async (id, expectedRevision, { payload, payloadVersion: _made, ...style }: OtpFields) =>
-          cached(await update.mutate({ id, expectedRevision, payload: payload ?? undefined, ...style })),
-        remove: async (id, expectedRevision) => cached(await remove.mutate({ id, expectedRevision })),
-        reorder: async (items) => (await reorder.mutate({ items })).records.map(cached),
+          cached(
+            await update.mutate({ id, expectedRevision, payload: payload ?? undefined, ...style, account: userId }),
+          ),
+        remove: async (id, expectedRevision) => cached(await remove.mutate({ id, expectedRevision, account: userId })),
+        reorder: async (items) => (await reorder.mutate({ items, account: userId })).records.map(cached),
       },
       conflictOf(error) {
         const row = conflictRow<WireRecord>(error);
@@ -154,7 +157,8 @@ export async function pushOtp(userId: string): Promise<void> {
 
 async function sendWithoutVault(userId: string): Promise<void> {
   const [{ records }, profile] = await Promise.all([
-    otpTrpcClient.otp.list.query(),
+    // Refused if another account is signed in by now, and with it the rest.
+    otpTrpcClient.otp.list.query({ account: userId }),
     otpTrpcClient.encryption.profile.query(),
   ]);
   if (!profile.exists || !profile.profileId) return;

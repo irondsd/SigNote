@@ -1,5 +1,13 @@
 import type { OtpCachedRecord } from '@/lib/otpStore';
-import { addOtpChange, layOtpChanges, nextStep, OUTDATED, type OtpChange, type OtpInput } from '../changes';
+import {
+  addOtpChange,
+  isSameAfterKeyChange,
+  layOtpChanges,
+  nextStep,
+  OUTDATED,
+  type OtpChange,
+  type OtpInput,
+} from '../changes';
 
 const payload = (iv: string) => ({ alg: 'A256GCM' as const, iv, ciphertext: 'c' });
 const record = (over: Partial<OtpCachedRecord> = {}): OtpCachedRecord => ({
@@ -58,6 +66,38 @@ describe('what waits for a record', () => {
     const outdated = { ...after([edit('1')])!, problem: OUTDATED };
     expect(after([paint], record(), outdated)?.problem).toBe(OUTDATED);
     expect(after([edit('2')], record(), outdated)?.problem).toBeUndefined();
+  });
+});
+
+describe('a deletion', () => {
+  const later = record({ payload: payload('later'), revision: 9 });
+  const removeUnder = (keys: string, waiting?: OtpChange) =>
+    addOtpChange(waiting, remove, { userId: 'me', id: 'a', base: later, keys });
+
+  it('is of the record shown when that has replaced a payload nobody can open', () => {
+    expect(removeUnder('p:1', after([edit('1')]))).toMatchObject({ base: later, keys: 'p:1' });
+    expect(removeUnder('p:1', after([paint]))).toMatchObject({ base: later, keys: 'p:1' });
+  });
+
+  it('is of what its own payload was made to otherwise', () => {
+    expect(removeUnder('p:0', after([edit('1')]))).toMatchObject({ base: record(), keys: 'p:0' });
+  });
+});
+
+describe('after a key change', () => {
+  const change = (keys: string, base: OtpCachedRecord | null = record()) => ({ base, keys });
+
+  it('a record is the same if nothing but the key changes raised its revision', () => {
+    expect(isSameAfterKeyChange(change('p:0'), record({ revision: 4 }), 'p:1')).toBe(true);
+    expect(isSameAfterKeyChange(change('p:0'), record({ revision: 5 }), 'p:2')).toBe(true);
+    expect(isSameAfterKeyChange(change('p:0'), record({ revision: 5 }), 'p:1')).toBe(false);
+    expect(isSameAfterKeyChange(change('p:0'), record({ revision: 3 }), 'p:1')).toBe(false);
+  });
+
+  it('nothing is the same under another profile, or if it is not known', () => {
+    expect(isSameAfterKeyChange(change('q:0'), record({ revision: 4 }), 'p:1')).toBe(false);
+    expect(isSameAfterKeyChange(change('p:0', null), record({ revision: 4 }), 'p:1')).toBe(false);
+    expect(isSameAfterKeyChange(change('p:0'), undefined, 'p:1')).toBe(false);
   });
 });
 

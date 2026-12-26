@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 
 import { setActiveAccountId } from '@/lib/accountScope';
 import { isOnline, subscribeConnectivity } from '@/lib/connectivity';
+import { showNote } from '@/lib/sync/applyPending';
 import { forgetChanges, pendingQueues, pushChanges, startSync } from '@/lib/sync/client';
 import { sendOp } from '@/lib/sync/transport';
 import type { Answer, PendingOp, Row } from '@/lib/sync/types';
@@ -143,7 +144,8 @@ it('keeps several changes of a note in order, and nothing of a note deleted befo
     await result.current.update.mutateAsync({ id: 'a', note: NOTE, pinned: true });
     await result.current.update.mutateAsync({ id: 'a', note: NOTE, snoozedUntil: null });
     const id = await result.current.create.mutateAsync({ title: 'Short-lived', content: '' });
-    await result.current.remove.mutateAsync({ id, note: { ...NOTE, _id: id }, from: {} });
+    const { textOp } = showNote(pendingQueues().find(({ noteId }) => noteId === id)!)!;
+    await result.current.remove.mutateAsync({ id, note: { ...NOTE, _id: id }, from: { textOp } });
   });
   expect(pendingQueues()).toHaveLength(1);
   await reconnect();

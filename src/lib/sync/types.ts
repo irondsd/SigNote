@@ -104,6 +104,8 @@ export type Answer = {
   reason: 'deleted' | 'expired' | 'moved' | 'unknown' | null;
   versionId: string | null;
   note: Row | null;
+  /** The change number it is true of. */
+  rev?: number;
 };
 
 // ─── Tags ────────────────────────────────────────────────────────────────────

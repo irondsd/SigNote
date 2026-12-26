@@ -64,7 +64,7 @@ describe('change numbers', () => {
 describe('the change feed', () => {
   it('is empty for a new account', async () => {
     const page = await pullChanges(USER, null);
-    expect(page).toEqual({ changes: [], cursor: '0.0', more: false, reset: true, generation: 0 });
+    expect(page).toEqual({ changes: [], cursor: '0.0', upTo: 0, more: false, reset: true, generation: 0 });
     expect(await pullChanges(USER, page.cursor)).toMatchObject({ changes: [], more: false, reset: false });
   });
 

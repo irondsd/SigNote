@@ -49,6 +49,12 @@ export function filesIn(op: PendingOp): string[] {
   return [...new Set([...(text.fileIds ?? []), ...extractFileIds(text.content ?? '')])];
 }
 
+/** Those of them that, as far as this device knows, no note on the server has yet. */
+export async function filesNotSettled(op: PendingOp, files: FileStore, userId: string): Promise<string[]> {
+  const known = await Promise.all(filesIn(op).map((id) => files.about(userId, id).catch(() => undefined)));
+  return known.flatMap((file) => (file && file.state !== 'copy' ? [file.id] : []));
+}
+
 type Uploads = { files: FileStore; userId: string; generation: () => number; post?: typeof postFile };
 
 /** Makes sure that the server has the attachments of a change that is about to be sent. */

@@ -44,6 +44,28 @@ export const OUTDATED = 'OUTDATED';
 export const keysId = ({ profileId, generation = 0 }: { profileId: string; generation?: number | null }) =>
   `${profileId}:${generation ?? 0}`;
 
+/**
+ * Whether `record`, under the keys `now`, is still the credential that `base` was
+ * under earlier ones. The ciphertext cannot tell, as it is a new one. But a key
+ * change raises every record's revision by one, just as any other change does: if
+ * it has risen by more than there were key changes, somebody changed the record.
+ */
+export function isSameAfterKeyChange(
+  { base, keys }: Pick<OtpChange, 'base' | 'keys'>,
+  record: OtpCachedRecord | undefined,
+  now: string,
+): boolean {
+  const [profile, generation] = splitKeys(keys);
+  const [profileNow, generationNow] = splitKeys(now);
+  const changes = generationNow - generation;
+  return !!base && !!record && profile === profileNow && changes > 0 && record.revision === base.revision + changes;
+}
+
+const splitKeys = (keys: string): [profile: string, generation: number] => {
+  const at = keys.lastIndexOf(':');
+  return [keys.slice(0, at), Number(keys.slice(at + 1))];
+};
+
 export type OtpInput = { kind: 'create' | 'update'; fields: OtpFields } | { kind: 'delete' };
 
 /** Adds a change to what is waiting for the record. Null if that leaves nothing to say. */
@@ -64,7 +86,10 @@ export function addOtpChange(
   if (input.kind === 'delete') {
     // The server never hears of a record that came and went here.
     if (waiting?.kind === 'create' && waiting.sent.length === 0) return null;
-    return { ...next, kind: 'delete', fields: {} };
+    // What was on screen: the change's own payload, or, where today's keys do not open that, the record.
+    const isOwnShown = !!waiting?.fields.payload && waiting.keys === about.keys;
+    const seen = !isOwnShown && about.base ? { base: about.base, keys: about.keys } : {};
+    return { ...next, ...seen, kind: 'delete', fields: {} };
   }
   if (waiting?.kind === 'delete') return waiting;
   const fields = { ...next.fields, ...input.fields };

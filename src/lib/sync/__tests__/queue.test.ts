@@ -1,5 +1,16 @@
 import { applyOps } from '../applyPending';
-import { addOp, block, createAsEdit, discard, markSent, settle, unblock, type NewOp } from '../queue';
+import {
+  addOp,
+  block,
+  createAsEdit,
+  discard,
+  markSent,
+  overlooks,
+  settle,
+  supersede,
+  unblock,
+  type NewOp,
+} from '../queue';
 import type { Answer, Change, NoteQueue, Row } from '../types';
 
 const AT = '2026-01-05T10:00:00.000Z';
@@ -41,6 +52,7 @@ beforeEach(() => {
 
 const add = (queue: NoteQueue, id: string, change: Change, from?: NewOp['from']) =>
   addOp(queue, { change, id, editedAt: AT, from });
+const body = (ciphertext: string) => ({ alg: 'A256GCM' as const, iv: 'iv', ciphertext });
 const edit = (content: string): Change => ({ kind: 'content', text: { content } });
 const creation: Change = {
   kind: 'create',
@@ -137,7 +149,39 @@ describe('adding a change', () => {
   it('a note created and deleted before it was sent leaves nothing', () => {
     let queue = add(empty(null), 'a', creation);
     queue = add(queue, 'b', { kind: 'archived', archived: true });
-    expect(add(queue, 'c', { kind: 'delete' }).ops).toEqual([]);
+    expect(add(queue, 'c', { kind: 'delete' }, { textOp: 'a' }).ops).toEqual([]);
+  });
+
+  describe('a new note is not deleted with a text the deletion has not seen', () => {
+    const remove: Change = { kind: 'delete' };
+
+    it('written into the creation', () => {
+      const queue = add(add(empty(null), 'a', creation), 'b', edit('unseen'), { textOp: 'a' });
+      expect(add(queue, 'c', remove, { textOp: 'a' })).toBe(queue);
+      expect(overlooks(queue, { textOp: 'a' })).toBe(true);
+      expect(add(queue, 'c', remove, { textOp: 'b' }).ops).toEqual([]);
+    });
+
+    it('waiting behind it', () => {
+      const back: Change = { kind: 'content', text: { content: 'unseen' }, keepReplaced: true };
+      const queue = add(add(empty(null), 'a', creation), 'b', back, { textOp: 'a' });
+      expect(add(queue, 'c', remove, { textOp: 'a' })).toBe(queue);
+      // The later text was made from the earlier one, so whoever saw it knows both.
+      expect(add(queue, 'c', remove, { textOp: 'b' }).ops).toEqual([]);
+    });
+
+    it('that another tab wrote without knowing of it', () => {
+      let queue = add(add(empty(null), 'a', creation), 'b', edit('one'), { textOp: 'a' });
+      queue = add(queue, 'c', edit('two'), { textOp: 'a' });
+      expect(brief(queue)).toMatchObject([{ id: 'b' }, { id: 'c' }]);
+      for (const textOp of ['b', 'c']) expect(add(queue, 'd', remove, { textOp })).toBe(queue);
+    });
+
+    it('nor if its creation was refused', () => {
+      let queue = add(add(empty(null), 'a', creation), 'b', edit('unseen'), { textOp: 'a' });
+      queue = block(queue, 'b', { reason: 'refused' });
+      expect(add(queue, 'c', remove, { textOp: 'a' })).toBe(queue);
+    });
   });
 
   it('but not if the creation was sent', () => {
@@ -193,6 +237,11 @@ describe('adding a change', () => {
     const queue = add(refused, 'b', edit('two'), { contentRev: 5, textOp: 'a' });
     expect(queue.ops).toMatchObject([{ id: 'b', state: 'queued', base: 5 }]);
     expect(queue.ops[0].problem).toBeUndefined();
+  });
+
+  it('deleting a note does not drop a refused text the deletion has not seen', () => {
+    const refused = block(add(empty(), 'a', edit('unseen'), { contentRev: 5 }), 'a', { reason: 'refused' });
+    expect(add(refused, 'b', { kind: 'delete' }, { contentRev: 5 })).toBe(refused);
   });
 
   it('deleting a note drops what was refused about it', () => {
@@ -271,6 +320,13 @@ describe('the note is gone', () => {
     expect(settleGone(queue, 'deleted').ops).toEqual([]);
   });
 
+  it('but a text that the deletion had not seen creates it again', () => {
+    let queue = add(empty(), 'a', edit('unseen'), { contentRev: 5 });
+    queue = add(queue, 'b', { kind: 'delete' }, { contentRev: 5 });
+    expect(settleGone(queue, 'deleted').ops).toMatchObject([{ kind: 'create', note: { content: 'unseen' } }]);
+    expect(settleGone(queue, 'expired').ops).toEqual([]);
+  });
+
   it.each([
     ['moved', 'moved'],
     ['unknown', 'erased'],
@@ -286,6 +342,18 @@ describe('the note is gone', () => {
     queue = add(queue, 'b', edit('mine'), { contentRev: 5 });
     expect(settleGone(queue, 'moved').ops).toMatchObject([{ state: 'blocked', text: { content: 'mine' } }]);
   });
+
+  it.each([null, row({ encryptedBody: body('before') })])(
+    'the same if its keys have been replaced since, whether or not the note is known here',
+    (confirmed) => {
+      const secret: NoteQueue = { ...empty(confirmed), tier: 'secrets', generation: 0 };
+      let queue = add(secret, 'a', { kind: 'delete' }, { contentRev: 5 });
+      queue = add(queue, 'b', { kind: 'content', text: { encryptedBody: body('mine') } }, { contentRev: 5 });
+      const { ops } = settleGone(supersede(queue, 1), 'deleted');
+      expect(ops).toMatchObject([{ kind: 'create', state: 'blocked', problem: { reason: 'outdated', generation: 0 } }]);
+      expect(ops[0]).toMatchObject({ note: { encryptedBody: body('mine') } });
+    },
+  );
 
   it.each(['deleted', 'moved'] as const)('%s: the texts of two tabs are both kept', (reason) => {
     let queue = add(empty(), 'a', edit('mine'), { contentRev: 5 });

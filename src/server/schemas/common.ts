@@ -25,6 +25,11 @@ const deviceOp = z.object({
   sentAt: z.coerce.date().optional(),
   /** Whose change this is. By the time it is sent, the browser may be signed in to another account. */
   account: z.string().optional(),
+  /**
+   * Attachments of its text that the device could not upload. The change may have
+   * been applied while the server still had them; if not, it must not be without them.
+   */
+  files: z.array(objectId).optional(),
 });
 
 /** Puts `editedAt` on the server's clock. */

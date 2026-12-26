@@ -3,12 +3,13 @@ import { v7 as uuidv7 } from 'uuid';
 
 import { cleanupExpiredRows } from '@/controllers/cleanup';
 import type { Db } from '@/db/client';
-import { syncReceipts, tags, users, type NoteTier } from '@/db/schema';
+import { fileAttachments, syncReceipts, tags, users, type NoteTier } from '@/db/schema';
 import { TIER_TABLES } from '@/db/tierTables';
 import { advance, useManualClock } from '@/test/clock';
 import { resetTestDb, setupTestDb, teardownTestDb } from '@/test/db';
 import type { OpAnswer } from '../_tier';
 import { notesRouter } from '../notes';
+import { otpRouter } from '../otp';
 import { sealsRouter } from '../seals';
 import { secretsRouter } from '../secrets';
 import { syncRouter } from '../sync';
@@ -69,7 +70,7 @@ afterEach(() => {
 const pullAll = async (cursor: string | null) => {
   const changes = [];
   for (;;) {
-    const page = await sync.pull({ cursor });
+    const page = await sync.pull({ cursor, account: userId });
     changes.push(...page.changes);
     cursor = page.cursor;
     if (!page.more) return { changes, cursor };
@@ -129,6 +130,55 @@ describe.each(TIERS)('operations on a $tier', ({ tier, router, body }) => {
     const [version] = await history(id);
     return { id, versionId: version._id, contentRev, tagId: tag._id };
   };
+
+  describe('with attachments the device could not upload', () => {
+    const addFile = async (over: Partial<typeof fileAttachments.$inferInsert> = {}) => {
+      const values = { userId, s3Key: 'key', filename: 'a.png', size: 1, mimeType: 'image/png', ...over };
+      const [{ id }] = await db.insert(fileAttachments).values(values).returning({ id: fileAttachments.id });
+      return id;
+    };
+
+    it.each(['create', 'update'])('%s is refused the first time, and nothing is changed', async (path) => {
+      const { _id } = await create('before');
+      const id = path === 'create' ? uuidv7() : _id;
+      const before = await stored();
+      const elsewhere = await addFile({ userId: 'other' });
+      const cleanedUp = await addFile({ deletedAt: new Date(), storageDeletedAt: new Date() });
+      const neverArrived = await addFile({ uploading: true });
+      for (const file of [uuidv7(), elsewhere, cleanedUp, neverArrived]) {
+        const request = { id, ...body('with a file'), op: op({ baseContentRev: 1, files: [file] }) };
+        await expect(send(path, request)).rejects.toMatchObject({ code: 'BAD_REQUEST', message: 'FILES_MISSING' });
+      }
+      expect(await stored()).toEqual(before);
+      expect(await db.select().from(syncReceipts)).toEqual([]);
+    });
+
+    it('is applied if the server still has them, and answered again when it has not', async () => {
+      const file = await addFile({ deletedAt: new Date() });
+      const mentions = tier === 'note' ? { content: `<img data-file-id="${file}">` } : { fileIds: [file] };
+      const request = { id: uuidv7(), title: 't', ...body(''), ...mentions, op: op({ files: [file] }) };
+      expect(await send('create', request)).toMatchObject({ outcome: 'applied' });
+      expect((await db.select().from(fileAttachments))[0]).toMatchObject({ deletedAt: null, noteId: request.id });
+      await db.delete(fileAttachments);
+      expect(await send('create', request)).toMatchObject({ outcome: 'applied', note: { _id: request.id } });
+    });
+  });
+
+  it('say how recent they are, unless they cannot', async () => {
+    const { _id: id } = await create('text');
+    const remove = { id, op: op({ baseContentRev: (await head(id)).contentRev }) };
+    expect(await send('delete', remove)).toMatchObject({ rev: (await head(id)).rev });
+    await db.delete(heads);
+    const { cursor } = await pullAll(null);
+    // The note has been removed since.
+    expect(await send('delete', remove)).toMatchObject({ note: null, rev: Number(cursor?.split('.')[1]) });
+    const recolor = { id, color: 'red', op: op() };
+    expect(await send('setColor', recolor)).toMatchObject({ outcome: 'gone', rev: expect.any(Number) });
+    await create('back', { id, op: op() });
+    const repeated = await send('setColor', recolor);
+    expect(repeated).toMatchObject({ outcome: 'gone', note: null });
+    expect(repeated.rev).toBeUndefined();
+  });
 
   it('are all covered here', () => {
     const procedures = Object.entries(router._def.procedures as unknown as Record<string, { _def: { type: string } }>);
@@ -504,5 +554,39 @@ describe('changes of tags that waited on a device', () => {
     ])
       await expect(call()).rejects.toMatchObject({ code: 'FORBIDDEN', message: 'ACCOUNT_MISMATCH' });
     expect(await nameOf(id)).toBe('work');
+  });
+});
+
+/** The cookie is every tab's, and one of them may not know yet that it is somebody else's now. */
+describe('a tab that still shows another account', () => {
+  const MISMATCH = { code: 'FORBIDDEN', message: 'ACCOUNT_MISMATCH' };
+  beforeEach(() => {
+    caller = 'other';
+  });
+
+  it('is given nothing to store, also from the beginning and with the same generation', async () => {
+    await tagApi.create({ name: 'theirs' });
+    for (const cursor of [null, '0.0']) {
+      await expect(sync.pull({ cursor, account: userId })).rejects.toMatchObject(MISMATCH);
+      expect((await sync.pull({ cursor, account: 'other' })).changes).toHaveLength(1);
+    }
+  });
+
+  it('neither sees nor changes the credentials of the Authenticator', async () => {
+    const api = otpRouter.createCaller(ctx);
+    const record = { id: uuidv7(), payload: cipher('seed'), position: 1 };
+    await api.create({ ...record, account: 'other' });
+    const { id } = record;
+    const account = userId;
+    for (const call of [
+      () => api.list({ account }),
+      () => api.create({ ...record, id: uuidv7(), account }),
+      () => api.update({ id, expectedRevision: 1, color: 'red', account }),
+      () => api.reorder({ items: [{ id, position: 2 }], account }),
+      () => api.remove({ id, expectedRevision: 1, account }),
+    ])
+      await expect(call()).rejects.toMatchObject(MISMATCH);
+    // A build from before this does not say whom it asks for.
+    expect((await api.list()).records).toMatchObject([{ id, revision: 1, color: null, deletedAt: null }]);
   });
 });

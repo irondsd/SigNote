@@ -13,6 +13,7 @@ import {
   type OtpRecordRow,
 } from '@/controllers/otpRecords';
 import { noteColor, notePattern, objectId } from '@/server/schemas/common';
+import { assertAccount, maybeForAccount } from '@/server/ownership';
 import { protectedProcedure, router } from '@/server/trpc';
 
 /**
@@ -83,10 +84,10 @@ export const otpRouter = router({
   time: protectedProcedure.query(() => ({ serverTime: Date.now() })),
 
   /** The full snapshot, tombstones included. See `listOtpRecords`. */
-  list: protectedProcedure.query(async ({ ctx }) => ({
-    records: (await listOtpRecords(ctx.userId)).map(toWire),
-    serverTime: Date.now(),
-  })),
+  list: protectedProcedure.input(z.object(maybeForAccount).optional()).query(async ({ ctx, input }) => {
+    assertAccount(ctx.userId, input?.account);
+    return { records: (await listOtpRecords(ctx.userId)).map(toWire), serverTime: Date.now() };
+  }),
 
   create: protectedProcedure
     .input(
@@ -96,9 +97,11 @@ export const otpRouter = router({
         payloadVersion: z.number().int().positive().default(OTP_PAYLOAD_VERSION),
         position,
         ...style,
+        ...maybeForAccount,
       }),
     )
-    .mutation(async ({ ctx, input }) => {
+    .mutation(async ({ ctx, input: { account, ...input } }) => {
+      assertAccount(ctx.userId, account);
       try {
         return toWire(await createOtpRecord(ctx.userId, input));
       } catch (err) {
@@ -114,9 +117,11 @@ export const otpRouter = router({
         payload: otpPayload.optional(),
         position: position.optional(),
         ...style,
+        ...maybeForAccount,
       }),
     )
-    .mutation(async ({ ctx, input }) => {
+    .mutation(async ({ ctx, input: { account, ...input } }) => {
+      assertAccount(ctx.userId, account);
       try {
         return toWire(await updateOtpRecord(ctx.userId, input));
       } catch (err) {
@@ -125,8 +130,9 @@ export const otpRouter = router({
     }),
 
   remove: protectedProcedure
-    .input(z.object({ id: objectId, expectedRevision: revision }))
+    .input(z.object({ id: objectId, expectedRevision: revision, ...maybeForAccount }))
     .mutation(async ({ ctx, input }) => {
+      assertAccount(ctx.userId, input.account);
       try {
         return toWire(await deleteOtpRecord(ctx.userId, input.id, input.expectedRevision));
       } catch (err) {
@@ -136,8 +142,14 @@ export const otpRouter = router({
 
   /** Whole-list reorder. Positions are the client's to choose. */
   reorder: protectedProcedure
-    .input(z.object({ items: z.array(z.object({ id: objectId, position })).max(MAX_OTP_RECORDS_PER_USER) }))
-    .mutation(async ({ ctx, input }) => ({
-      records: (await reorderOtpRecords(ctx.userId, input.items)).map(toWire),
-    })),
+    .input(
+      z.object({
+        items: z.array(z.object({ id: objectId, position })).max(MAX_OTP_RECORDS_PER_USER),
+        ...maybeForAccount,
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      assertAccount(ctx.userId, input.account);
+      return { records: (await reorderOtpRecords(ctx.userId, input.items)).map(toWire) };
+    }),
 });

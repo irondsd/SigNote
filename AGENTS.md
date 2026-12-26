@@ -171,6 +171,10 @@ and read by `localLists` when there is no connection.
   optimistic values into the cache: they would be shown twice or survive a refusal.
 - **So does the copy.** `outbox.update` with the server's answer moves a change into it in one step. A write for
   an account without a `CopyState` is ignored, so that nothing comes back after signing out.
+  An answer can come after a page of the feed with something later, and that page does not come again: `rev` and
+  `CopyState.upTo` tell. Anything new that writes into the copy has to compare them.
+- **Whatever is stored under an account, or sends its changes, names that account** (`assertAccount`): all tabs share
+  the cookie, and one of them may still show the account from before.
 - **`localLists.ts` must agree with `buildListQuery`** in `src/db/tierSearch.ts`; `localLists.test.ts` compares them.
 - **A mutation succeeds once the change is on disk.** Work the server does with a note, such as moving it up a
   tier, first waits for `settleNote`.
@@ -179,7 +183,8 @@ and read by `localLists` when there is no connection.
 - **Tags go through the same outbox** (`tagQueue`), before the notes that use them. A tag that turns out to exist
   gets the id the server has; `tagAliases` remembers the other one, so look tags up with their aliases applied.
 - **A change that was sent is never altered or dropped before its answer**: the server may have applied it.
-- An editor passes the `TextSource` its text came from, or an edit made elsewhere is overwritten silently.
+- An editor passes the `TextSource` its text came from, or an edit made elsewhere is overwritten silently. So does a
+  deletion: it does not take a text with it that the user had not seen (`overlooks`).
 - **Text of Secrets and Seals is encrypted before it is queued** (`sealed.ts`) and carries the encryption
   generation of its keys. After a key change `supersede` sets it aside as `outdated`; never relabel it. A row
   with `outdated` holds a body of replaced keys. `rescue.ts` has the ways out for blocked texts.

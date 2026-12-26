@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { pullChanges } from '@/controllers/sync';
+import { assertAccount, forAccount } from '@/server/ownership';
 import { protectedProcedure, router } from '@/server/trpc';
 
 export const syncRouter = router({
@@ -9,6 +10,9 @@ export const syncRouter = router({
    * everything, and so does one the server can no longer continue from.
    */
   pull: protectedProcedure
-    .input(z.object({ cursor: z.string().max(200).nullable() }))
-    .query(({ ctx, input }) => pullChanges(ctx.userId, input.cursor)),
+    .input(z.object({ cursor: z.string().max(200).nullable(), ...forAccount }))
+    .query(({ ctx, input }) => {
+      assertAccount(ctx.userId, input.account);
+      return pullChanges(ctx.userId, input.cursor);
+    }),
 });

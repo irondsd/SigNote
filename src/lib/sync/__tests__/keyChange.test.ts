@@ -204,7 +204,7 @@ describe('the engine', () => {
     await engine.add({ ...ref, change: { kind: 'create', note }, generation: 1 });
     const shown = showNote(engine.queues()[0]);
     generation = 2;
-    await engine.add({ ...ref, change: { kind: 'delete' }, note: shown });
+    await engine.add({ ...ref, change: { kind: 'delete' }, note: shown, from: { textOp: shown?.textOp } });
     await engine.add({ ...ref, change: { kind: 'restore' }, note: shown });
     online = true;
     await engine.push();

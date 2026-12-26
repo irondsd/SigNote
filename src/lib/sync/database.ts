@@ -41,6 +41,11 @@ export type CopyState = {
   /** Where the change feed goes on. */
   cursor: string | null;
   /**
+   * What the server had up to this change number is here. A note that is missing
+   * was gone by then, whatever an answer from before says.
+   */
+  upTo?: number;
+  /**
    * The latest full download. Whatever carries an earlier one's mark when it is
    * finished was not in it, and no longer exists.
    */

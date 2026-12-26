@@ -188,9 +188,9 @@ function makeDevice(tier: Tier, name: string, clockError: number, random: () => 
     pull = createPuller({
       userId: OWNER,
       replica,
-      fetchPage: async (cursor) => {
+      fetchPage: async (request) => {
         if (network.bad && random() < 0.2) throw new Error('request lost');
-        return overTheWire(await syncRouter.createCaller(ctx(known) as never).pull({ cursor })) as never;
+        return overTheWire(await syncRouter.createCaller(ctx(known) as never).pull(request)) as never;
       },
     });
     const overBadNetwork = async <T>(request: () => Promise<T>): Promise<T> => {
@@ -413,6 +413,17 @@ it.each(CASES)('nothing is lost and everyone agrees in the end (%s, seed %i)', a
         await device.add({ noteId: note._id, change: { kind: 'restore' }, note });
       }
     }),
+    // In a tab that has been open for a while: other tabs may have saved since.
+    removeInEditor: async (device) => {
+      const editor = device.someEditor();
+      if (!editor) return;
+      const { noteId, note, from, text } = editor;
+      const waiting = device.blockedOf(noteId).filter(({ problem }) => problem?.reason === 'outdated');
+      log.push(`${device.name}: delete ${noteId.slice(-4)} in an editor showing ${text}`);
+      if (!(await device.add({ noteId, change: { kind: 'delete' }, note, from }))) return;
+      for (const seen of [text, ...waiting.map(textOfOp)]) seenAndReplaced.add(seen);
+      wasDeleted.add(noteId);
+    },
     // Any version will do: the device may have had the history since before.
     goBack: onShown(async (device, note) => {
       const version = await someVersionOf(note);
